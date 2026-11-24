@@ -12,7 +12,8 @@ from max.algorithm import parallelize
 from max.gpu import global_idx
 from max.gpu.host import DeviceBuffer, DeviceContext
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
-from std.math import ceildiv
+from std.math import ceildiv, log2, ceil
+from std.atomic import Atomic
 from gonzales.core.geometry import Vec3f, cross, dot
 from gonzales.scene.shapes.patches import BezierPatch
 from gonzales.scene.shapes.displaced_patches import sub_base_error, sub_square, patch_eval_at, height_range, _len
@@ -898,6 +899,108 @@ def _proc_rtas(ctx: DeviceContext, d: DispSurface, np: Int, dh: DispSurface, pad
     return buf^
 
 
+def request_hw(accel: MutPointer[UInt8, MutAnyOrigin], pbox: Pointer[Float32, MutUntrackedOrigin], pface: Pointer[Int32, MutUntrackedOrigin],
+               fext: Pointer[Float32, MutUntrackedOrigin], req: Pointer[Int32, MutUntrackedOrigin], cam: GCam, pix: Float32, k: Float32):
+    """Request pass: every patch box a pixel's ray enters raises its face's level (log2 texels across) to the footprint there."""
+    var i = global_idx.x
+    var W = Int(cam.w); var H = Int(cam.h)
+    if i >= W * H:
+        return
+    var x = i % W; var y = i // W
+    var px = (Float32(2) * (Float32(x) + Float32(0.5)) / Float32(W) - Float32(1)) * cam.tan_h
+    var py = (Float32(1) - Float32(2) * (Float32(y) + Float32(0.5)) / Float32(H)) * cam.tan_h * Float32(H) / Float32(W)
+    var dir = cam.fwd + cam.right * px + cam.up * py
+    dir = dir * (Float32(1) / sqrt(dot(dir, dir)))
+    var org = cam.eye
+    comptime if is_gpu():
+        var desc = XeRayDesc(org.x, org.y, org.z, dir.x, dir.y, dir.z, Float32(0), Float32(1e30), UInt32(0xFF), UInt32(0))
+        var q = external_call["intel_ray_query_init", OpaquePointer[MutAnyOrigin]](
+            Pointer(to=desc), accel.unsafe_address_space_cast[AddressSpace.GLOBAL]())
+        external_call["intel_ray_query_start_traversal", NoneType](q)
+        external_call["intel_ray_query_sync", NoneType](q)
+        while not external_call["intel_is_traversal_done", Bool](q):
+            var p = Int(external_call["intel_get_hit_primitive_id", UInt32](q, UInt32(1)))
+            var b = pbox.unsafe_offset(6 * p)
+            var ax = (b[unsafe_offset=0] - org.x) / dir.x; var bx = (b[unsafe_offset=3] - org.x) / dir.x
+            var ay = (b[unsafe_offset=1] - org.y) / dir.y; var by = (b[unsafe_offset=4] - org.y) / dir.y
+            var az = (b[unsafe_offset=2] - org.z) / dir.z; var bz = (b[unsafe_offset=5] - org.z) / dir.z
+            var te = max(max(max(min(ax, bx), min(ay, by)), min(az, bz)), Float32(0))
+            var f = Int(pface[unsafe_offset=p])
+            var l = Int(ceil(log2(k * fext[unsafe_offset=f] / (max(te, Float32(1e-6)) * pix))))
+            _ = Atomic[Int32].max(req.unsafe_offset(f), Int32(min(max(l, 0), 15)))
+            external_call["intel_ray_query_start_traversal", NoneType](q)
+            external_call["intel_ray_query_sync", NoneType](q)
+        external_call["intel_ray_query_abandon", NoneType](q)
+
+
+def _two_pass(ptx: String, o: DispOptions, dm: DispMesh, scale: Float32, cam: GCam) raises -> DispMesh:
+    """TWO_PASS=1: a request pass over a coarse level (a box per patch: here the union of its sub-square boxes), then each
+    face at the level its rays asked for (REQ_K texels a footprint), cut from the height cache."""
+    var ctx = DeviceContext(); var bufs = List[DeviceBuffer[DType.uint8]]()
+    var d = dm.surface(scale, Vec3f(0, 0, 0), Float32(0), _leaf_mode())
+    var np = dm.np; var nf = dm.nf
+    var pbox = unsafe_alloc[Float32](6 * np); var fbox = unsafe_alloc[Float32](6 * nf)
+    for i in range(6 * np):
+        pbox[unsafe_offset=i] = Float32(1e30) if i % 6 < 3 else Float32(-1e30)
+    for i in range(6 * nf):
+        fbox[unsafe_offset=i] = Float32(1e30) if i % 6 < 3 else Float32(-1e30)
+    for k in range(prim_total(d)):
+        var p = prim_patch(d, k)[0]; var f = Int(dm.face[unsafe_offset=p]); var b = sub_box(d, k)
+        var lo = SIMD[DType.float32, 4](b[0].x, b[0].y, b[0].z, 0); var hi = SIMD[DType.float32, 4](b[1].x, b[1].y, b[1].z, 0)
+        for a in range(3):
+            pbox[unsafe_offset=6 * p + a] = min(pbox[unsafe_offset=6 * p + a], lo[a]); pbox[unsafe_offset=6 * p + 3 + a] = max(pbox[unsafe_offset=6 * p + 3 + a], hi[a])
+            fbox[unsafe_offset=6 * f + a] = min(fbox[unsafe_offset=6 * f + a], lo[a]); fbox[unsafe_offset=6 * f + 3 + a] = max(fbox[unsafe_offset=6 * f + 3 + a], hi[a])
+    var fext = unsafe_alloc[Float32](nf)
+    for f in range(nf):
+        var e = Float32(0)
+        for a in range(3):
+            e = max(e, fbox[unsafe_offset=6 * f + 3 + a] - fbox[unsafe_offset=6 * f + a])
+        fext[unsafe_offset=f] = e
+    var size = Int64(0); var bounds = unsafe_alloc[Float32](6)
+    var rtas = xert_build_blas_geoms(0, Pointer[Pointer[Float32, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
+                                     Pointer[Int64, MutUntrackedOrigin].unsafe_dangling(), Pointer[Pointer[UInt32, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
+                                     Pointer[Int64, MutUntrackedOrigin].unsafe_dangling(), Int64(np), pbox,
+                                     Pointer(to=size).unsafe_origin_cast[MutUntrackedOrigin](), bounds)
+    if Int(rtas) == 0:
+        raise Error("coarse RTAS build failed")
+    var accel = _up(ctx, bufs, rtas, Int(size)); xert_free(rtas); bounds.unsafe_free()
+    var pb_d = _up(ctx, bufs, pbox, 6 * np); var pf_d = _up(ctx, bufs, dm.face, np); var fe_d = _up(ctx, bufs, fext, nf)
+    var req = unsafe_alloc[Int32](nf)
+    for f in range(nf):
+        req[unsafe_offset=f] = Int32(-1)
+    var rq_b = ctx.enqueue_create_buffer[DType.int32](nf)
+    ctx.enqueue_copy(rq_b, req)
+    var rq_d = rq_b.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+    ctx.synchronize()
+    var k = _env_f("REQ_K", Float32(1)); var pix = Float32(2) * cam.tan_h / Float32(cam.w)
+    var t0 = perf_counter_ns()
+    ctx.enqueue_function[request_hw](accel.unsafe_origin_cast[MutAnyOrigin](), pb_d, pf_d, fe_d, rq_d, cam, pix, k,
+                                     grid_dim=ceildiv(Int(cam.w * cam.h), 64), block_dim=64)
+    ctx.synchronize()
+    var t1 = perf_counter_ns()
+    var drops = unsafe_alloc[Int32](nf); var nreq = 0
+    with rq_b.map_to_host() as hr:
+        for f in range(nf):
+            var full = max(Int(dm.hdr[unsafe_offset=3 * f + 1]), Int(dm.hdr[unsafe_offset=3 * f + 2]))
+            var r = Int(hr[f])
+            nreq += 1 if r >= 0 else 0
+            drops[unsafe_offset=f] = Int32(max(full - r, 0) if r >= 0 else full)
+    var pc = _cstr(ptx)
+    var cache = external_call["disp_cache_open", Int](pc, Int32(2), Int(0))
+    pc.unsafe_free()
+    if cache == 0:
+        raise Error("cannot cache " + ptx)
+    var t2 = perf_counter_ns()
+    var m = load_disp_mesh(ptx, o, 0, cache, Int(drops))
+    var t3 = perf_counter_ns()
+    print("two-pass: coarse level", np, "patch boxes, RTAS", Int(size) // 1024, "KiB + boxes and extents", (24 * np + 4 * nf + 4 * np) // 1024,
+          "KiB; request", Float64(t1 - t0) * 1e-6, "ms at", cam.w, "x", cam.h, "k", k, ";", nreq, "of", nf, "faces requested; load",
+          Float64(t3 - t2) * 1e-6, "ms; heights", m.nchain // 1024, "KiB, nodes", m.npyr // 1024, "KiB, corners", (4 * m.ncg) // 1024, "KiB,", m.prims(), "sub-squares")
+    pbox.unsafe_free(); fbox.unsafe_free(); fext.unsafe_free(); req.unsafe_free(); drops.unsafe_free()
+    external_call["disp_cache_close", NoneType](cache)
+    return m^
+
+
 def _demo_bvh(d: DispSurface, np: Int, mut nodes: List[BNode], mut order: List[Int32]):
     _sub_bvh(d, np, nodes, order)
 
@@ -1381,6 +1484,12 @@ def main() raises:
     light = light * (Float32(1) / sqrt(dot(light, light)))
     var pixel = Float32(2) * tan_h / Float32(W) * Float32(ss) * _env_f("FOOTPRINT", Float32(1))
     var exag = _env_f("EXAG", Float32(8))
+    if getenv("TWO_PASS") == "1":   # the faces at the levels a request pass asks for, instead of the whole Ptex
+        dm = _two_pass(ptx, o, dm, exag / Float32(255), GCam(eye, fwd, right, up, light, tan_h, Int32(W // ss), Int32(H // ss), Int32(0), Int32(0)))
+        np = dm.np; nf = dm.nf; npyr = dm.npyr; nchain = dm.nchain
+        patches = dm.patches; sq = dm.sq; face = dm.face; hdr = dm.hdr; pyr = dm.pyr
+        chain_off = dm.chain_off; chain = dm.chain; fm = dm.fm; greg = dm.greg; lvt = dm.lv
+        cgrid = dm.corners; ncg = dm.ncg
     var only = getenv("ONLY")
     var spp_n = Int(sqrt(_env_f("SPP", Float32(1))) + Float32(0.5))   # SPP=64: 8 x 8
     var col_path = getenv("COLOR")   # a colour Ptex: an RGB image as well
