@@ -167,6 +167,7 @@ def test_xert_instances() raises:
                                                  Pointer[Material, MutUntrackedOrigin].unsafe_dangling(),
                                                  Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Int32.MAX,
                                                  Pointer[TriangleMesh, MutUntrackedOrigin].unsafe_dangling(), Int32(Int(xert_proc_table(8))), heat.unsafe_ptr(),
+                                                 Pointer[Int32, MutUntrackedOrigin](unsafe_from_address=Int(xert_proc_table(9))),
                                                  grid_dim=(NX * NY + 63) // 64, block_dim=64)
     var hits = 0; var expected = 0; var bad = 0
     with results.map_to_host() as h:
