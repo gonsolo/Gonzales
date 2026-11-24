@@ -431,16 +431,20 @@ void disp_cache_adj(void *h, int *adj) {
 }
 
 // The Disp disp_open(ptx, isolation, counts, view, corners) returns, from its cache; free it with disp_take.
-void *disp_cache_view(void *h, long long *counts, const float *view) {
-        auto *C = static_cast<DispCache *>(h);
+}  // extern "C"
+
+namespace {
+
+// The Disp of the cached surface with each face's drop finest levels left out.
+Disp *cache_cut(DispCache *C, const std::vector<int> &drops, long long *counts, bool report) {
         const Cage &c = C->cage;
         const int nfc = int(c.vcount.size());
         auto d = std::make_unique<Disp>(*C->base);
         std::vector<int> rul(nfc), rvl(nfc);
         long long full = 0, kept = 0;
-        for (int f = 0, at = 0; f < nfc; at += c.vcount[f], ++f) {
+        for (int f = 0; f < nfc; ++f) {
                 const Ptex::Res r = C->tex->getFaceInfo(f).res;
-                const int drop = face_drop(c.pos.data(), c.vidx.data(), at, c.vcount[f], r, view);
+                const int drop = std::clamp(drops[f], 0, std::max(int(r.ulog2), int(r.vlog2)));
                 rul[f] = std::max(r.ulog2 - drop, 0), rvl[f] = std::max(r.vlog2 - drop, 0);
                 d->drop.push_back(static_cast<unsigned char>(std::max(r.ulog2, r.vlog2) - std::max(rul[f], rvl[f])));
                 full += (1LL << r.ulog2) << r.vlog2, kept += (1LL << rul[f]) << rvl[f];
@@ -459,9 +463,28 @@ void *disp_cache_view(void *h, long long *counts, const float *view) {
         counts[1] = nfc;
         counts[2] = static_cast<long long>(d->pyr.size());
         counts[3] = static_cast<long long>(d->chain.size());
-        if (view && view[4] > 0)
-                std::printf("height levels for the view: %lld of %lld texels kept (%.1f%%)\n", kept, full, 100.0 * kept / std::max(full, 1LL));
+        if (report)
+                std::printf("height levels: %lld of %lld texels kept (%.1f%%)\n", kept, full, 100.0 * kept / std::max(full, 1LL));
         return d.release();
+}
+
+}  // namespace
+
+extern "C" {
+
+void *disp_cache_view(void *h, long long *counts, const float *view) {
+        auto *C = static_cast<DispCache *>(h);
+        const Cage &c = C->cage;
+        std::vector<int> drops(c.vcount.size());
+        for (size_t f = 0, at = 0; f < drops.size(); at += c.vcount[f], ++f)
+                drops[f] = face_drop(c.pos.data(), c.vidx.data(), int(at), c.vcount[f], C->tex->getFaceInfo(int(f)).res, view);
+        return cache_cut(C, drops, counts, view && view[4] > 0);
+}
+
+// As disp_cache_view, with each face's drop given (1 int a face; clamped to the face's levels).
+void *disp_cache_drops(void *h, long long *counts, const int *drop) {
+        auto *C = static_cast<DispCache *>(h);
+        return cache_cut(C, std::vector<int>(drop, drop + C->cage.vcount.size()), counts, true);
 }
 
 
