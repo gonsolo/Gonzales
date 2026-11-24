@@ -12,7 +12,8 @@ LITERAL = re.compile(r"\[\s*(True|False|-?\d+)(\s*,\s*(True|False|-?\d+))*\s*\]$
 # Kernels too costly to precompile; they still compile lazily when launched.
 SKIP: set[str] = set()
 EXPAND = {"traverse_paths_gpu[rare_on, alpha_on]":
-          ["[True, True]", "[True, False]", "[False, True]", "[False, False]"]}
+          ["[True, True]", "[True, False]", "[False, True]", "[False, False]"],
+          "unet_conv_gpu[POOL, UP]": ["[False, False]", "[True, False]", "[False, True]"]}
 
 
 def module_of(path):
