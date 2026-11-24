@@ -14,6 +14,8 @@ from gonzales.integrators.film import normalize_film, apply_film_sensor
 from gonzales.core.progress import Progress, fmt_time
 from gonzales.integrators.outputs import write_partial_image, write_render_outputs
 from std.time import perf_counter_ns
+from std.sys import has_accelerator
+from gonzales.app.kernel_list import compile_kernels
 from gonzales.core.geometry import RGB, Point3f, Vec3f, Bounds3f, _is_real_ptr
 from gonzales.transport.render_state import TileResult, FilmDims
 from gonzales.scene.shapes.primitives import PrimId, TriangleMesh, Instance, mesh_vi, mesh_pos
@@ -50,10 +52,11 @@ from gonzales.scene.accel.vulkanrt import vulkanrt_build_scene, vulkanrt_destroy
 from gonzales.scene.accel.curve_bvh import CurveBvhDev, gpu_build_curve_bvh, _leaf_range
 from gonzales.scene.accel.optixcurves import gpu_build_optix_curves, oxc_active, oxc_bytes, oxc_destroy, oxc_set_active
 from gonzales.scene.accel.rt_build import rt_build_blas, rt_build_tlas, rt_patch_ids, RtTlas, _fbits
-from gonzales.scene.accel.xert import xert_alignment, xert_instance_bytes, xert_build_blas_geoms, xert_build_tlas, xert_proc_table, xert_free, xert_heat_path, xert_heat_save, xert_set_procs, xert_set_heat, xert_set_pieces, xert_set_scene
+from gonzales.scene.accel.xert import xert_alignment, xert_instance_bytes, xert_build_blas_geoms, xert_build_tlas, xert_proc_table, xert_set_subdiv, xert_free, xert_heat_path, xert_heat_save, xert_stats_print, xert_sd_header, XERT_SD_HEADER, xert_set_procs, xert_set_heat, xert_set_pieces, xert_set_scene
 from gonzales.scene.description.rt_cache import rt_cache_load, rt_cache_save, RtCacheTlas
 from gonzales.scene.description.scene_cache import scene_cache_variant
 from max.algorithm import parallelize
+from gonzales.scene.shapes.displaced_patches import sub_box, sub_relief_px, sub_square_corners, LEVELS
 from std.sys import exit
 from std.atomic import Atomic
 from std.sys.info import num_performance_cores
@@ -583,6 +586,20 @@ def _rtcore_attach_native(interop_scene: VulkanInteropRtSceneHandle, psc: Pointe
 # those of _rtcore_attach_native; the hit's primitive id is mapped to the triangle number in its BLAS by the gid table.
 # A fully pruned scene shades from the RT-core TLAS records instead of its own instance array (the software structures only
 # reach the first instance_prefix instances, whose places do not change): the instances are reordered into record order.
+# The context (made if need be) with every kernel compiled, before the scene takes the card's memory.
+def _kernels_ready(ctx: Optional[DeviceContext], verbose: Bool = False, part: Int = 0, parts: Int = 1) -> Optional[DeviceContext]:
+    comptime if has_accelerator():
+        try:
+            var c = ctx.value().copy() if ctx else DeviceContext()
+            var t0 = perf_counter_ns()
+            var failed = compile_kernels(c, verbose, part, parts)
+            print("GPU: kernels compiled in", Float64(perf_counter_ns() - t0) / 1.0e9, "s" + ("" if failed == 0 else ", " + String(failed) + " failed"))
+            return Optional[DeviceContext](c^)
+        except e:
+            print("GPU: kernel compile skipped:", e)
+    return ctx.copy()
+
+
 def _instances_in_tlas(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]) -> Bool:
     return env_str["GONZALES_RT_PRUNE"]() == "1" and not env_on["GONZALES_RTCORE_VULKAN"]() and _rtcore_native_wanted(psc) \
         and xert_alignment() == 0   # Intel's structures hold no records shading can read
@@ -1121,7 +1138,7 @@ def _rt_curve_clusters(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], psc:
 # what the card has free after the instances and GONZALES_XERT_RESERVE_MB (later buffers and kernel stacks); move_mesh
 # then marks the meshes to copy to the card.
 def _xert_placement(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], ref pieces: XertPieces, sizes: List[Int],
-                    align: Int, mesh_host_kb: Int, mut move_mesh: List[Bool]) raises -> List[Bool]:
+                    align: Int, mesh_host_kb: Int, mut move_mesh: List[Bool], sd_of: List[Bool]) raises -> List[Bool]:
     var n_blas = len(sizes)
     var nt = Int(psc[unsafe_offset=0].blas_count)
     var n_inst = Int(psc[unsafe_offset=0].instance_count) + n_blas - len(pieces.tmpl) - nt + len(pieces.entry_rec)
@@ -1156,6 +1173,9 @@ def _xert_placement(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntrac
     if auto:
         for b in range(n_blas):
             weighted[b] *= 8.0
+    for b in range(n_blas):   # sub-squares restart traversal per candidate: on the card first
+        if sd_of[b]:
+            weighted[b] = 1e30
     var placed = List[Bool]()
     _ = heat_fill(weighted, bytes, budget, placed)
     var used = 0
@@ -1222,6 +1242,18 @@ def _xert_attach(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntracked
         print("RT hardware (Intel):", len(pieces.tmpl), "pieces of large templates,", len(pieces.entry_rec), "piece instances")
     var leaves = List[PrimId]()
     var leaf_base = List[Int32]()
+    var sd_starts = List[Int32]()   # per structure its block in sd_blocks: leaf count, then (first id, mesh, geometry, cage
+    var sd_blocks = List[Int32]()   # triangles, flat table at) a subdiv mesh
+    var sd_flat = List[Int32]()     # per sub-square that went into the geometry as two triangles: its primitive id
+    var sd_fix = List[Int]()        # sd_blocks entries holding an sd_flat offset, made table offsets on upload
+    var tri_px = Float32(0)         # sub-squares whose relief spans fewer pixels become two hardware triangles
+    try:
+        if env_str["GONZALES_SUBDIV_TRI_PX"]() != "":
+            tri_px = Float32(atof(env_str["GONZALES_SUBDIV_TRI_PX"]()))
+    except:
+        pass
+    var sd_total = 0
+    var n_flat_total = 0
     var blas = List[Pointer[UInt8, MutUntrackedOrigin]]()
     var sizes = List[Int]()
     var bounds = unsafe_alloc[Float32](6 * max(n_blas, 1))
@@ -1253,7 +1285,22 @@ def _xert_attach(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntracked
                     for k in range(Int(psc[unsafe_offset=0].mesh_n_tris[unsafe_offset=ms[g]])):
                         leaves.append(PrimId(Int64(ms[g]), Int64(3 * k), Int64(g), Int32(-1), PrimKind.patch, Int8(0), Int8(0), Int8(0)))
         var n_procs = len(leaves) - Int(leaf_base[b])
-        var proc_bounds = unsafe_alloc[Float32](6 * max(n_procs, 1))
+        sd_starts.append(Int32(len(sd_blocks))); sd_blocks.append(Int32(n_procs))
+        var n_sub = 0
+        var rec_at = List[Int](length=max(len(ms), 1), fill=-1)
+        var flat_v = List[List[Float32]]()
+        for _ in range(max(len(ms), 1)):
+            flat_v.append(List[Float32]())
+        if b < n_base:   # displaced subdivision meshes: their sub-squares follow the leaves (scene/accel/xert.mojo)
+            for g in range(len(ms)):
+                var sm = psc[unsafe_offset=0].meshes[unsafe_offset=ms[g]]
+                if _is_real_ptr(sm.subdiv):
+                    rec_at[g] = len(sd_blocks)
+                    sd_blocks.append(Int32(n_procs + n_sub)); sd_blocks.append(Int32(ms[g])); sd_blocks.append(Int32(g))
+                    sd_blocks.append(Int32(psc[unsafe_offset=0].mesh_n_tris[unsafe_offset=ms[g]])); sd_blocks.append(Int32(-1))
+                    n_sub += Int(sm.subdiv[unsafe_offset=0].d.lv[].prim[LEVELS])
+        sd_total += n_sub
+        var proc_bounds = unsafe_alloc[Float32](6 * max(n_procs + n_sub, 1))
         for j in range(n_procs):
             var leaf = leaves[Int(leaf_base[b]) + j]
             var box = SIMD[DType.float32, 8](1e38, 1e38, 1e38, -1e38, -1e38, -1e38, 0, 0)
@@ -1271,6 +1318,68 @@ def _xert_attach(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntracked
                     box[3] = max(box[3], pb[3]); box[4] = max(box[4], pb[4]); box[5] = max(box[5], pb[5])
             for q in range(6):
                 proc_bounds[unsafe_offset=6 * j + q] = box[q]
+        var sd_at = n_procs
+        for g in range(len(ms)):
+            if b < n_base and _is_real_ptr(psc[unsafe_offset=0].meshes[unsafe_offset=ms[g]].subdiv):
+                var hd = psc[unsafe_offset=0].meshes[unsafe_offset=ms[g]].subdiv[unsafe_offset=0].d
+                var cnt = Int(hd.lv[].prim[LEVELS]); var at = sd_at
+                def sub_boxes(c: Int) {imm}:
+                    for j in range(c * 4096, min(cnt, c * 4096 + 4096)):
+                        var sb = sub_box(hd, j)
+                        proc_bounds[unsafe_offset=6 * (at + j)] = sb[0].x; proc_bounds[unsafe_offset=6 * (at + j) + 1] = sb[0].y
+                        proc_bounds[unsafe_offset=6 * (at + j) + 2] = sb[0].z; proc_bounds[unsafe_offset=6 * (at + j) + 3] = sb[1].x
+                        proc_bounds[unsafe_offset=6 * (at + j) + 4] = sb[1].y; proc_bounds[unsafe_offset=6 * (at + j) + 5] = sb[1].z
+                parallelize(sub_boxes, (cnt + 4095) // 4096)
+                if env_on["GONZALES_SUBDIV_FLATSTAT"]():   # how many sub-squares have sub-pixel relief
+                    var nf = List[Int](length=4, fill=0)
+                    for j in range(cnt):
+                        var o6 = 6 * (at + j)
+                        var r = sub_relief_px(hd, j, Vec3f(proc_bounds[unsafe_offset=o6], proc_bounds[unsafe_offset=o6 + 1], proc_bounds[unsafe_offset=o6 + 2]),
+                                              Vec3f(proc_bounds[unsafe_offset=o6 + 3], proc_bounds[unsafe_offset=o6 + 4], proc_bounds[unsafe_offset=o6 + 5]))
+                        for k in range(4):
+                            if r < Float32(0.125) * Float32(1 << k):
+                                nf[k] += 1
+                    print("sub-square relief: of", cnt, "under 1/8, 1/4, 1/2, 1 px:", nf[0], nf[1], nf[2], nf[3])
+                if tri_px > Float32(0):   # flat sub-squares: two triangles through their displaced corners, a point box
+                    var flag = List[UInt8](length=cnt, fill=0)
+                    var fp = flag.unsafe_ptr()
+                    def classify(c: Int) {imm}:
+                        for j in range(c * 4096, min(cnt, c * 4096 + 4096)):
+                            var o6 = 6 * (at + j)
+                            var r = sub_relief_px(hd, j, Vec3f(proc_bounds[unsafe_offset=o6], proc_bounds[unsafe_offset=o6 + 1], proc_bounds[unsafe_offset=o6 + 2]),
+                                                  Vec3f(proc_bounds[unsafe_offset=o6 + 3], proc_bounds[unsafe_offset=o6 + 4], proc_bounds[unsafe_offset=o6 + 5]))
+                            fp[unsafe_offset=j] = UInt8(1) if r < tri_px else UInt8(0)
+                    parallelize(classify, (cnt + 4095) // 4096)
+                    var idx = List[Int32](length=cnt, fill=-1)
+                    var nfl = 0
+                    for j in range(cnt):
+                        if flag[j] != 0:
+                            idx[j] = Int32(nfl); nfl += 1
+                    if nfl > 0:
+                        sd_blocks[rec_at[g] + 4] = Int32(len(sd_flat)); sd_fix.append(rec_at[g] + 4)
+                        for j in range(cnt):
+                            if flag[j] != 0:
+                                sd_flat.append(Int32(j))
+                        var cv12 = List[Float32](length=12 * nfl, fill=0)
+                        var cp = cv12.unsafe_ptr(); var ip = idx.unsafe_ptr()
+                        def corners(c: Int) {imm}:
+                            for j in range(c * 4096, min(cnt, c * 4096 + 4096)):
+                                var k = Int(ip[unsafe_offset=j])
+                                if k < 0:
+                                    continue
+                                var q = sub_square_corners(hd, j)
+                                cp[unsafe_offset=12 * k] = q[0].x; cp[unsafe_offset=12 * k + 1] = q[0].y; cp[unsafe_offset=12 * k + 2] = q[0].z
+                                cp[unsafe_offset=12 * k + 3] = q[1].x; cp[unsafe_offset=12 * k + 4] = q[1].y; cp[unsafe_offset=12 * k + 5] = q[1].z
+                                cp[unsafe_offset=12 * k + 6] = q[2].x; cp[unsafe_offset=12 * k + 7] = q[2].y; cp[unsafe_offset=12 * k + 8] = q[2].z
+                                cp[unsafe_offset=12 * k + 9] = q[3].x; cp[unsafe_offset=12 * k + 10] = q[3].y; cp[unsafe_offset=12 * k + 11] = q[3].z
+                                var o6 = 6 * (at + j)
+                                for a in range(3):
+                                    proc_bounds[unsafe_offset=o6 + a] = cp[unsafe_offset=12 * k + a]; proc_bounds[unsafe_offset=o6 + 3 + a] = cp[unsafe_offset=12 * k + a]
+                        parallelize(corners, (cnt + 4095) // 4096)
+                        flat_v[g] = cv12^
+                        n_flat_total += nfl
+                sd_at += cnt
+        n_procs += n_sub
         if len(ms) == 0 and n_procs == 0:
             proc_bounds.unsafe_free()
             blas.append(Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling()); sizes.append(0)
@@ -1292,22 +1401,29 @@ def _xert_attach(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntracked
             var t0 = pieces.lo[b - n_base] if cut else 0
             if cut:
                 n = pieces.hi[b - n_base] - t0
-            var v = unsafe_alloc[Float32](3 * max(nv, 1))
+            var nfl = len(flat_v[g]) // 12 if not cut else 0
+            var v = unsafe_alloc[Float32](3 * max(nv + 4 * nfl, 1))
             for k in range(nv):
                 var p = mesh_pos(mesh, k)
                 v[unsafe_offset=3 * k] = p.x; v[unsafe_offset=3 * k + 1] = p.y; v[unsafe_offset=3 * k + 2] = p.z
-            var t = unsafe_alloc[UInt32](3 * max(n, 1))
+            for k in range(12 * nfl):
+                v[unsafe_offset=3 * nv + k] = flat_v[g][k]
+            var t = unsafe_alloc[UInt32](3 * max(n + 2 * nfl, 1))
             for k in range(3 * n):
                 t[unsafe_offset=k] = UInt32(mesh_vi(mesh, 3 * t0 + k))
             if _is_real_ptr(mesh.disp):   # a displaced triangle is a point here: its procedural box answers for it
                 for k in range(n):
                     if mesh.disp[unsafe_offset=0].tris[unsafe_offset=t0 + k].ok():
                         t[unsafe_offset=3 * k + 1] = t[unsafe_offset=3 * k]; t[unsafe_offset=3 * k + 2] = t[unsafe_offset=3 * k]
-            elif _is_real_ptr(mesh.patches):   # so is a patch's stand-in triangle
+            elif _is_real_ptr(mesh.patches) or _is_real_ptr(mesh.subdiv):   # so is a patch's stand-in triangle, and a subdivision cage
                 for k in range(n):
                     t[unsafe_offset=3 * k + 1] = t[unsafe_offset=3 * k]; t[unsafe_offset=3 * k + 2] = t[unsafe_offset=3 * k]
+            for k in range(nfl):   # (0,0) (1,0) (1,1), then (0,0) (1,1) (0,1) of the sub-square (xert.mojo maps them back)
+                var c0 = UInt32(nv + 4 * k)
+                t[unsafe_offset=3 * (n + 2 * k)] = c0; t[unsafe_offset=3 * (n + 2 * k) + 1] = c0 + 1; t[unsafe_offset=3 * (n + 2 * k) + 2] = c0 + 2
+                t[unsafe_offset=3 * (n + 2 * k) + 3] = c0; t[unsafe_offset=3 * (n + 2 * k) + 4] = c0 + 2; t[unsafe_offset=3 * (n + 2 * k) + 5] = c0 + 3
             verts[unsafe_offset=g] = v; tris[unsafe_offset=g] = t
-            n_verts[unsafe_offset=g] = Int64(nv); n_tris[unsafe_offset=g] = Int64(n)
+            n_verts[unsafe_offset=g] = Int64(nv + 4 * nfl); n_tris[unsafe_offset=g] = Int64(n + 2 * nfl)
         var size = Int64(0)
         var r = xert_build_blas_geoms(Int32(len(ms)), verts, n_verts, tris, n_tris, Int64(n_procs), proc_bounds,
                                       Pointer(to=size).unsafe_origin_cast[MutUntrackedOrigin](), bounds.unsafe_offset(6 * b))
@@ -1322,7 +1438,11 @@ def _xert_attach(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntracked
             bounds.unsafe_free()
             return fail
         blas.append(r); sizes.append(Int(size))
-    var on_dev = _xert_placement(ctx, psc, pieces, sizes, align, mesh_host_kb, move_mesh)
+    var sd_of = List[Bool](length=max(n_blas, 1), fill=False)
+    for b in range(n_blas):
+        var e = Int(sd_starts[b + 1]) if b + 1 < len(sd_starts) else len(sd_blocks)
+        sd_of[b] = e > Int(sd_starts[b]) + 1
+    var on_dev = _xert_placement(ctx, psc, pieces, sizes, align, mesh_host_kb, move_mesh, sd_of)
     var offsets = List[Int](length=max(n_blas, 1), fill=0)
     var dev_total = 0
     var host_total = 0
@@ -1390,9 +1510,30 @@ def _xert_attach(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntracked
     var tlas_size = Int64(0)
     var tlas = xert_build_tlas(Int64(n_inst), xf, blas_of, addr, bounds, Pointer(to=tlas_size).unsafe_origin_cast[MutUntrackedOrigin]())
     xf.unsafe_free(); addr.unsafe_free(); bounds.unsafe_free()
-    if len(leaves) > 0:
-        var leaf_buf = dev_buf(ctx, len(leaves) * size_of[PrimId]())
-        ctx.enqueue_copy(leaf_buf, leaves.unsafe_ptr().unsafe_bitcast[UInt8]())
+    sd_starts.append(Int32(len(sd_blocks)))
+    if sd_total > 0:
+        var tab = xert_sd_header()
+        for b in range(len(sd_starts)):
+            tab.append(Int32(len(sd_starts)) + sd_starts[b])
+        var flat_at = Int32(len(sd_starts) + len(sd_blocks))
+        for i in sd_fix:
+            sd_blocks[i] += flat_at
+        for x in sd_blocks:
+            tab.append(x)
+        for x in sd_flat:
+            tab.append(x)
+        var sd_buf = dev_buf(ctx, 4 * len(tab))
+        ctx.enqueue_copy(sd_buf, tab.unsafe_ptr().unsafe_bitcast[UInt8]())
+        ctx.synchronize()
+        xert_set_subdiv(UInt64(Int(sd_buf.unsafe_ptr()) + 4 * XERT_SD_HEADER))
+        print("RT hardware (Intel): displaced subdivision meshes,", sd_total, "sub-squares,", n_flat_total, "of them as triangles")
+        bufs.append(sd_buf^)
+    else:
+        xert_set_subdiv(0)
+    if len(leaves) > 0 or sd_total > 0:
+        var leaf_buf = dev_buf(ctx, max(len(leaves), 1) * size_of[PrimId]())
+        if len(leaves) > 0:
+            ctx.enqueue_copy(leaf_buf, leaves.unsafe_ptr().unsafe_bitcast[UInt8]())
         var base_buf = dev_buf(ctx, 4 * len(leaf_base))
         ctx.enqueue_copy(base_buf, leaf_base.unsafe_ptr().unsafe_bitcast[UInt8]())
         var inst_buf = dev_buf(ctx, 4 * max(n_inst, 1))
@@ -1444,7 +1585,8 @@ def _xert_attach(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntracked
 
 def _has_displacement(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]) -> Bool:
     for mi in range(Int(psc[unsafe_offset=0].mesh_count)):
-        if _is_real_ptr(psc[unsafe_offset=0].meshes[unsafe_offset=mi].disp) or _is_real_ptr(psc[unsafe_offset=0].meshes[unsafe_offset=mi].patches):
+        if _is_real_ptr(psc[unsafe_offset=0].meshes[unsafe_offset=mi].disp) or _is_real_ptr(psc[unsafe_offset=0].meshes[unsafe_offset=mi].patches) \
+                or _is_real_ptr(psc[unsafe_offset=0].meshes[unsafe_offset=mi].subdiv):
             return True
     return False
 
@@ -2458,7 +2600,7 @@ def parse_and_render(
     # this chain the compiler rejects every enqueue_function in sppm_gpu.mojo (cause unknown).
     if use_gpu and use_vcm and not use_sppm:
         var sd = mojo_parsed_scene_descriptor(psc, spectral)
-        var handle = gpu_upload_scene(psc, sobol_matrices, n_pixels, spectral.coeffs, spectral.res, spectral.cie_x, spectral.cie_y, spectral.cie_z, spectral.d65, gpu_ctx)
+        var handle = gpu_upload_scene(psc, sobol_matrices, n_pixels, spectral.coeffs, spectral.res, spectral.cie_x, spectral.cie_y, spectral.cie_z, spectral.d65, _kernels_ready(gpu_ctx))
         if not _is_real_ptr(handle):
             sd.unsafe_free()
             mojo_parsed_free(psc)
@@ -2635,7 +2777,7 @@ def parse_and_render(
         return ret
     elif use_gpu and use_sppm:
         var sd = mojo_parsed_scene_descriptor(psc, spectral)
-        var handle = gpu_upload_scene(psc, sobol_matrices, n_pixels, spectral.coeffs, spectral.res, spectral.cie_x, spectral.cie_y, spectral.cie_z, spectral.d65, gpu_ctx)
+        var handle = gpu_upload_scene(psc, sobol_matrices, n_pixels, spectral.coeffs, spectral.res, spectral.cie_x, spectral.cie_y, spectral.cie_z, spectral.d65, _kernels_ready(gpu_ctx))
         if not _is_real_ptr(handle):
             sd.unsafe_free()
             mojo_parsed_free(psc)
@@ -2657,7 +2799,7 @@ def parse_and_render(
             return Int32(-1)
         var spp = Int(psc[unsafe_offset=0].samples_per_pixel)
         var ret = Int32(0)
-        var handle = gpu_upload_scene(psc, sobol_matrices, n_pixels, spectral.coeffs, spectral.res, spectral.cie_x, spectral.cie_y, spectral.cie_z, spectral.d65, gpu_ctx, restir_di=use_restir, restir_vol=use_vol_restir_reuse, instances_external=_instances_in_tlas(psc))
+        var handle = gpu_upload_scene(psc, sobol_matrices, n_pixels, spectral.coeffs, spectral.res, spectral.cie_x, spectral.cie_y, spectral.cie_z, spectral.d65, _kernels_ready(gpu_ctx), restir_di=use_restir, restir_vol=use_vol_restir_reuse, instances_external=_instances_in_tlas(psc))
         if not _is_real_ptr(handle):
             mojo_parsed_free(psc)
             return Int32(-1)
@@ -3253,7 +3395,7 @@ def render_interactive(
         return
     var handle = Pointer[GpuSceneHandle, MutUntrackedOrigin].unsafe_dangling()
     if use_gpu:
-        handle = gpu_upload_scene(psc, sobol, n_pixels, spectral.coeffs, spectral.res, spectral.cie_x, spectral.cie_y, spectral.cie_z, spectral.d65, restir_di=False, restir_vol=False, instances_external=_instances_in_tlas(psc))
+        handle = gpu_upload_scene(psc, sobol, n_pixels, spectral.coeffs, spectral.res, spectral.cie_x, spectral.cie_y, spectral.cie_z, spectral.d65, _kernels_ready(None), restir_di=False, restir_vol=False, instances_external=_instances_in_tlas(psc))
         if not _is_real_ptr(handle):
             viewer_destroy(v)
             mojo_parsed_free(psc)
@@ -3262,8 +3404,8 @@ def render_interactive(
     if use_gpu and env_on["GONZALES_RTCORE"]() and not use_restir and not _motion_off_rt(psc, True):
         try:
             rtb = _rt_wavefront_setup(handle, psc, n_pixels * WAVEFRONT_BATCH)
-        except:
-            print("RT hardware: setup failed, using the CUDA intersection")
+        except e:
+            print("RT hardware: setup failed, using the CUDA intersection:", e)
         if rtb.on:
             print("RT hardware: interactive frames trace on the RT cores")
 
@@ -3778,6 +3920,7 @@ def render_interactive(
     if rtb.on:
         try:
             xert_heat_save(handle[].ctx)
+            xert_stats_print(handle[].ctx)
         except e:
             print("Gonzales: hit counts not written:", e)
     if headless and bench_warm > 0 and use_gpu and frame_count > bench_warm:
@@ -3860,7 +4003,7 @@ def session_new(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], sobol: Point
     var timing = env_on["GONZALES_TIMING"]()
     var t0 = perf_counter_ns()
     var handle = gpu_upload_scene(psc, sobol, n_pixels, spectral.coeffs, spectral.res, spectral.cie_x, spectral.cie_y,
-                                  spectral.cie_z, spectral.d65, gpu_ctx, restir_di=False, restir_vol=False, verbose=False,
+                                  spectral.cie_z, spectral.d65, _kernels_ready(gpu_ctx), restir_di=False, restir_vol=False, verbose=False,
                                   batch=_session_batch(n_pixels))
     if not _is_real_ptr(handle):
         mojo_parsed_free(psc)

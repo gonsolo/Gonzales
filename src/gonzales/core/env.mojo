@@ -30,6 +30,9 @@ comptime ENV_SWITCHES: List[EnvSwitch] = [
     EnvSwitch("GONZALES_NO_MNEE", "set: the GPU path tracer runs no MNEE through smooth glass"),
     EnvSwitch("GONZALES_LIGHT_TREE", "0: lights picked by power, not by the light tree (comparisons)"),
     EnvSwitch("GONZALES_VCM_NO_EXIT", "set: VCM without exit merging (the original VCM's strategies on skin)"),
+    EnvSwitch("GONZALES_VCM_SSS_CAMERA_ONLY", "1: only VCM camera paths walk subsurface interiors (research)"),
+    EnvSwitch("GONZALES_GSMS_DEBUG", "glossy SMS alone (1), BSDF chain paths from glossy vertices with (2) or without (3) their MIS share; 6: solve success rate"),
+    EnvSwitch("GONZALES_GSMS_STAGE", "with GONZALES_GSMS_DEBUG=6: 2 counts full solves with a share, else single tries"),
     EnvSwitch("GONZALES_NO_SW_SHADOW", "set: the software BVH traces shadow rays inline instead of deferring them"),
     EnvSwitch("GONZALES_SSS_RT", "0: subsurface walk segments traced in software instead of on the RT cores"),
     EnvSwitch("GONZALES_TEX_SPP", "Ptex streaming footprint as at N samples a pixel (default 16; 1 = the pixel's own)"),
@@ -58,9 +61,22 @@ comptime ENV_SWITCHES: List[EnvSwitch] = [
     EnvSwitch("GONZALES_PTEX_POOL_MB", "MiB cap for the tiled Ptex pool (default: what is left on the device less 2 GiB)"),
     EnvSwitch("GONZALES_PTEX_WITHHOLD", "1: withhold samples that miss a Ptex page (default for faces); 0: take the coarser level (default for tiles); tiled: inflight, inflight2, camera, warmup:N"),
     EnvSwitch("GONZALES_PTEX_TILES", "1: Ptex/UDIM levels above a resident tail page as 64x64 tiles (batch GPU path tracer)"),
+    EnvSwitch("GONZALES_SUBDIV_DISP", "1: meshes with a Ptex displacement become that Ptex's displaced Catmull-Clark surface"),
+    EnvSwitch("GONZALES_SUBDIV_MINPX", "pixels of relief below which a mesh keeps its bump map (default 1)"),
+    EnvSwitch("GONZALES_SUBDIV_SCALE", "displaced surfaces' heights times this, for pictures (default 1)"),
+    EnvSwitch("GONZALES_SUBDIV_PPS", "pixels a displaced surface's sub-square spans at least (default 0.5)"),
+    EnvSwitch("GONZALES_SUBDIV_TPS", "finest texels a displaced surface's sub-square spans at most (default 5)"),
+    EnvSwitch("GONZALES_SUBDIV_FLATSTAT", "set: count the sub-squares whose height range is under 1/8 to 1 pixel"),
+    EnvSwitch("GONZALES_SUBDIV_TRI_PX", "Intel Xe2: sub-squares whose relief spans fewer pixels become two hardware triangles (default 0: none)"),
+    EnvSwitch("GONZALES_SUBDIV_EXACT_PX", "patches refine until their bilinear base is provably within this many pixels of the limit surface (default 0: off)"),
+    EnvSwitch("GONZALES_SUBDIV_LOD", "pixels below which a displaced surface's finer height levels are dropped (default 0.25)"),
     EnvSwitch("GONZALES_PTEX_LOG2RES", "(C++) log2 of a uniform per-face Ptex resolution cap; no paging"),
     EnvSwitch("GONZALES_XERT_VRAM_MB", "Intel Xe2: MiB of RT structures and mesh arrays in VRAM (default automatic)"),
     EnvSwitch("GONZALES_XERT_RESERVE_MB", "Intel Xe2 automatic VRAM budget: MiB left free (default 2800)"),
+    EnvSwitch("GONZALES_XERT_STATS", "Intel Xe2: print per-ray procedural and sub-square candidate counts"),
+    EnvSwitch("GONZALES_XERT_SD_CAP", "Intel Xe2 debug: sub-square candidates a ray tests (default all; -1: none, traversal only)"),
+    EnvSwitch("GONZALES_XERT_SD_CAP_BREAK", "Intel Xe2 debug: past GONZALES_XERT_SD_CAP, end the ray's query"),
+    EnvSwitch("GONZALES_XERT_SD_NO_SLAB", "set: Intel Xe2 walks displaced sub-squares without cutting cells by their mean-normal slab"),
     # Logs, timing, dumps
     EnvSwitch("GONZALES_TIMING", "set: stage times of Hydra sessions and the curve setup"),
     EnvSwitch("GZ_VCM_TIMING", "1: GPU time of each VCM wavefront phase; 2: also each launch as it runs"),
@@ -121,6 +137,27 @@ def env_registered(name: String) -> Bool:
         if name == known:
             return True
     return False
+
+
+# Research switches, read once at setup; kernels see them through SceneView.dbg and ShadeContext.dbg.
+@fieldwise_init
+struct DebugSwitches(TrivialRegisterPassable):
+    var gsms: Int32                 # GONZALES_GSMS_DEBUG
+    var gsms_stage: Int32           # GONZALES_GSMS_STAGE
+    var vcm_sss_camera_only: Bool   # GONZALES_VCM_SSS_CAMERA_ONLY
+
+    @staticmethod
+    def none() -> Self:
+        return Self(Int32(0), Int32(0), False)
+
+    @staticmethod
+    def from_env() -> Self:
+        try:
+            return Self(Int32(env_int["GONZALES_GSMS_DEBUG"](0)), Int32(env_int["GONZALES_GSMS_STAGE"](0)),
+                        env_int["GONZALES_VCM_SSS_CAMERA_ONLY"](0) != 0)
+        except:
+            print("Warning: GONZALES_GSMS_DEBUG, GONZALES_GSMS_STAGE, GONZALES_VCM_SSS_CAMERA_ONLY take integers; ignored", file=stderr)
+            return Self.none()
 
 
 # Warns once for each GONZALES_* or GZ_* variable at startup that is no switch (a typo).

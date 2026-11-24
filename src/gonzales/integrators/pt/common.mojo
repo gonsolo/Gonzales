@@ -8,6 +8,7 @@ from gonzales.scene.appearance.materials import GpuTexture
 from gonzales.scene.shapes.displacement import displaced_hit_normal
 from gonzales.scene.shapes.patches import patch_hit_normal
 from gonzales.scene.shapes.motion import MotionTable
+from gonzales.scene.shapes.displaced_patches import subdiv_tri_normal
 from gonzales.scene.shapes.primitives import Intersection, TriangleMesh, Sphere, Instance, mesh_uv, mesh_has_uvs, mesh_face
 from gonzales.core.geometry import Ray
 from gonzales.scene.shapes.primitives import mesh_pos, mesh_vi, alpha_killed
@@ -26,7 +27,6 @@ from gonzales.core.spectrum import spec_refl_unbounded, SpectralSample, SampledW
 from gonzales.scene.appearance.tile_cache import TILE_WITHHOLD_CAMERA
 from gonzales.transport.texturing import _apply_surface_maps, _decode_tangent_normal, _get_tri_verts, _ptex_ask, _ptex_need, _ptex_tri, ptex_tiled_missing, _tex_lookup, sample_texture
 from gonzales.transport.shade_context import GIPendingX1, ShadeContext
-from gonzales.transport.glossy_sms import GSMS_DEBUG
 from gonzales.transport.manifold import _emitter_face_normal, _interp_vertex_normal
 from gonzales.scene.shapes.primitives import PrimKind
 
@@ -123,7 +123,7 @@ def _shading_normal(
     hit came from an instanced BLAS (instance_idx >= 0), transformed to world
     space — mesh.normals are per-vertex OBJECT-space data in that case, so
     the interpolated result is transformed the same way before comparison."""
-    if _is_real_ptr(mesh.disp) or _is_real_ptr(mesh.patches):   # _hit_geom's geo_normal is the surface's already
+    if _is_real_ptr(mesh.disp) or _is_real_ptr(mesh.patches) or _is_real_ptr(mesh.subdiv):   # _hit_geom's geo_normal is the surface's already
         return geo_normal
     var sn = _interp_vertex_normal(mesh, v0, v1, v2, bu, bv, instance_idx, instances, motion=motion)
     if dot(sn, sn) == Float32(0.0):
@@ -340,6 +340,8 @@ def _hit_geom(
         dn = displaced_hit_normal(mesh.disp, Int(inter.primId.id2), inter.u, inter.v)
     elif _is_real_ptr(mesh.patches):
         dn = patch_hit_normal(mesh.patches, Int(inter.primId.id2), inter.u, inter.v)
+    elif _is_real_ptr(mesh.subdiv):
+        dn = subdiv_tri_normal(mesh.subdiv, Int(inter.primId.id2), inter.u, inter.v, inter.tHit)
     var gnr = _geom_normal_and_ray(path_ptr, p0, p1, p2, instance_idx, instances, dn, motion=motion)
     return (True, False, gnr[0], gnr[1], gnr[2], mesh, v0, v1, v2)
 
@@ -381,7 +383,7 @@ def _clamped(ctx: ShadeContext, c: SpectralSample, bounce: Int) -> SpectralSampl
     """Cycles' sample clamp (film_clamp_light): a light contribution whose channels sum past the limit is scaled down to
     it. `bounce` is Cycles' index: 0 for light reaching the camera through the first scattering vertex (direct),
     above for indirect; emission found by a path counts one less than the path's bounces. A limit of 0 is none."""
-    comptime if GSMS_DEBUG != 0:
+    if ctx.dbg.gsms != Int32(0):
         return SpectralSample(Float32(0))
     var limit = ctx.clamp[1] if bounce > 0 else ctx.clamp[0]
     if limit <= Float32(0):

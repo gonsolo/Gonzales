@@ -32,6 +32,7 @@
 from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, TestSuite
 from gonzales.scene.appearance.light_tree import light_tree_empty
+from gonzales.core.env import DebugSwitches
 from gonzales.scene.shapes.curves import CurveBvh
 from gonzales.core.sampling import ThinLens
 from gonzales.scene.appearance.footprint import CameraFootprint
@@ -154,6 +155,7 @@ def _build_scene() -> SceneView:
         BVH4.none(),
         Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(),
         MotionTable.none(),
+        DebugSwitches.none(),
     )
 
 def _identity_camera_matrices() -> Tuple[Pointer[Float32, MutUntrackedOrigin], Pointer[Float32, MutUntrackedOrigin]]:

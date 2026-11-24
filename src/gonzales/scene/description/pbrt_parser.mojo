@@ -1,6 +1,6 @@
 from std.collections import Array
 from std.ffi import external_call
-from gonzales.core.env import env_str, env_int, env_on
+from gonzales.core.env import env_str, env_int, env_on, DebugSwitches
 from std.time import perf_counter_ns
 from std.memory.alloc import unsafe_alloc
 from std.memory import unsafe_memcpy
@@ -36,9 +36,10 @@ from gonzales.core.spectrum import SpectralHandle
 from gonzales.core.sampling import gaussian_norm, ThinLens
 from gonzales.scene.shapes.ply import load_ply
 from gonzales.scene.shapes.ply_prefetch import PlyPrefetch, scan_plys, load_all_plys
-from gonzales.scene.description.displacement_builder import apply_shape_displacement
+from gonzales.scene.description.displacement_builder import apply_shape_displacement, apply_subdiv_displacement, subdiv_host_surface, load_subdiv_meshes
 from gonzales.scene.shapes.displacement import DisplacedMesh, DisplacedTri
 from gonzales.scene.shapes.patches import BezierPatch
+from gonzales.scene.shapes.displaced_patches import SubdivSurface
 from gonzales.scene.description.material_builder import _psc_handle_make_named_material, _psc_handle_named_material, _imagemap_affine
 from gonzales.scene.appearance.measured_bsdf import load_measured_brdf_full
 from gonzales.scene.description.light_builder import _psc_handle_area_light_source, handle_light_source
@@ -1509,6 +1510,7 @@ def handle_shape(handle: Pointer[PbrtScanner, MutUntrackedOrigin],
             if cache_i < 0:
                 nrm_ptr.unsafe_free()
         apply_shape_displacement(s, params)
+        apply_subdiv_displacement(s)
         if cache_i >= 0:
             s[unsafe_offset=0].ply_cache[unsafe_offset=0].release(cache_i)
         else:
@@ -1886,7 +1888,7 @@ def _wrap_world_meshes(s: Pointer[SceneParseState, MutUntrackedOrigin]):
             var nv = len(m.points) // 4
             if (m.is_object_template or m.is_area_light or m.alpha_mask >= Int32(0) or m.alpha_const < Float32(1.0)
                     or m.inside_medium >= Int32(0) or m.outside_medium >= Int32(0) or nv == 0 or len(m.face_idxs) == 0
-                    or m.disp_idx >= Int32(0) or len(m.patch_cp) > 0):
+                    or m.disp_idx >= Int32(0) or m.subdiv_idx >= Int32(0) or len(m.patch_cp) > 0):
                 break
             var uv = len(m.uvs) >= nv * 2; var nrm = len(m.normals) >= nv * 3
             if j == i:
@@ -1934,7 +1936,7 @@ def _merge_template_meshes(s: Pointer[SceneParseState, MutUntrackedOrigin], defa
             ref m = s[unsafe_offset=0].meshes[mi]
             var nv = len(m.points) // 4
             if (m.is_area_light or m.alpha_mask >= Int32(0) or m.alpha_const < Float32(1.0)
-                    or m.inside_medium >= Int32(0) or m.outside_medium >= Int32(0) or m.disp_idx >= Int32(0) or len(m.patch_cp) > 0
+                    or m.inside_medium >= Int32(0) or m.outside_medium >= Int32(0) or m.disp_idx >= Int32(0) or m.subdiv_idx >= Int32(0) or len(m.patch_cp) > 0
                     or (len(m.uvs) >= nv * 2 and nv > 0) != has_uv or (len(m.normals) >= nv * 3 and nv > 0) != has_nrm):
                 ok = False
                 break
@@ -2623,6 +2625,8 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
                  verbose: Bool = False,
                  curves_apart: Bool = False):     # the curves stay out of the BVHs: the GPU builds their clusters
 
+    load_subdiv_meshes(s)   # displaced subdivision meshes, now that the instances are known
+
     # ---- Camera matrices ----
     var c2w = unsafe_alloc[Float32](16)
     var cam2w_tmp = unsafe_alloc[Float32](16)
@@ -2958,6 +2962,9 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
             var dm = unsafe_alloc[DisplacedMesh](1)
             dm[unsafe_offset=0] = s[unsafe_offset=0].disp_meshes[Int(ma.disp_idx)]
             meshes[unsafe_offset=i].disp = dm
+        meshes[unsafe_offset=i].subdiv = Pointer[SubdivSurface, MutUntrackedOrigin].unsafe_dangling()
+        if ma.subdiv_idx >= Int32(0):
+            meshes[unsafe_offset=i].subdiv = subdiv_host_surface(s, Int(ma.subdiv_idx))
         meshes[unsafe_offset=i].patches = Pointer[BezierPatch, MutUntrackedOrigin].unsafe_dangling()
         if nt > 0 and len(ma.patch_cp) >= nt * 48:
             var pa = unsafe_alloc[BezierPatch](nt)
@@ -4945,6 +4952,7 @@ def mojo_parsed_scene_descriptor(
         if psc[unsafe_offset=0].materials[unsafe_offset=mi].is_specular_glass():
             any_glass = True
     sd[unsafe_offset=0].hasGlass        = Int32(3) if any_glass else Int32(0)   # bit 0: MNEE, bit 1: glossy SMS
+    sd[unsafe_offset=0].dbg             = DebugSwitches.from_env()
     sd[unsafe_offset=0].lens            = psc[unsafe_offset=0].camera_lens()
     sd[unsafe_offset=0].filterGlossy    = Float32(0)
     sd[unsafe_offset=0].clamp           = SIMD[DType.float32, 2](0)
