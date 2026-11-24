@@ -6,7 +6,29 @@ from std.bit import count_leading_zeros
 from std.math import max, min, sqrt, abs, floor
 from gonzales.core.geometry import Vec3f, cross, dot
 from gonzales.scene.shapes.displaced_patches import DispSurface, BLFrame, prim_patch, sub_square, _bl_frame, _bl_cell, _mean_normal, \
-    _bl_leaf, _leaf_size
+    _bl_leaf, _leaf_size, patch_at, _heights8, _leaf_hit
+from gonzales.scene.shapes.patches import BezierPatch, patch_eval
+
+
+@fieldwise_init
+struct _Base(TrivialRegisterPassable):
+    """The sub-square's base: its bilinear frame, or with EX the limit patch over [s0, s0 + S] x [t0, t0 + S]."""
+    var fr: BLFrame
+    var d: DispSurface
+    var pi: Int
+    var org: Vec3f
+    var s0: Float32
+    var t0: Float32
+    var S: Float32
+
+
+@always_inline
+def _exact(d: DispSurface, pi: Int, org: Vec3f, s: Float32, t: Float32) -> Tuple[Vec3f, Vec3f, Vec3f, Vec3f]:
+    """The limit point (from org), its unit normal and its s and t derivatives at patch (s, t)."""
+    var q = patch_at(d, pi, s, t); var o = Vec3f(q.x[0], q.y[0], q.z[0])
+    var e = patch_eval(BezierPatch(q.x - o.x, q.y - o.y, q.z - o.z), s, t)
+    var n = cross(e[1], e[2]); var l = sqrt(dot(n, n))
+    return ((o - org) + e[0], n * (Float32(1) / l) if l > Float32(0) else Vec3f(0, 0, 0), e[1], e[2])
 
 
 @always_inline
@@ -15,29 +37,36 @@ def _corner3(v: SIMD[DType.float32, 4], a: Float32, b: Float32) -> Float32:
 
 
 @always_inline
-def _pn(fr: BLFrame, a: Float32, b: Float32) -> Tuple[Vec3f, Vec3f]:
-    """The base point and blended normal at local (a, b): bilinear in the corners 00 10 11 01."""
+def _pn[EX: Bool](bs: _Base, a: Float32, b: Float32) -> Tuple[Vec3f, Vec3f]:
+    """The base point and normal at local (a, b): bilinear in the corners 00 10 11 01, or with EX the limit surface's."""
+    comptime if EX:
+        var e = _exact(bs.d, bs.pi, bs.org, bs.s0 + a * bs.S, bs.t0 + b * bs.S)
+        return (e[0], e[1])
+    var fr = bs.fr
     return (Vec3f(_corner3(fr.px, a, b), _corner3(fr.py, a, b), _corner3(fr.pz, a, b)),
             Vec3f(_corner3(fr.nx, a, b), _corner3(fr.ny, a, b), _corner3(fr.nz, a, b)))
 
 
 @always_inline
-def _psi(fr: BLFrame, dir: Vec3f, a: Float32, b: Float32) -> Float32:
+def _psi[EX: Bool](bs: _Base, dir: Vec3f, a: Float32, b: Float32) -> Float32:
     """det(B - O, N, D): zero where the displacement line through (a, b) meets the ray (O at the frame's origin)."""
-    var q = _pn(fr, a, b)
+    var q = _pn[EX](bs, a, b)
     return dot(q[0], cross(q[1], dir))
 
 
-def _invert(fr: BLFrame, x: Vec3f, a0: Float32, b0: Float32) -> SIMD[DType.float32, 2]:
-    """(a, b) whose displacement line passes x: Gauss-Newton on (B - x) x N = 0."""
-    var a = a0; var b = b0
+def _invert[EX: Bool](bs: _Base, x: Vec3f, a0: Float32, b0: Float32) -> SIMD[DType.float32, 2]:
+    """(a, b) whose displacement line passes x: Gauss-Newton on (B - x) x N = 0 (EX: the frame's normal derivatives)."""
+    var a = a0; var b = b0; var fr = bs.fr
     for _ in range(8):
-        var q = _pn(fr, a, b)
+        var q = _pn[EX](bs, a, b)
         var p = q[0] - x; var n = q[1]
         var pa = Vec3f(_corner3(fr.px, Float32(1), b) - _corner3(fr.px, Float32(0), b), _corner3(fr.py, Float32(1), b) - _corner3(fr.py, Float32(0), b),
                        _corner3(fr.pz, Float32(1), b) - _corner3(fr.pz, Float32(0), b))
         var pb = Vec3f(_corner3(fr.px, a, Float32(1)) - _corner3(fr.px, a, Float32(0)), _corner3(fr.py, a, Float32(1)) - _corner3(fr.py, a, Float32(0)),
                        _corner3(fr.pz, a, Float32(1)) - _corner3(fr.pz, a, Float32(0)))
+        comptime if EX:
+            var e = _exact(bs.d, bs.pi, bs.org, bs.s0 + a * bs.S, bs.t0 + b * bs.S)
+            pa = e[2] * bs.S; pb = e[3] * bs.S
         var na = Vec3f(_corner3(fr.nx, Float32(1), b) - _corner3(fr.nx, Float32(0), b), _corner3(fr.ny, Float32(1), b) - _corner3(fr.ny, Float32(0), b),
                        _corner3(fr.nz, Float32(1), b) - _corner3(fr.nz, Float32(0), b))
         var nb = Vec3f(_corner3(fr.nx, a, Float32(1)) - _corner3(fr.nx, a, Float32(0)), _corner3(fr.ny, a, Float32(1)) - _corner3(fr.ny, a, Float32(0)),
@@ -55,9 +84,9 @@ def _invert(fr: BLFrame, x: Vec3f, a0: Float32, b0: Float32) -> SIMD[DType.float
 
 
 @always_inline
-def _ray_t(fr: BLFrame, dir: Vec3f, a: Float32, b: Float32) -> Float32:
+def _ray_t[EX: Bool](bs: _Base, dir: Vec3f, a: Float32, b: Float32) -> Float32:
     """The ray parameter where the ray passes the displacement line through (a, b): least squares of t D - s N = B."""
-    var q = _pn(fr, a, b); var p = q[0]; var n = q[1]
+    var q = _pn[EX](bs, a, b); var p = q[0]; var n = q[1]
     var dn = dot(dir, n); var nn = dot(n, n); var det = dn * dn - nn
     if det == Float32(0):
         return dot(dir, p)
@@ -76,13 +105,13 @@ def _edge_pt(e: Int, x: Float32) -> SIMD[DType.float32, 2]:
     return SIMD[DType.float32, 2](0, x)
 
 
-def _boundary(fr: BLFrame, dir: Vec3f, t0: Float32, t1: Float32) -> SIMD[DType.float32, 8]:
+def _boundary[EX: Bool](bs: _Base, dir: Vec3f, t0: Float32, t1: Float32) -> SIMD[DType.float32, 8]:
     """Where the projection crosses the square's boundary within [t0, t1]: the first crossing's (a, b, t) and the last's,
     and their count (psi is quadratic along an edge)."""
     var first = SIMD[DType.float32, 4](0, 0, Float32(1e30), 0); var last = SIMD[DType.float32, 4](0, 0, Float32(-1e30), 0); var cnt = 0
     for e in range(4):
-        var f0 = _psi(fr, dir, _edge_pt(e, 0)[0], _edge_pt(e, 0)[1]); var fm = _psi(fr, dir, _edge_pt(e, 0.5)[0], _edge_pt(e, 0.5)[1])
-        var f1 = _psi(fr, dir, _edge_pt(e, 1)[0], _edge_pt(e, 1)[1])
+        var f0 = _psi[EX](bs, dir, _edge_pt(e, 0)[0], _edge_pt(e, 0)[1]); var fm = _psi[EX](bs, dir, _edge_pt(e, 0.5)[0], _edge_pt(e, 0.5)[1])
+        var f1 = _psi[EX](bs, dir, _edge_pt(e, 1)[0], _edge_pt(e, 1)[1])
         var c2 = Float32(2) * (f0 + f1) - Float32(4) * fm; var c1 = f1 - f0 - c2   # psi(x) = f0 + c1 x + c2 x^2
         var r = SIMD[DType.float32, 2](-1)
         if abs(c2) < Float32(1e-12) * (abs(c1) + abs(f0)):
@@ -95,7 +124,7 @@ def _boundary(fr: BLFrame, dir: Vec3f, t0: Float32, t1: Float32) -> SIMD[DType.f
                 r[0] = q / c2; r[1] = f0 / q if q != Float32(0) else Float32(-1)
         comptime for g in range(2):
             if r[g] >= Float32(0) and r[g] <= Float32(1):
-                var pt = _edge_pt(e, r[g]); var tt = _ray_t(fr, dir, pt[0], pt[1])
+                var pt = _edge_pt(e, r[g]); var tt = _ray_t[EX](bs, dir, pt[0], pt[1])
                 if tt >= t0 and tt <= t1:
                     cnt += 1
                     if tt < first[2]:
@@ -122,7 +151,22 @@ def _span(c: Tuple[Vec3f, Vec3f, Float32, Float32, Float32], n: Vec3f, dir: Vec3
     return SIMD[DType.float32, 2](t0, t1)
 
 
-def intersect_march[DBG: Bool = False](d: DispSurface, prim: Int, org: Vec3f, dir: Vec3f, t_max: Float32) -> Tuple[Bool, Float32, Float32, Float32, Int, Float32]:
+def _ex_leaf(bs: _Base, f: Int, dom: Tuple[Float32, Float32, Float32, Float32], dir: Vec3f, t_max: Float32) -> Tuple[Bool, Float32, Float32, Float32]:
+    """_bl_leaf with its 8 points on the limit surface."""
+    var d = bs.d; var pi = bs.pi
+    var s0 = dom[0]; var s1 = dom[0] + dom[2]; var t0 = dom[1]; var t1 = dom[1] + dom[3]
+    var sm = s0 + Float32(0.5) * dom[2]; var tm = t0 + Float32(0.5) * dom[3]
+    var cs = SIMD[DType.float32, 8](s0, s1, s1, s0, sm, s1, sm, s0)
+    var ct = SIMD[DType.float32, 8](t0, t0, t1, t1, t0, tm, t1, tm)
+    var hs = _heights8(d, f, d.sq[unsafe_offset=3 * pi], d.sq[unsafe_offset=3 * pi + 1], d.sq[unsafe_offset=3 * pi + 2], cs, ct)
+    var cp = Array[Vec3f, 8](fill=Vec3f(0, 0, 0))
+    for k in range(8):
+        var e = _exact(d, pi, bs.org, cs[k], ct[k])
+        cp[k] = e[0] + e[1] * (hs[k] * d.scale) if d.scale > Float32(0) else e[0]
+    return _leaf_hit(cp, s0, s1, t0, t1, dir, t_max)
+
+
+def intersect_march[DBG: Bool = False, EX: Bool = False](d: DispSurface, prim: Int, org: Vec3f, dir: Vec3f, t_max: Float32) -> Tuple[Bool, Float32, Float32, Float32, Int, Float32]:
     """The nearest hit of sub-square prim, marching its leaf-sized cells along the ray's projection: (hit, t, s, t, steps,
     the cell's size)."""
     var pk = prim_patch(d, prim); var pi = pk[0]; var sq = sub_square(pk[2], pk[1])
@@ -131,6 +175,7 @@ def intersect_march[DBG: Bool = False](d: DispSurface, prim: Int, org: Vec3f, di
     var texels = S * d.sq[unsafe_offset=3 * pi + 2] * Float32(1 << max(Int(d.hdr[unsafe_offset=3 * f + 1]), Int(d.hdr[unsafe_offset=3 * f + 2])))
     var fr = _bl_frame(d, pi, pk[1], org)
     var nrm = _mean_normal(fr)
+    var bs = _Base(fr, d, pi, org, sq[0], sq[1], S)
     var inv = Vec3f(Float32(1) / dir.x, Float32(1) / dir.y, Float32(1) / dir.z)
     var c = _bl_cell(d, pi, f, fr, sq[0], sq[1], inv_s, (sq[0], sq[1], S, S), nrm)
     var sp = _span(c, nrm, dir, inv, t_max, Float32(5e-3))
@@ -146,12 +191,12 @@ def intersect_march[DBG: Bool = False](d: DispSurface, prim: Int, org: Vec3f, di
     var nf = Float32(nc); var i = 0; var j = 0; var i1 = 0; var j1 = 0; var side = -1   # side: the start cell's entry edge, -1 inside
     if nc > 1:   # one cell needs no projection
         # Ends of the projection inside the square: an end's inversion when it lies inside, else a boundary crossing.
-        var a0b0 = _invert(fr, dir * sp[0], Float32(0.5), Float32(0.5)); var a1b1 = _invert(fr, dir * sp[1], a0b0[0], a0b0[1])
+        var a0b0 = _invert[EX](bs, dir * sp[0], Float32(0.5), Float32(0.5)); var a1b1 = _invert[EX](bs, dir * sp[1], a0b0[0], a0b0[1])
         comptime e = Float32(1e-4)
         var in0 = a0b0[0] >= -e and a0b0[0] <= 1 + e and a0b0[1] >= -e and a0b0[1] <= 1 + e
         var in1 = a1b1[0] >= -e and a1b1[0] <= 1 + e and a1b1[1] >= -e and a1b1[1] <= 1 + e
         if not in0 or not in1:
-            var bd = _boundary(fr, dir, sp[0], sp[1])
+            var bd = _boundary[EX](bs, dir, sp[0], sp[1])
             if not in0:
                 if bd[7] == Float32(0):
                     return (False, t_max, Float32(0), Float32(0), 1, S)
@@ -168,7 +213,12 @@ def intersect_march[DBG: Bool = False](d: DispSurface, prim: Int, org: Vec3f, di
     # Trace the projection: leave each cell through an edge psi changes sign along, not the one it came in by.
     for _ in range(4 * nc):
         steps += 1
-        var lh = _bl_leaf(d, pi, f, fr, sq[0], sq[1], inv_s, (sq[0] + Float32(i) * cw, sq[1] + Float32(j) * cw, cw, cw), dir, t_max)
+        var cd = (sq[0] + Float32(i) * cw, sq[1] + Float32(j) * cw, cw, cw)
+        var lh: Tuple[Bool, Float32, Float32, Float32]
+        comptime if EX:
+            lh = _ex_leaf(bs, f, cd, dir, t_max)
+        else:
+            lh = _bl_leaf(d, pi, f, fr, sq[0], sq[1], inv_s, cd, dir, t_max)
         comptime if DBG:
             print("      cell", i, j, "hit", lh[0], lh[1])
         if lh[0]:   # in ray order: the first hit is the nearest
@@ -176,8 +226,8 @@ def intersect_march[DBG: Bool = False](d: DispSurface, prim: Int, org: Vec3f, di
         if i == i1 and j == j1:
             break
         var a_lo = Float32(i) / nf; var a_hi = Float32(i + 1) / nf; var b_lo = Float32(j) / nf; var b_hi = Float32(j + 1) / nf
-        var s00 = _psi(fr, dir, a_lo, b_lo) <= Float32(0); var s10 = _psi(fr, dir, a_hi, b_lo) <= Float32(0)
-        var s11 = _psi(fr, dir, a_hi, b_hi) <= Float32(0); var s01 = _psi(fr, dir, a_lo, b_hi) <= Float32(0)
+        var s00 = _psi[EX](bs, dir, a_lo, b_lo) <= Float32(0); var s10 = _psi[EX](bs, dir, a_hi, b_lo) <= Float32(0)
+        var s11 = _psi[EX](bs, dir, a_hi, b_hi) <= Float32(0); var s01 = _psi[EX](bs, dir, a_lo, b_hi) <= Float32(0)
         var best_e = -1; var best_d = 1 << 30
         comptime for ed in range(4):
             var crosses = (s00 != s10) if ed == 0 else ((s10 != s11) if ed == 1 else ((s11 != s01) if ed == 2 else (s01 != s00)))

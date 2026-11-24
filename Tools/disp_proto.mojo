@@ -318,7 +318,7 @@ def _rq_trace[M: Int, R: Bool = False, PD: Bool = False, XU: Bool = False](accel
                 continue
             var r: Tuple[Bool, Float32, Float32, Float32, Int, Float32]
             comptime if M == 7:   # LEAF=march: the marching traversal, in a kernel of its own
-                r = intersect_march(d, prim, org, dir, h.t)
+                r = intersect_march[False, get_defined_int["MARCH_EXACT", 0]() != 0](d, prim, org, dir, h.t)
             else:
                 r = intersect_displaced[M](d, prim, org, dir, h.t, 1)
             comptime if get_defined_int["GZ_COUNT_CAND", 0]() != 0:   # steps/ray then counts the hardware's candidates
