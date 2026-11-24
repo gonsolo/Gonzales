@@ -219,9 +219,10 @@ def _level_error_px(dt: DispSurface, p: Int, l: Int, o: DispOptions, qerr: Float
     return worst
 
 
-def load_disp_mesh(ptx: String, o: DispOptions, corners: Int = 0, cache: Int = 0) raises -> DispMesh:
+def load_disp_mesh(ptx: String, o: DispOptions, corners: Int = 0, cache: Int = 0, drops: Int = 0) raises -> DispMesh:
     """The displaced mesh of `ptx` for options `o`; corners (an address, 0: the Ptex's own cage): the mesh's positions, 12
-    floats a Ptex face in its (u, v) corner order, for a pose of the cage (src/oiio/disp.cc disp_open)."""
+    floats a Ptex face in its (u, v) corner order, for a pose of the cage (src/oiio/disp.cc disp_open); drops (an address, with
+    a cache): each face's dropped finest levels, 1 Int32 a face, instead of the view's."""
     var tm = List[Int](); tm.append(Int(perf_counter_ns()))   # DISP_TIMES=1: the phases in ms
     var c = _cstr(ptx)
     var counts = unsafe_alloc[Int64](4)
@@ -230,7 +231,13 @@ def load_disp_mesh(ptx: String, o: DispOptions, corners: Int = 0, cache: Int = 0
     view[unsafe_offset=3] = o.pixel; view[unsafe_offset=4] = o.lod if o.pixel > Float32(0) else Float32(0)
     view[unsafe_offset=5] = o.fwd.x; view[unsafe_offset=6] = o.fwd.y; view[unsafe_offset=7] = o.fwd.z
     view[unsafe_offset=8] = o.cos_cone; view[unsafe_offset=9] = o.far
-    var hd = external_call["disp_cache_view", Int](cache, counts, view) if cache != 0 else external_call["disp_open", Int](c, Int32(2), counts, view, corners)
+    var hd: Int
+    if cache != 0 and drops != 0:
+        hd = external_call["disp_cache_drops", Int](cache, counts, drops)
+    elif cache != 0:
+        hd = external_call["disp_cache_view", Int](cache, counts, view)
+    else:
+        hd = external_call["disp_open", Int](c, Int32(2), counts, view, corners)
     tm.append(Int(perf_counter_ns()))
     c.unsafe_free(); view.unsafe_free()
     if hd == 0:
