@@ -7,7 +7,7 @@ from std.sys.info import is_amd_gpu, is_apple_gpu, is_gpu, is_nvidia_gpu
 from max.gpu import global_idx
 from max.gpu.host import DeviceBuffer, DeviceContext
 from gonzales.scene.shapes.curves import Curve, curve_at, intersect_curve
-from gonzales.core.geometry import Vec3f
+from gonzales.core.geometry import Vec3f, _is_real_ptr
 from gonzales.scene.accel.bvh import _shadow_is_null_material
 from gonzales.scene.appearance.materials import Material
 from gonzales.scene.shapes.primitives import PrimId, PrimKind, TriangleMesh, is_surface_tri
@@ -212,7 +212,7 @@ def xert_trace(accel: MutPointer[UInt8, MutAnyOrigin], ray: XeRayDesc, cv: XePro
             var ib = Int(cv.inst_blas[unsafe_offset=k])
             var pid = Int(external_call["intel_get_hit_primitive_id", UInt32](q, UInt32(1)))
             var any_hit = (ray.flags & XERT_ANY_HIT) != 0
-            if Int(cv.subdiv) != 0:   # a sub-square of a displaced subdivision mesh: past the structure's leaves
+            if _is_real_ptr(cv.subdiv):   # a sub-square of a displaced subdivision mesh: past the structure's leaves
                 var s0 = Int(cv.subdiv[unsafe_offset=ib]); var s1 = Int(cv.subdiv[unsafe_offset=ib + 1])
                 if s1 > s0 + 1 and pid >= Int(cv.subdiv[unsafe_offset=s0]):
                     n_sd += 1
@@ -286,7 +286,7 @@ def xert_trace(accel: MutPointer[UInt8, MutAnyOrigin], ray: XeRayDesc, cv: XePro
                     break
             external_call["intel_ray_query_start_traversal", NoneType](q)
             external_call["intel_ray_query_sync", NoneType](q)
-        if Int(cv.subdiv) != 0 and (cv.subdiv[unsafe_offset=-1] & 1) != 0:
+        if _is_real_ptr(cv.subdiv) and (cv.subdiv[unsafe_offset=-1] & 1) != 0:
             var st = cv.subdiv.unsafe_offset(-XERT_SD_HEADER).unsafe_bitcast[Int64]()
             _ = Atomic.fetch_add(st, Int64(1))
             if n_oth > 0:
@@ -331,7 +331,7 @@ def xert_trace(accel: MutPointer[UInt8, MutAnyOrigin], ray: XeRayDesc, cv: XePro
                 external_call["intel_get_hit_barycentrics", NoneType](Pointer(to=uv), q, UInt32(0))   # struct return: sret first
                 hit.u = uv[0]
                 hit.v = uv[1]
-                if Int(cv.subdiv) != 0 and hit.slot < cv.piece_base:   # a flat sub-square's triangle: back to its cage triangle and (u, v)
+                if _is_real_ptr(cv.subdiv) and hit.slot < cv.piece_base:   # a flat sub-square's triangle: back to its cage triangle and (u, v)
                     var ib = Int(cv.inst_blas[unsafe_offset=Int(hit.slot)])
                     var s0 = Int(cv.subdiv[unsafe_offset=ib]); var s1 = Int(cv.subdiv[unsafe_offset=ib + 1])
                     for j in range(s0 + 1, s1, 5):
