@@ -1,7 +1,7 @@
 from std.collections import Array
 from gonzales.core.geometry import RGB, Vec3f
 from gonzales.scene.shapes.displacement import DisplacedMesh, Rmip
-from gonzales.scene.shapes.disp_build import DispMesh
+from gonzales.scene.description.disp_build import DispMesh
 from std.os.path import exists
 from gonzales.scene.shapes.ply_prefetch import PlyPrefetch
 
@@ -370,7 +370,7 @@ struct SceneParseState(Movable):
     var disp_meshes: List[DisplacedMesh]
     var disp_map_keys: List[String]
     var disp_maps: List[Rmip]
-    # Displaced Catmull-Clark meshes from Ptex displacement (scene/shapes/disp_build.mojo), one per file and pose, with the height scale
+    # Displaced Catmull-Clark meshes from Ptex displacement (scene/description/disp_build.mojo), one per file and pose, with the height scale
     var subdiv_meshes: List[DispMesh]
     var subdiv_files:  List[String]
     var subdiv_scale:  List[Float32]

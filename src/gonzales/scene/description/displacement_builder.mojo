@@ -11,7 +11,7 @@ from gonzales.scene.appearance.materials import GpuTexture
 from gonzales.scene.description.lexer import ParameterDictionary
 from gonzales.scene.description.parse_types import SceneParseState, MeshAccum
 from gonzales.scene.description.material_builder import _imagemap_affine
-from gonzales.scene.shapes.disp_build import DispOptions, DispMesh, load_disp_mesh, disp_bounds, empty_disp_mesh, in_cone
+from gonzales.scene.description.disp_build import DispOptions, DispMesh, load_disp_mesh, disp_bounds, empty_disp_mesh, in_cone
 from gonzales.scene.shapes.displaced_patches import SubdivSurface
 from gonzales.scene.shapes.displacement import DisplacedMesh, DisplacedTri, Rmip, displaced_tri, load_height_map
 
@@ -170,7 +170,7 @@ def subdiv_host_surface(s: Pointer[SceneParseState, MutUntrackedOrigin], k: Int)
 
 def apply_subdiv_displacement(s: Pointer[SceneParseState, MutUntrackedOrigin]):
     """GONZALES_SUBDIV_DISP=1: a mesh whose material has a Ptex "texture displacement" is that Ptex's cage; its displaced
-    Catmull-Clark surface (scene/shapes/disp_build.mojo) loads after the parse, once per file (load_subdiv_meshes)."""
+    Catmull-Clark surface (scene/description/disp_build.mojo) loads after the parse, once per file (load_subdiv_meshes)."""
     if getenv("GONZALES_SUBDIV_DISP") != "1":
         return
     var mi = Int(s[unsafe_offset=0].cur_attr.mat_idx)

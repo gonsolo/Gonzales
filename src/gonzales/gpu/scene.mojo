@@ -26,7 +26,7 @@ from gonzales.scene.appearance.host_textures import decode_host_textures, set_te
 from gonzales.scene.shapes.displacement import DisplacedMesh, DisplacedTri, Rmip
 from gonzales.scene.shapes.patches import BezierPatch
 from gonzales.scene.shapes.displaced_patches import SubdivSurface
-from gonzales.scene.shapes.disp_build import upload_subdiv
+from gonzales.scene.description.disp_build import upload_subdiv
 from gonzales.scene.appearance.ptex_cache import PtexCache, PTEX_QUEUE_CAP
 from gonzales.scene.appearance.tile_cache import TileCache, TILE_REQ_MAX, TILE_STAGE_CHUNK, PTEX_SLOT_BYTES, TILE_REQ_COUNT, TILE_REQS
 from gonzales.transport.restir_di import DIReservoir
