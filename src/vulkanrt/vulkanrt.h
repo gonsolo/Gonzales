@@ -30,6 +30,7 @@ typedef struct {
     int32_t quads;              // quad-soup form (no vertexIndices): never set for the meshes this bridge gets
     const void* disp;           // shape-level displacement: unused here, layout only
     const void* patches;        // Bezier patches of a subdivision mesh: unused here, layout only
+    const void* subdiv;         // displaced subdivision surface: unused here, layout only
 } VulkanRtMesh;
 
 // Task #162 step 1 smoke test: stand up a headless Vulkan instance/device
