@@ -1,4 +1,4 @@
-from std.ffi import external_call
+from std.autodiff import autodiff
 from std.math import sqrt, cos, sin
 from std.memory import Pointer
 from std.memory.alloc import unsafe_alloc
@@ -132,8 +132,7 @@ def trace(params: FPtr, px: Int, py: Int, key: UInt64) -> Color:
     return L
 
 
-@export
-def vertex_term(params: FPtr, wall: Int, adj: FPtr) abi("C") -> Float64:
+def vertex_term(params: FPtr, wall: Int, adj: FPtr) -> Float64:
     var f = bsdf_weight(params, wall)
     return adj[0] * f[0] + adj[1] * f[1] + adj[2] * f[2]
 
@@ -158,7 +157,7 @@ def replay(params: FPtr, dparams: FPtr, px: Int, py: Int, key: UInt64, L: Color,
         # Lrest = thr * w * Lo_next, so dL/dw = thr * Lo_next = Lrest / w.
         for c in range(3):
             buf[c] = adj[c] * Lrest[c] / w[c] if w[c] != 0.0 else 0.0
-        external_call["__enzyme_autodiff_vertex", NoneType](vertex_term, params, dparams, wall, buf, dbuf)
+        autodiff[vertex_term](params, dparams, wall, buf, dbuf)
         thr *= w
         bounce(r, axis, key, depth)
 
@@ -180,8 +179,7 @@ def render(params: FPtr, img: FPtr, seed: Int, spp: Int):
             img[i + 2] = c[2]
 
 
-@export
-def lin(params: FPtr, resid: FPtr, seed: Int, spp: Int) abi("C") -> Float64:
+def lin(params: FPtr, resid: FPtr, seed: Int, spp: Int) -> Float64:
     var acc = 0.0
     for py in range(H):
         for px in range(W):
@@ -195,7 +193,7 @@ def lin(params: FPtr, resid: FPtr, seed: Int, spp: Int) abi("C") -> Float64:
 
 
 def grad_tape(params: FPtr, dparams: FPtr, resid: FPtr, dresid: FPtr, seed: Int, spp: Int):
-    external_call["__enzyme_autodiff_tape", NoneType](lin, params, dparams, resid, dresid, seed, spp)
+    autodiff[lin](params, dparams, resid, dresid, seed, spp)
 
 
 def grad_prb(params: FPtr, dparams: FPtr, resid: FPtr, buf: FPtr, seed: Int, spp: Int):
