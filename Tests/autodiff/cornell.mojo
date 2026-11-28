@@ -279,6 +279,17 @@ def main() raises:
             worst = max(worst, rel)
             print("grad", i, "tape", dtape[i], "prb", dparams[i], "rel", rel)
         print("worst relative difference:", worst)
+        var worst_fd = 0.0
+        for i in range(NPARAM):
+            var p0 = params[i]
+            params[i] = p0 + 1e-5
+            var up = lin(params, img, 8, 4)
+            params[i] = p0 - 1e-5
+            var down = lin(params, img, 8, 4)
+            params[i] = p0
+            var fd = (up - down) / 2e-5
+            worst_fd = max(worst_fd, abs(fd - dtape[i]) / abs(dtape[i]))
+        print("worst relative difference to finite differences:", worst_fd)
         return
     if mode == "memtape" or mode == "memprb":
         residual(params, img, target, 7, 4)
