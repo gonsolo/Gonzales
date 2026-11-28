@@ -1,4 +1,4 @@
-from std.autodiff import autodiff, grad
+from std.autodiff import autodiff, detach, grad
 from std.memory import Pointer
 from std.memory.alloc import unsafe_alloc
 
@@ -41,3 +41,22 @@ def main():
     dq[1] = 0.0
     autodiff[dot](p, dp, q, dq)
     print("dp =", dp[0], dp[1], " dq =", dq[0], dq[1], " expected 3 4, 1 2")
+    detach_const_pointer()
+
+
+def scaled_dot(p: FPtr, table: FPtr) -> Float64:
+    return p[0] * table[0] + p[1] * table[1]
+
+
+def detach_const_pointer():
+    var p = unsafe_alloc[Float64](2)
+    var dp = unsafe_alloc[Float64](2)
+    var t = unsafe_alloc[Float64](2)
+    p[0] = 1.0
+    p[1] = 2.0
+    t[0] = 5.0
+    t[1] = 7.0
+    dp[0] = 0.0
+    dp[1] = 0.0
+    autodiff[scaled_dot](p, dp, detach(t))
+    print("const table: dp =", dp[0], dp[1], " expected 5 7")
