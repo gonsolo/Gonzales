@@ -764,17 +764,17 @@ def rgb_to_coeffs_table_lookup_ptr(table: Pointer[Float32, MutUntrackedOrigin], 
         var wj = (Float32(1.0) - tj) if (corner & 2) == 0 else tj
         var wi = (Float32(1.0) - ti) if (corner & 4) == 0 else ti
         var w = wk * wj * wi
-        if w != Float32(0.0):
-            var base = base0
-            comptime if (corner & 1) != 0:
-                base += dk
-            comptime if (corner & 2) != 0:
-                base += dj
-            comptime if (corner & 4) != 0:
-                base += di
-            acc0 += w * table[unsafe_offset=base + 0]
-            acc1 += w * table[unsafe_offset=base + 1]
-            acc2 += w * table[unsafe_offset=base + 2]
+        # No `w != 0` shortcut: a corner of zero weight still has a nonzero derivative (autodiff on a cell edge).
+        var base = base0
+        comptime if (corner & 1) != 0:
+            base += dk
+        comptime if (corner & 2) != 0:
+            base += dj
+        comptime if (corner & 4) != 0:
+            base += di
+        acc0 += w * table[unsafe_offset=base + 0]
+        acc1 += w * table[unsafe_offset=base + 1]
+        acc2 += w * table[unsafe_offset=base + 2]
 
     return RGBSigmoidCoeffs(acc0, acc1, acc2)
 
