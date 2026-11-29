@@ -1,6 +1,7 @@
-# Inverse rendering hello world: swap two materials' albedos to make a target, then recover it from
-# the original scene by gradient descent on the material albedos, on the CPU or the GPU path tracer.
-# GONZALES_OPTIMIZE_SWAP=a,b selects the materials; the scene's spp bounds the sample budget.
+# Inverse rendering: change materials to make a target, then recover it from the original scene by
+# gradient descent, on the CPU or the GPU path tracer. GONZALES_OPTIMIZE_SWAP=a,b swaps two materials'
+# albedos (a == b: none); GONZALES_OPTIMIZE_ROUGH=m,alpha gives conductor m another GGX alpha.
+# The scene's spp bounds the sample budget.
 
 from std.math import sqrt
 from std.random import random_float64, seed
@@ -16,7 +17,10 @@ from gonzales.integrators.pt.prb import ADIO, adio_none
 from gonzales.scene.accel.bvh import SceneView
 from gonzales.scene.appearance.materials import Material
 from gonzales.scene.description.pbrt_parser import ParsedScene_Mojo
+from gonzales.transport.ad_record import AD_NPARAM
 from gonzales.transport.render_state import TileResult
+
+comptime P = AD_NPARAM   # per material: albedo rgb, GGX alpha
 
 
 def _finite(v: Float32) -> Float32:
@@ -33,7 +37,7 @@ trait AlbedoRenderer:
         ...
 
     def upload(mut self) raises:
-        """Makes changed albedos in materials() visible to the renderer."""
+        """Makes changed materials() visible to the renderer."""
         ...
 
 
@@ -84,11 +88,60 @@ struct CpuAlbedoRenderer(AlbedoRenderer):
         pass
 
 
-def _set_albedos[R: AlbedoRenderer](mut r: R, params: Pointer[Float32, MutUntrackedOrigin], nmat: Int) raises:
+def _get_params[R: AlbedoRenderer](r: R, params: Pointer[Float32, MutUntrackedOrigin], nmat: Int):
     for m in range(nmat):
-        r.materials()[unsafe_offset=m].albedo = RGB(params[unsafe_offset=3 * m], params[unsafe_offset=3 * m + 1],
-                                                    params[unsafe_offset=3 * m + 2])
+        var mat = r.materials()[unsafe_offset=m]
+        params[unsafe_offset=P * m] = mat.albedo.r
+        params[unsafe_offset=P * m + 1] = mat.albedo.g
+        params[unsafe_offset=P * m + 2] = mat.albedo.b
+        params[unsafe_offset=P * m + 3] = mat.roughU
+
+
+def _set_params[R: AlbedoRenderer](mut r: R, params: Pointer[Float32, MutUntrackedOrigin], nmat: Int) raises:
+    for m in range(nmat):
+        r.materials()[unsafe_offset=m].albedo = RGB(params[unsafe_offset=P * m], params[unsafe_offset=P * m + 1],
+                                                    params[unsafe_offset=P * m + 2])
+        r.materials()[unsafe_offset=m].roughU = params[unsafe_offset=P * m + 3]
+        r.materials()[unsafe_offset=m].roughV = params[unsafe_offset=P * m + 3]
     r.upload()
+
+
+struct Problem:
+    """Which parameters change in the target and which the optimizer moves."""
+    var a: Int
+    var b: Int
+    var rough_mat: Int   # -1: none
+
+    def __init__(out self, a: Int, b: Int) raises:
+        self.a = a
+        self.b = b
+        self.rough_mat = -1
+        var rough = getenv("GONZALES_OPTIMIZE_ROUGH")
+        if rough != "":
+            self.rough_mat = atol(rough.split(",")[0])
+
+    def target(self, start: Pointer[Float32, MutUntrackedOrigin], tp: Pointer[Float32, MutUntrackedOrigin], np: Int) raises:
+        for i in range(np):
+            tp[unsafe_offset=i] = start[unsafe_offset=i]
+        for c in range(3):
+            tp[unsafe_offset=P * self.a + c] = start[unsafe_offset=P * self.b + c]
+            tp[unsafe_offset=P * self.b + c] = start[unsafe_offset=P * self.a + c]
+        if self.rough_mat >= 0:
+            tp[unsafe_offset=P * self.rough_mat + 3] = Float32(atof(getenv("GONZALES_OPTIMIZE_ROUGH").split(",")[1]))
+
+    def moves(self, i: Int) -> Bool:
+        if i % P == 3:
+            return i // P == self.rough_mat
+        return self.a != self.b
+
+    def label(self, i: Int) -> String:
+        return String("mat ", i // P, " ", "alpha" if i % P == 3 else String("ch ", i % P))
+
+
+def _clamp(i: Int, p: Float32, hi: Float32) -> Float32:
+    if i % P == 3:
+        return min(max(p, Float32(0.01)), Float32(1.0))
+    return min(max(p, Float32(0.001)), hi)
 
 
 def optimize_swap_cpu(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], sd: Pointer[SceneView, MutUntrackedOrigin],
@@ -100,7 +153,8 @@ def optimize_swap_cpu(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], sd: Po
 
 def optimize_swap[R: AlbedoRenderer](mut r: R, nmat: Int, total: Int, fw: Int, fh: Int,
                                      a: Int, b: Int, iterations: Int) raises:
-    var np = 3 * nmat
+    var pr = Problem(a, b)
+    var np = P * nmat
     var n3 = 3 * fw * fh
     var target_spp = min(total, atol(getenv("GONZALES_TARGET_SPP", "1024")))
     var CHUNK = atol(getenv("GONZALES_OPTIMIZE_SPP", "4"))
@@ -112,22 +166,16 @@ def optimize_swap[R: AlbedoRenderer](mut r: R, nmat: Int, total: Int, fw: Int, f
     var target = unsafe_alloc[Float32](n3)
     var img = unsafe_alloc[Float32](n3)
     var resid = unsafe_alloc[Float32](n3)
-    for m in range(nmat):
-        var alb = r.materials()[unsafe_offset=m].albedo
-        params[unsafe_offset=3 * m] = alb.r
-        params[unsafe_offset=3 * m + 1] = alb.g
-        params[unsafe_offset=3 * m + 2] = alb.b
+    _get_params(r, params, nmat)
+    pr.target(params, target_params, np)
     for i in range(np):
-        target_params[unsafe_offset=i] = params[unsafe_offset=i]
         m1[unsafe_offset=i] = 0.0
         m2[unsafe_offset=i] = 0.0
-    for c in range(3):
-        target_params[unsafe_offset=3 * a + c] = params[unsafe_offset=3 * b + c]
-        target_params[unsafe_offset=3 * b + c] = params[unsafe_offset=3 * a + c]
-    _set_albedos(r, target_params, nmat)
+    _set_params(r, target_params, nmat)
     r.render(0, target_spp, target, adio_none())
-    _set_albedos(r, params, nmat)
-    print("optimize: materials", a, "and", b, "swapped;", nmat, "materials,", target_spp, "target spp,", CHUNK, "spp per render")
+    _set_params(r, params, nmat)
+    print("optimize: materials", a, "and", b, "swapped, rough mat", pr.rough_mat, ";", nmat, "materials,",
+          target_spp, "target spp,", CHUNK, "spp per render")
     var span = total - target_spp
     var hi = Float32(atof(getenv("GONZALES_OPTIMIZE_MAX", "1.0")))
     if span < 4 * CHUNK:
@@ -135,7 +183,7 @@ def optimize_swap[R: AlbedoRenderer](mut r: R, nmat: Int, total: Int, fw: Int, f
 
     if getenv("GONZALES_ZEROGRAD") != "":
         # At the target the expected gradient is zero; a component far from zero in standard errors is bias.
-        _set_albedos(r, target_params, nmat)
+        _set_params(r, target_params, nmat)
         var n = 40
         var sum = unsafe_alloc[Float64](np)
         var sum2 = unsafe_alloc[Float64](np)
@@ -154,17 +202,19 @@ def optimize_swap[R: AlbedoRenderer](mut r: R, nmat: Int, total: Int, fw: Int, f
                 var g = Float64(grad[unsafe_offset=i])
                 sum[unsafe_offset=i] += g
                 sum2[unsafe_offset=i] += g * g
-        for m in range(nmat):
-            for c in range(3):
-                var j = 3 * m + c
-                var mean = sum[unsafe_offset=j] / Float64(n)
-                var var_ = sum2[unsafe_offset=j] / Float64(n) - mean * mean
-                var se = sqrt(var_ / Float64(n)) if var_ > 0 else 1e-30
-                print("zerograd mat", m, "ch", c, "mean", mean, "z", mean / se)
+        for i in range(np):
+            if not pr.moves(i):
+                continue
+            var mean = sum[unsafe_offset=i] / Float64(n)
+            var var_ = sum2[unsafe_offset=i] / Float64(n) - mean * mean
+            var se = sqrt(var_ / Float64(n)) if var_ > 0 else 1e-30
+            print("zerograd", pr.label(i), "mean", mean, "z", mean / se)
         return
 
     if getenv("GONZALES_GRADCHECK") != "":
-        # PRB gradient of F(albedo) = sum_px r * I(albedo) against central differences, same samples.
+        # Replay gradient of F(params) = sum_px r * I(params) against central differences on the same samples.
+        # Albedo moves no sampling decision, so the two agree per sample; alpha moves GGX sampling, so they
+        # agree in expectation only: use many spp (GONZALES_OPTIMIZE_SPP).
         r.render(target_spp, target_spp + CHUNK, img, adio_none())
         for i in range(n3):
             resid[unsafe_offset=i] = 2.0 * (img[unsafe_offset=i] - target[unsafe_offset=i]) / Float32(n3) / Float32(CHUNK)
@@ -172,23 +222,23 @@ def optimize_swap[R: AlbedoRenderer](mut r: R, nmat: Int, total: Int, fw: Int, f
             grad[unsafe_offset=i] = 0.0
         var no_rr = ADIO(resid, grad, 0, fw, True)
         r.render(target_spp + CHUNK, target_spp + 2 * CHUNK, img, ADIO(resid, grad, np, fw, True))
-        for mat in [a, b]:
-            for c in range(3):
-                var j = 3 * mat + c
-                var p0 = params[unsafe_offset=j]
-                var h = Float32(1e-3)
-                var f = SIMD[DType.float64, 2](0)
-                for side in range(2):
-                    params[unsafe_offset=j] = p0 + (h if side == 0 else -h)
-                    _set_albedos(r, params, nmat)
-                    r.render(target_spp + CHUNK, target_spp + 2 * CHUNK, img, no_rr)
-                    var acc = Float64(0)
-                    for i in range(n3):
-                        acc += Float64(resid[unsafe_offset=i]) * Float64(CHUNK) * Float64(img[unsafe_offset=i])
-                    f[side] = acc
-                params[unsafe_offset=j] = p0
-                _set_albedos(r, params, nmat)
-                print("grad mat", mat, "ch", c, "PRB", grad[unsafe_offset=j], "FD", (f[0] - f[1]) / (2.0 * Float64(h)))
+        for j in range(np):
+            if not pr.moves(j) or (j // P != a and j // P != b and j // P != pr.rough_mat):
+                continue
+            var p0 = params[unsafe_offset=j]
+            var h = Float32(atof(getenv("GONZALES_GRADCHECK_H", "1e-3")))
+            var f = SIMD[DType.float64, 2](0)
+            for side in range(2):
+                params[unsafe_offset=j] = p0 + (h if side == 0 else -h)
+                _set_params(r, params, nmat)
+                r.render(target_spp + CHUNK, target_spp + 2 * CHUNK, img, no_rr)
+                var acc = Float64(0)
+                for i in range(n3):
+                    acc += Float64(resid[unsafe_offset=i]) * Float64(CHUNK) * Float64(img[unsafe_offset=i])
+                f[side] = acc
+            params[unsafe_offset=j] = p0
+            _set_params(r, params, nmat)
+            print("grad", pr.label(j), "PRB", grad[unsafe_offset=j], "FD", (f[0] - f[1]) / (2.0 * Float64(h)))
         return
 
     var lr = Float32(0.03)
@@ -206,11 +256,12 @@ def optimize_swap[R: AlbedoRenderer](mut r: R, nmat: Int, total: Int, fw: Int, f
             resid[unsafe_offset=i] = 2.0 * d / Float32(n3) / Float32(CHUNK)
         for i in range(np):
             grad[unsafe_offset=i] = 0.0
-        r.render(off + CHUNK, off + 2 * CHUNK, img,
-                ADIO(resid, grad, np, fw, False))
+        r.render(off + CHUNK, off + 2 * CHUNK, img, ADIO(resid, grad, np, fw, False))
         lr *= 0.99
         var bad = 0
         for i in range(np):
+            if not pr.moves(i):
+                continue
             var g = grad[unsafe_offset=i]
             if not (g == g and abs(g) < Float32(1e30)):
                 g = 0.0
@@ -219,9 +270,8 @@ def optimize_swap[R: AlbedoRenderer](mut r: R, nmat: Int, total: Int, fw: Int, f
             m2[unsafe_offset=i] = 0.999 * m2[unsafe_offset=i] + 0.001 * g * g
             var mh = m1[unsafe_offset=i] / (1.0 - Float32(0.9) ** Float32(it))
             var vh = m2[unsafe_offset=i] / (1.0 - Float32(0.999) ** Float32(it))
-            var p = params[unsafe_offset=i] - lr * mh / (sqrt(vh) + 1e-12)
-            params[unsafe_offset=i] = Float32(0.001) if p < 0.001 else (hi if p > hi else p)
-        _set_albedos(r, params, nmat)
+            params[unsafe_offset=i] = _clamp(i, params[unsafe_offset=i] - lr * mh / (sqrt(vh) + 1e-12), hi)
+        _set_params(r, params, nmat)
         if it > iterations - 50:
             for i in range(np):
                 avg[unsafe_offset=i] += params[unsafe_offset=i]
@@ -229,18 +279,18 @@ def optimize_swap[R: AlbedoRenderer](mut r: R, nmat: Int, total: Int, fw: Int, f
         if it == 1 or it % 20 == 0:
             var line = String("it ", it, " mse ", mse / Float32(n3), " nonfinite ", bad)
             for m in range(nmat):
-                line += String(" | ", m, " ", params[unsafe_offset=3 * m], " ", params[unsafe_offset=3 * m + 1], " ",
-                               params[unsafe_offset=3 * m + 2])
+                line += String(" | ", m, " ", params[unsafe_offset=P * m], " ", params[unsafe_offset=P * m + 1], " ",
+                               params[unsafe_offset=P * m + 2])
+                if m == pr.rough_mat:
+                    line += String(" alpha ", params[unsafe_offset=P * m + 3])
             print(line)
     for i in range(np):
         avg[unsafe_offset=i] /= Float32(max(n_avg, 1))
     for m in range(nmat):
-        print("averaged mat", m, avg[unsafe_offset=3 * m], avg[unsafe_offset=3 * m + 1], avg[unsafe_offset=3 * m + 2],
-              "| target", target_params[unsafe_offset=3 * m], target_params[unsafe_offset=3 * m + 1],
-              target_params[unsafe_offset=3 * m + 2])
-    print("target: mat", a, target_params[unsafe_offset=3 * a], target_params[unsafe_offset=3 * a + 1],
-          target_params[unsafe_offset=3 * a + 2], "| mat", b, target_params[unsafe_offset=3 * b],
-          target_params[unsafe_offset=3 * b + 1], target_params[unsafe_offset=3 * b + 2])
+        print("averaged mat", m, avg[unsafe_offset=P * m], avg[unsafe_offset=P * m + 1], avg[unsafe_offset=P * m + 2],
+              "alpha", avg[unsafe_offset=P * m + 3],
+              "| target", target_params[unsafe_offset=P * m], target_params[unsafe_offset=P * m + 1],
+              target_params[unsafe_offset=P * m + 2], "alpha", target_params[unsafe_offset=P * m + 3])
 
 
 def _compose(fb: Pointer[Float32, MutUntrackedOrigin], target: Pointer[Float32, MutUntrackedOrigin],
@@ -269,13 +319,13 @@ def _compose(fb: Pointer[Float32, MutUntrackedOrigin], target: Pointer[Float32, 
                     continue
                 var d3 = 3 * (y * W + x0 + x)
                 for c in range(3):
-                    fb[unsafe_offset=d3 + c] = alb[unsafe_offset=3 * m + c]
+                    fb[unsafe_offset=d3 + c] = alb[unsafe_offset=P * m + c]
 
 
 def optimize_live[R: AlbedoRenderer](mut r: R, nmat: Int, total: Int, fw: Int, fh: Int, a: Int, b: Int) raises:
-    """Live inverse rendering in the viewer: T draws new target colours for materials a and b,
-    R resets the estimate to the scene, Esc quits."""
-    var np = 3 * nmat
+    """Live inverse rendering in the viewer: T draws new targets, R resets the estimate to the scene, Esc quits."""
+    var pr = Problem(a, b)
+    var np = P * nmat
     var n3 = 3 * fw * fh
     var target_spp = atol(getenv("GONZALES_TARGET_SPP", "512"))
     var CHUNK = atol(getenv("GONZALES_OPTIMIZE_SPP", "16"))
@@ -298,17 +348,10 @@ def optimize_live[R: AlbedoRenderer](mut r: R, nmat: Int, total: Int, fw: Int, f
     var disp = unsafe_alloc[Float32](n3)
     var resid = unsafe_alloc[Float32](n3)
     var fb = unsafe_alloc[Float32](3 * W * H)
-    for m in range(nmat):
-        var alb = r.materials()[unsafe_offset=m].albedo
-        start[unsafe_offset=3 * m] = alb.r
-        start[unsafe_offset=3 * m + 1] = alb.g
-        start[unsafe_offset=3 * m + 2] = alb.b
+    _get_params(r, start, nmat)
     for i in range(np):
         params[unsafe_offset=i] = start[unsafe_offset=i]
-        target_params[unsafe_offset=i] = start[unsafe_offset=i]
-    for c in range(3):
-        target_params[unsafe_offset=3 * a + c] = start[unsafe_offset=3 * b + c]
-        target_params[unsafe_offset=3 * b + c] = start[unsafe_offset=3 * a + c]
+    pr.target(start, target_params, np)
     var title = unsafe_alloc[UInt8](32)
     var name = "gonzales inverse rendering"
     var nb = name.as_bytes()
@@ -319,7 +362,7 @@ def optimize_live[R: AlbedoRenderer](mut r: R, nmat: Int, total: Int, fw: Int, f
     title.unsafe_free()
     if Int(v) == 0:
         raise Error("optimize: no viewer window")
-    print("Live inverse rendering: T = new target colours, R = reset estimate, Esc = quit")
+    print("Live inverse rendering: T = new targets, R = reset estimate, Esc = quit")
     seed()
     var retarget = True
     var t = 0
@@ -328,19 +371,20 @@ def optimize_live[R: AlbedoRenderer](mut r: R, nmat: Int, total: Int, fw: Int, f
         viewer_poll_events(v)
         var key = Int(viewer_take_key(v))
         if key == 84:   # T
-            for c in range(3):
-                target_params[unsafe_offset=3 * a + c] = Float32(0.05 + 0.85 * random_float64())
-                target_params[unsafe_offset=3 * b + c] = Float32(0.05 + 0.85 * random_float64())
+            for i in range(np):
+                if pr.moves(i):
+                    target_params[unsafe_offset=i] = Float32(0.03 + 0.5 * random_float64()) if i % P == 3 \
+                                                     else Float32(0.05 + 0.85 * random_float64())
             retarget = True
         elif key == 82:   # R
             for i in range(np):
                 params[unsafe_offset=i] = start[unsafe_offset=i]
-            _set_albedos(r, params, nmat)
+            _set_params(r, params, nmat)
             t = 0
         if retarget:
-            _set_albedos(r, target_params, nmat)
+            _set_params(r, target_params, nmat)
             r.render(0, target_spp, target, adio_none())
-            _set_albedos(r, params, nmat)
+            _set_params(r, params, nmat)
             retarget = False
             t = 0
         if t == 0:
@@ -361,6 +405,8 @@ def optimize_live[R: AlbedoRenderer](mut r: R, nmat: Int, total: Int, fw: Int, f
             grad[unsafe_offset=i] = 0.0
         r.render(off + CHUNK, off + 2 * CHUNK, img, ADIO(resid, grad, np, fw, False))
         for i in range(np):
+            if not pr.moves(i):
+                continue
             var g = grad[unsafe_offset=i]
             if not (g == g and abs(g) < Float32(1e30)):
                 g = 0.0
@@ -368,15 +414,14 @@ def optimize_live[R: AlbedoRenderer](mut r: R, nmat: Int, total: Int, fw: Int, f
             m2[unsafe_offset=i] = 0.999 * m2[unsafe_offset=i] + 0.001 * g * g
             var mh = m1[unsafe_offset=i] / (1.0 - Float32(0.9) ** Float32(t))
             var vh = m2[unsafe_offset=i] / (1.0 - Float32(0.999) ** Float32(t))
-            var p = params[unsafe_offset=i] - Float32(0.02) * mh / (sqrt(vh) + 1e-12)
-            params[unsafe_offset=i] = Float32(0.001) if p < 0.001 else (Float32(1.0) if p > 1.0 else p)
-        _set_albedos(r, params, nmat)
+            params[unsafe_offset=i] = _clamp(i, params[unsafe_offset=i] - Float32(0.02) * mh / (sqrt(vh) + 1e-12), Float32(1.0))
+        _set_params(r, params, nmat)
         _compose(fb, target, disp, target_params, params, nmat, fw, fh, k, gap, strip)
         viewer_update_framebuffer(v, fb, Int32(W), Int32(H))
         if it % 25 == 0:
-            print("it", it, "mse", mse / Float32(n3),
-                  "| mat", a, params[unsafe_offset=3 * a], params[unsafe_offset=3 * a + 1], params[unsafe_offset=3 * a + 2],
-                  "target", target_params[unsafe_offset=3 * a], target_params[unsafe_offset=3 * a + 1], target_params[unsafe_offset=3 * a + 2],
-                  "| mat", b, params[unsafe_offset=3 * b], params[unsafe_offset=3 * b + 1], params[unsafe_offset=3 * b + 2],
-                  "target", target_params[unsafe_offset=3 * b], target_params[unsafe_offset=3 * b + 1], target_params[unsafe_offset=3 * b + 2])
+            var line = String("it ", it, " mse ", mse / Float32(n3))
+            for i in range(np):
+                if pr.moves(i) and (i // P == a or i // P == b or i // P == pr.rough_mat):
+                    line += String(" | ", pr.label(i), " ", params[unsafe_offset=i], " -> ", target_params[unsafe_offset=i])
+            print(line)
     viewer_destroy(v)

@@ -1,4 +1,5 @@
 from max.gpu import MAX_THREADS_PER_BLOCK_METADATA
+from gonzales.transport.ad_record import ADNee, ad_add
 from gonzales.core.env import env_str, env_on
 from std.time import perf_counter_ns
 from std.utils import StaticTuple
@@ -1448,6 +1449,9 @@ def sw_add_shadow_gpu(
     tasks: Pointer[ShadowTask, MutUntrackedOrigin],
     live_idx: Pointer[Int32, MutUntrackedOrigin],
     live_count: Pointer[Int32, MutUntrackedOrigin],
+    ad_nee: Pointer[ADNee, MutUntrackedOrigin],
+    ad_dparams: Pointer[Float32, MutUntrackedOrigin],
+    ad_replay: Int64,
 ):
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
     if i >= Int(live_count[unsafe_offset=0]):
@@ -1457,6 +1461,8 @@ def sw_add_shadow_gpu(
         var t = p * SHADOW_SLOTS + s
         if tasks[unsafe_offset=t].active == Int32(2):
             paths[unsafe_offset=p].estimate += tasks[unsafe_offset=t].contrib
+            if ad_replay != Int64(0) and ad_nee[unsafe_offset=t].mat >= Int32(0):
+                ad_add(ad_dparams, ad_nee[unsafe_offset=t].mat, ad_nee[unsafe_offset=t].g)
         tasks[unsafe_offset=t].active = Int32(0)
 
 # any_hit_bvh2_core with the curve / instance / alpha code compiled out when the scene has none (as traverse_paths_gpu does

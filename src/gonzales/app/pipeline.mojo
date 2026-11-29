@@ -3,7 +3,7 @@ from std.os import getenv, setenv
 from gonzales.app.optimize import AlbedoRenderer, optimize_live, optimize_swap, optimize_swap_cpu
 from gonzales.scene.appearance.materials import Material
 from gonzales.integrators.pt.prb import ADIO
-from gonzales.transport.ad_record import ADDevice, ADRecord, ad_device_none
+from gonzales.transport.ad_record import AD_NPARAM, AD_SCRATCH, ADDevice, ADNee, ADVertex, ad_device_none
 from std.memory.alloc import unsafe_alloc
 from std.memory import OwnedPointer, unsafe_memcpy
 from std.collections import List, Array
@@ -19,7 +19,7 @@ from gonzales.core.progress import Progress, fmt_time
 from gonzales.integrators.outputs import write_partial_image, write_render_outputs
 from std.time import perf_counter_ns
 from gonzales.core.geometry import RGB, Point3f, Vec3f, Bounds3f, _is_real_ptr
-from gonzales.transport.render_state import TileResult, FilmDims
+from gonzales.transport.render_state import TileResult, FilmDims, SHADOW_SLOTS
 from gonzales.scene.shapes.primitives import PrimId, TriangleMesh, Instance, mesh_vi, mesh_pos
 from gonzales.scene.shapes.motion import MotionTable
 from gonzales.core.geometry import Ray
@@ -49,7 +49,7 @@ from gonzales.gpu.scene import _gpu_free_log, gpu_tiles_size_pool, gpu_ptex_load
 from gonzales.gpu.denoise import gpu_atrous_denoise
 from gonzales.gpu.pt.wavefront import gpu_gen_aux_buffers
 from gonzales.app.viewer import CameraState, viewer_create, viewer_update_framebuffer, viewer_should_close, viewer_poll_events, viewer_get_camera_state, viewer_set_camera_state, viewer_destroy, viewer_denoise_enabled, viewer_monitor_size, build_camera_to_world
-from gonzales.core.spectrum import SpectralHandle, null_spectral_handle
+from gonzales.core.spectrum import SpectralHandle, SpectralSample, null_spectral_handle
 from gonzales.scene.accel.vulkanrt import vulkanrt_build_scene, vulkanrt_destroy_scene
 from gonzales.scene.accel.curve_bvh import CurveBvhDev, gpu_build_curve_bvh, _leaf_range
 from gonzales.scene.accel.optixcurves import gpu_build_optix_curves, oxc_active, oxc_bytes, oxc_destroy, oxc_set_active
@@ -2036,9 +2036,9 @@ struct GpuAlbedoRenderer(AlbedoRenderer):
     var renderer: Pointer[GpuGuidedRenderer, MutUntrackedOrigin]
     var psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]
     var n_pixels: Int
-    var capacity: Int
-    var records: DeviceBuffer[DType.uint8]
-    var counts: DeviceBuffer[DType.uint8]
+    var verts: DeviceBuffer[DType.uint8]
+    var nee: DeviceBuffer[DType.uint8]
+    var finals: DeviceBuffer[DType.uint8]
     var scratch: DeviceBuffer[DType.uint8]
     var resid: DeviceBuffer[DType.uint8]
     var grad: DeviceBuffer[DType.uint8]
@@ -2048,15 +2048,16 @@ struct GpuAlbedoRenderer(AlbedoRenderer):
         self.renderer = renderer
         self.psc = psc
         self.n_pixels = n_pixels
-        self.capacity = Int(psc[].max_depth) + 16   # diffuse vertices per path, one per round at most
         var handle = renderer[].handle
         var n_paths = handle[].batch * n_pixels
-        var nparam = 3 * Int(psc[].material_count)
-        self.records = handle[].ctx.enqueue_create_buffer[DType.uint8](n_paths * self.capacity * size_of[ADRecord]())
-        self.counts = handle[].ctx.enqueue_create_buffer[DType.uint8](n_paths * 4)
-        self.scratch = handle[].ctx.enqueue_create_buffer[DType.uint8](n_paths * 21 * 4)
+        var nparam = AD_NPARAM * Int(psc[].material_count)
+        self.verts = handle[].ctx.enqueue_create_buffer[DType.uint8](n_paths * size_of[ADVertex]())
+        self.nee = handle[].ctx.enqueue_create_buffer[DType.uint8](n_paths * SHADOW_SLOTS * size_of[ADNee]())
+        self.finals = handle[].ctx.enqueue_create_buffer[DType.uint8](n_paths * size_of[SpectralSample]())
+        self.scratch = handle[].ctx.enqueue_create_buffer[DType.uint8](n_paths * AD_SCRATCH * 4)
         self.resid = handle[].ctx.enqueue_create_buffer[DType.uint8](n_pixels * 3 * 4)
         self.grad = handle[].ctx.enqueue_create_buffer[DType.uint8](nparam * 4)
+        handle[].ctx.enqueue_memset(self.nee, UInt8(0xFF))   # mat -1: no shadow gradient yet
 
     def render(mut self, begin: Int, end: Int, img: Pointer[Float32, MutUntrackedOrigin], ad: ADIO) raises:
         var handle = self.renderer[].handle
@@ -2064,8 +2065,9 @@ struct GpuAlbedoRenderer(AlbedoRenderer):
         if ad.nparam > 0:
             handle[].ctx.enqueue_copy(self.resid, ad.resid.unsafe_bitcast[UInt8]())
             handle[].ctx.enqueue_memset(self.grad, UInt8(0))
-            handle[].ad = ADDevice(_dev[ADRecord](self.records), _dev[Int32](self.counts), _dev[Float32](self.scratch),
-                                   _dev[Float32](self.resid), _dev[Float32](self.grad), self.capacity, ad.nparam, ad.no_rr)
+            handle[].ad = ADDevice(_dev[ADVertex](self.verts), _dev[ADNee](self.nee), _dev[SpectralSample](self.finals),
+                                   _dev[Float32](self.scratch), _dev[Float32](self.resid), _dev[Float32](self.grad),
+                                   ad.nparam, False, ad.no_rr)
         else:
             handle[].ad.no_rr = ad.no_rr
         self.renderer[].render_samples(begin, end)

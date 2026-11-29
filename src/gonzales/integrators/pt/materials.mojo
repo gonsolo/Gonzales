@@ -1,5 +1,5 @@
 """The path tracer's material shaders."""
-from gonzales.transport.ad_record import ad_record
+from gonzales.transport.ad_record import AD_DIFFUSE, AD_GGX, ad_begin_vertex, ad_set_wi
 from std.sys import size_of
 from std.math import sqrt, atan, exp, pow
 from gonzales.scene.shapes.motion import MotionTable
@@ -767,12 +767,17 @@ def shade_conductor[use_gpu: Bool, enqueue_shadow: Bool](
                     Float32(0), Int32(-1), Float32(0), Float32(0), True, False)
     var pcg = PCG32(path_ptr[].pcgState, path_ptr[].pcgInc)
     var gsms = not coated and glossy_sms_lobe(bsdf) and glossy_sms_live(ctx)
+    if ctx.ad.replay and not coated and not bsdf.is_delta and mat.tex_idx == Int32(-1) and mat.rough_tex_idx < Int32(0):
+        ad_begin_vertex(ctx.ad, path_ptr, Int(inter.primId.materialIndex), AD_GGX,
+                        SIMD[DType.float32, 4](mat_eff.albedo.r, mat_eff.albedo.g, mat_eff.albedo.b, alpha), normal, wo)
     if not bsdf.is_delta:
         _lobe_nee[enqueue_shadow](path_ptr, ctx, bsdf, hit_point, pcg)
         if gsms:
             _glossy_sms_nee(path_ptr, ctx, bsdf, hit_point, pcg)
     var s = bsdf.sample(pcg.next_float(), pcg.next_float(), pcg.next_float(), Float32(0),
                         LobeTables(ctx.materials, ctx.curves, ctx.measured_brdfs, ctx.spectral, ctx.mediums), path_ptr[].wavelengths)
+    if s.valid:
+        ad_set_wi(ctx.ad, path_ptr, Vec3f(s.wi[0], s.wi[1], s.wi[2]))
     _lobe_bounce[False](path_ptr, ctx, s, hit_point, geo_normal, mat_eff.albedo, pcg)
     if gsms and s.valid:   # a chain this direction starts is glossy SMS's too (_glossy_sms_bsdf_weight)
         path_ptr[].gl_pdf = s.pdf_fwd
@@ -824,7 +829,10 @@ def _lobe_bounce[aov_from_f: Bool](
     var u_rr = pcg.next_float()
     # Cycles' bounce kinds: a delta event is glossy, a non-delta one diffuse when the caller says so.
     var kind = BOUNCE_TRANSMIT if s.transmit else (BOUNCE_DIFFUSE if diffuse and not s.is_delta else BOUNCE_GLOSSY)
-    _apply_russian_roulette(path_ptr, ctx.cycles, pcg, u_rr, kind)
+    if ctx.ad.no_rr:
+        path_ptr[].pcgState = pcg.state
+    else:
+        _apply_russian_roulette(path_ptr, ctx.cycles, pcg, u_rr, kind)
 
 
 # ── Measured (tabulated Dupuy & Jakob BxDF) ──────────────────────────────────
@@ -1053,9 +1061,9 @@ def shade_diffuse[use_gpu: Bool, enqueue_shadow: Bool, mnee: Bool = True, defer_
     var normal = gc.normal   # already turned toward wo, see face_toward
     var hit_point = gc.hit_point
     var alb = gc.alb
-    if ctx.ad.capacity > 0:
-        var path = (Int(path_ptr) - ctx.ad.paths_base) // size_of[PathState]()
-        ad_record(ctx.ad, path, Int(inter.primId.materialIndex), path_ptr[].estimate, alb)
+    if ctx.ad.replay and mat.tex_idx == Int32(-1):
+        ad_begin_vertex(ctx.ad, path_ptr, Int(inter.primId.materialIndex), AD_DIFFUSE,
+                        SIMD[DType.float32, 4](alb.r, alb.g, alb.b, Float32(0)), normal, normal)
 
     # Sampler design: diffuse uses Sobol for key visible decisions (light selection,
     # barycentrics, env direction, scatter, RR) and PCG for auxiliary draws that

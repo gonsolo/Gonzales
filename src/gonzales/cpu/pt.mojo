@@ -1,7 +1,8 @@
 """The path tracer on the CPU: tiles and their threads."""
-from gonzales.integrators.pt.prb import ADIO, adio_none, ad_vertex_gradient
-from gonzales.transport.ad_record import ADRecord, ADRecorder
+from gonzales.integrators.pt.prb import ADIO, adio_none, ad_flush, ad_path_begin
+from gonzales.transport.ad_record import AD_SCRATCH, ADNee, ADRecorder, ADVertex
 from std.math import ceildiv, max
+from std.memory import Pointer
 from std.memory.alloc import unsafe_alloc
 from max.algorithm import parallelize
 from std.atomic import Atomic
@@ -257,122 +258,138 @@ def render_tile[Osp: Origin[mut=True], Oc2w: Origin[mut=True]](
         textures=scene.gpuTextures, n_textures=Int(scene.gpuTextureCount),
         has_glass=scene.hasGlass != Int32(0), bvh4=scene.bvh4, filter_glossy=scene.filterGlossy, clamp=scene.clamp, cycles=scene.cycles,
         motion=scene.motion)
-    var ad_cap = maxD if ad.nparam > 0 else 0   # diffuse vertices per path, at most one per round
-    var ad_counts = unsafe_alloc[Int32](n)
-    for i in range(n):
-        ad_counts[unsafe_offset=i] = Int32(0)
-    var ad_records = unsafe_alloc[ADRecord](max(n * ad_cap, 1))
-    shade_ctx.ad = ADRecorder(ad_records, ad_counts, ad_cap, Int(paths), ad.no_rr)
+    # Gradient renders replay every path from a snapshot of its start (integrators/pt/prb.mojo).
+    var ad_on = ad.nparam > 0
+    var ad_n = n if ad_on else 1
+    var ad_verts = unsafe_alloc[ADVertex](ad_n)
+    var ad_scratch = unsafe_alloc[Float32](ad_n * AD_SCRATCH)
+    var ad_finals = unsafe_alloc[SpectralSample](ad_n)
+    var ad_start = unsafe_alloc[PathState](ad_n)
+    var ad_primal = unsafe_alloc[PathState](ad_n)
+    if ad_on:
+        for i in range(n):
+            ad_start[unsafe_offset=i] = paths[unsafe_offset=i]
+    shade_ctx.ad = ADRecorder(ad_verts, Pointer[ADNee, MutUntrackedOrigin].unsafe_dangling(), ad_scratch, ad.dparams,
+                              Int(paths), False, ad.no_rr)
     shade_ctx.n_mediums = Int(scene.mediumCount)
     shade_ctx.mediums = scene.mediums
     shade_ctx.medium_ifaces = scene.mediumInterfaces
     shade_ctx.grids = scene.grids
     shade_ctx.nvdb_grids = scene.nvdbGrids
 
-    # Multi-bounce path trace
-    for _ in range(maxD):
-        # A NULL INTERFACE crossing (entering/leaving a medium) does not
-        # increment `path_ptr[].bounce` -- correctly, since pbrt does not
-        # count it as a bounce either -- but nothing else previously stopped
-        # a path once its OWN bounce count reached the scene's real
-        # `maxDepth`: this loop's fixed round count was the ENTIRE
-        # termination mechanism, and every kind of round (real scatter OR
-        # free interface pass-through) consumed one of those rounds equally.
-        # For any volumetric scene, that silently granted one fewer REAL
-        # bounce than requested for every interface the path had to cross.
-        # Measured on a homogeneous slab (PT, one interface crossing to enter
-        # the medium): gonzales at maxDepth=N matched pbrt at maxDepth=N-1
-        # almost exactly, e.g. gz(3)=0.03257 vs pbrt(2)=0.03256.
-        var na = 0
-        for i in range(n):
-            # MARK, do not kill. pbrt terminates at the NEXT real scattering
-            # event, not before the segment that leaves the last allowed one --
-            # so the capped path still gets one intersect, may cross null
-            # interfaces, and may land on an emitter and collect it. Killing it
-            # here (what this line used to do) dropped exactly that segment's
-            # emission, which is the MIS partner of the last vertex's own NEE:
-            # invisible when the light is far (that share is ~0) and dominant
-            # when it is close, where MIS gives BSDF sampling nearly all the
-            # weight. `at_cap` is consumed by _shade_dispatch and
-            # _sample_medium_core, which refuse NEE and refuse to scatter.
-            if paths[unsafe_offset=i].active != 0 and paths[unsafe_offset=i].bounce >= Int32(trueMaxDepth):
-                paths[unsafe_offset=i].at_cap = Int8(1)
-            if paths[unsafe_offset=i].active != 0:
-                act_idx[unsafe_offset=na] = Int32(i)
-                na += 1
-        if na == 0:
-            break
-        for ak in range(na):
-            var i = Int(act_idx[unsafe_offset=ak])
-            if paths[unsafe_offset=i].active == 0:
-                continue
-            traverse_dispatch(scene.bvh4, scene.bvh2Nodes, scene.primIds, scene.meshes, scene.curves,
-                               paths[unsafe_offset=i].ray, Float32(1.0e38), intersections.unsafe_offset(i),
-                               scene.blasNodesArr, scene.blasPrimIdsArr, scene.instances,
-                               motion=scene.motion.at(paths[unsafe_offset=i].time))
-            if scene.sphereCount > 0:
-                test_spheres(scene.spheres, Int(scene.sphereCount), paths[unsafe_offset=i].ray, intersections.unsafe_offset(i), motion=scene.motion.at(paths[unsafe_offset=i].time))
-            # Same per-bounce cone growth the GPU does in accumulate_cone_gpu,
-            # including the specular-chain gate (see that kernel's comment).
-            if intersections[unsafe_offset=i].hit != Int8(0) and paths[unsafe_offset=i].cone_len >= Float32(0.0):
-                if paths[unsafe_offset=i].bounce == Int32(0) or paths[unsafe_offset=i].specularBounce != Int8(0):
-                    paths[unsafe_offset=i].cone_len += intersections[unsafe_offset=i].tHit
-                else:
-                    paths[unsafe_offset=i].cone_len = Float32(-1.0)
-        for ak in range(na):
-            var i = Int(act_idx[unsafe_offset=ak])
-            if paths[unsafe_offset=i].active == 0:
-                continue
-            # ── Volume transmittance sampling ──────────────────────────
-            # Shared with the GPU wavefront path (gpu.mojo's
-            # sample_medium_gpu kernel) via _sample_medium_core — staged
-            # spectral rendering rollout, Stage 5a (unify before
-            # spectralize), see project_spectral_rendering memory. See that
-            # function's own docstring for the two real CPU/GPU behavioral
-            # divergences this unification found and fixed (bounce/
-            # lastBsdfPdf not set on CPU volume-scatter; reversed NEE-vs-
-            # scatter-direction RNG draw order), not preserved as
-            # intentional per-backend differences.
-            _sample_medium_core(
-                paths, intersections, i, scene,
-                vol_read=vol_io.read,
-                vol_write=vol_io.write,
-                pixel_idx=pixel_idx_buf[unsafe_offset=i],
-                vol_used=vol_used_buf,
-            )
-        for ak in range(na):
-            var i = Int(act_idx[unsafe_offset=ak])
-            if paths[unsafe_offset=i].active == 0:
-                continue
-            if ak + 8 < na:
-                _prefetch_hit_indices(intersections[unsafe_offset=Int(act_idx[unsafe_offset=ak + 8])], scene.meshes)
-            if ak + 4 < na:
-                _prefetch_hit_vertices(intersections[unsafe_offset=Int(act_idx[unsafe_offset=ak + 4])], scene.meshes)
-            shade_core_cpu_nee_ctx(paths, intersections, i, shade_ctx, guide_write, restir_io, pixel_idx_buf[unsafe_offset=i], sms_io)
-        # ── Medium interface transitions ──────────────────────────
-        for ak in range(na):
-            var i = Int(act_idx[unsafe_offset=ak])
-            if paths[unsafe_offset=i].active == 0:
-                continue
-            path_medium_after_shading(paths.unsafe_offset(i), intersections[unsafe_offset=i], scene)
+    for ad_pass in range(2 if ad_on else 1):
+        if ad_pass == 1:
+            for i in range(n):
+                ad_finals[unsafe_offset=i] = paths[unsafe_offset=i].estimate
+                ad_primal[unsafe_offset=i] = paths[unsafe_offset=i]
+                paths[unsafe_offset=i] = ad_start[unsafe_offset=i]
+                var pix = i // spp
+                var r = 3 * ((Int(tileMinY) + pix // tileW) * ad.width + Int(tileMinX) + pix % tileW)
+                ad_path_begin(shade_ctx.ad, i, ad_finals[unsafe_offset=i], paths[unsafe_offset=i].wavelengths,
+                              RGB(ad.resid[unsafe_offset=r], ad.resid[unsafe_offset=r + 1], ad.resid[unsafe_offset=r + 2]),
+                              scene.spectral)
+            shade_ctx.ad.replay = True
+        # Multi-bounce path trace
+        for _ in range(maxD):
+            if shade_ctx.ad.replay:
+                for i in range(n):
+                    ad_flush(shade_ctx.ad, i, paths[unsafe_offset=i].estimate, ad_finals[unsafe_offset=i],
+                             paths[unsafe_offset=i].wavelengths, scene.spectral)
+            # A NULL INTERFACE crossing (entering/leaving a medium) does not
+            # increment `path_ptr[].bounce` -- correctly, since pbrt does not
+            # count it as a bounce either -- but nothing else previously stopped
+            # a path once its OWN bounce count reached the scene's real
+            # `maxDepth`: this loop's fixed round count was the ENTIRE
+            # termination mechanism, and every kind of round (real scatter OR
+            # free interface pass-through) consumed one of those rounds equally.
+            # For any volumetric scene, that silently granted one fewer REAL
+            # bounce than requested for every interface the path had to cross.
+            # Measured on a homogeneous slab (PT, one interface crossing to enter
+            # the medium): gonzales at maxDepth=N matched pbrt at maxDepth=N-1
+            # almost exactly, e.g. gz(3)=0.03257 vs pbrt(2)=0.03256.
+            var na = 0
+            for i in range(n):
+                # MARK, do not kill. pbrt terminates at the NEXT real scattering
+                # event, not before the segment that leaves the last allowed one --
+                # so the capped path still gets one intersect, may cross null
+                # interfaces, and may land on an emitter and collect it. Killing it
+                # here (what this line used to do) dropped exactly that segment's
+                # emission, which is the MIS partner of the last vertex's own NEE:
+                # invisible when the light is far (that share is ~0) and dominant
+                # when it is close, where MIS gives BSDF sampling nearly all the
+                # weight. `at_cap` is consumed by _shade_dispatch and
+                # _sample_medium_core, which refuse NEE and refuse to scatter.
+                if paths[unsafe_offset=i].active != 0 and paths[unsafe_offset=i].bounce >= Int32(trueMaxDepth):
+                    paths[unsafe_offset=i].at_cap = Int8(1)
+                if paths[unsafe_offset=i].active != 0:
+                    act_idx[unsafe_offset=na] = Int32(i)
+                    na += 1
+            if na == 0:
+                break
+            for ak in range(na):
+                var i = Int(act_idx[unsafe_offset=ak])
+                if paths[unsafe_offset=i].active == 0:
+                    continue
+                traverse_dispatch(scene.bvh4, scene.bvh2Nodes, scene.primIds, scene.meshes, scene.curves,
+                                   paths[unsafe_offset=i].ray, Float32(1.0e38), intersections.unsafe_offset(i),
+                                   scene.blasNodesArr, scene.blasPrimIdsArr, scene.instances,
+                                   motion=scene.motion.at(paths[unsafe_offset=i].time))
+                if scene.sphereCount > 0:
+                    test_spheres(scene.spheres, Int(scene.sphereCount), paths[unsafe_offset=i].ray, intersections.unsafe_offset(i), motion=scene.motion.at(paths[unsafe_offset=i].time))
+                # Same per-bounce cone growth the GPU does in accumulate_cone_gpu,
+                # including the specular-chain gate (see that kernel's comment).
+                if intersections[unsafe_offset=i].hit != Int8(0) and paths[unsafe_offset=i].cone_len >= Float32(0.0):
+                    if paths[unsafe_offset=i].bounce == Int32(0) or paths[unsafe_offset=i].specularBounce != Int8(0):
+                        paths[unsafe_offset=i].cone_len += intersections[unsafe_offset=i].tHit
+                    else:
+                        paths[unsafe_offset=i].cone_len = Float32(-1.0)
+            for ak in range(na):
+                var i = Int(act_idx[unsafe_offset=ak])
+                if paths[unsafe_offset=i].active == 0:
+                    continue
+                # ── Volume transmittance sampling ──────────────────────────
+                # Shared with the GPU wavefront path (gpu.mojo's
+                # sample_medium_gpu kernel) via _sample_medium_core — staged
+                # spectral rendering rollout, Stage 5a (unify before
+                # spectralize), see project_spectral_rendering memory. See that
+                # function's own docstring for the two real CPU/GPU behavioral
+                # divergences this unification found and fixed (bounce/
+                # lastBsdfPdf not set on CPU volume-scatter; reversed NEE-vs-
+                # scatter-direction RNG draw order), not preserved as
+                # intentional per-backend differences.
+                _sample_medium_core(
+                    paths, intersections, i, scene,
+                    vol_read=vol_io.read,
+                    vol_write=vol_io.write,
+                    pixel_idx=pixel_idx_buf[unsafe_offset=i],
+                    vol_used=vol_used_buf,
+                )
+            for ak in range(na):
+                var i = Int(act_idx[unsafe_offset=ak])
+                if paths[unsafe_offset=i].active == 0:
+                    continue
+                if ak + 8 < na:
+                    _prefetch_hit_indices(intersections[unsafe_offset=Int(act_idx[unsafe_offset=ak + 8])], scene.meshes)
+                if ak + 4 < na:
+                    _prefetch_hit_vertices(intersections[unsafe_offset=Int(act_idx[unsafe_offset=ak + 4])], scene.meshes)
+                shade_core_cpu_nee_ctx(paths, intersections, i, shade_ctx, guide_write, restir_io, pixel_idx_buf[unsafe_offset=i], sms_io)
+            # ── Medium interface transitions ──────────────────────────
+            for ak in range(na):
+                var i = Int(act_idx[unsafe_offset=ak])
+                if paths[unsafe_offset=i].active == 0:
+                    continue
+                path_medium_after_shading(paths.unsafe_offset(i), intersections[unsafe_offset=i], scene)
 
-    # Gradient renders: every recorded diffuse vertex adds its share to the material gradient.
-    if ad.nparam > 0:
-        var scratch = unsafe_alloc[Float32](21)
-        for p in range(n):
-          for k in range(Int(ad_counts[unsafe_offset=p])):
-            var rec = ad_records[unsafe_offset=p * ad_cap + k]
-            var pix = p // spp
-            var px = Int(tileMinX) + pix % tileW
-            var py = Int(tileMinY) + pix // tileW
-            var r = 3 * (py * ad.width + px)
-            ad_vertex_gradient(scene.spectral, rec, paths[unsafe_offset=p].estimate,
-                               paths[unsafe_offset=p].wavelengths,
-                               RGB(ad.resid[unsafe_offset=r], ad.resid[unsafe_offset=r + 1], ad.resid[unsafe_offset=r + 2]),
-                               ad.dparams, scratch)
-        scratch.unsafe_free()
-    ad_records.unsafe_free()
-    ad_counts.unsafe_free()
+        if ad_pass == 1:
+            for i in range(n):
+                ad_flush(shade_ctx.ad, i, paths[unsafe_offset=i].estimate, ad_finals[unsafe_offset=i],
+                         paths[unsafe_offset=i].wavelengths, scene.spectral)
+                paths[unsafe_offset=i] = ad_primal[unsafe_offset=i]
+    ad_verts.unsafe_free()
+    ad_scratch.unsafe_free()
+    ad_finals.unsafe_free()
+    ad_start.unsafe_free()
+    ad_primal.unsafe_free()
 
     # Accumulate the spp samples per pixel and emit one result per pixel.
     idx = 0

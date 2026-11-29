@@ -4,6 +4,7 @@ from std.math import sqrt, abs
 from gonzales.core.geometry import offset_point, offset_eps, RGB, Point3f, Vec3f, dot, face_toward, cross, Frame, INV_PI, _is_real_ptr, _atan2f
 from gonzales.scene.appearance.materials import Material
 from gonzales.transport.render_state import PathState, ShadowTask, SHADOW_SLOTS
+from gonzales.transport.ad_record import ad_nee_enqueued, ad_nee_inline, ad_path
 from gonzales.scene.appearance.materials import GpuTexture
 from gonzales.scene.shapes.displacement import displaced_hit_normal
 from gonzales.scene.shapes.patches import patch_hit_normal
@@ -489,7 +490,9 @@ def _shadow_contribute[enqueue_shadow: Bool, defer_only: Bool = False](
                     Point3f(origin[0], origin[1], origin[2]),
                     Vec3f(dir[0], dir[1], dir[2]),
                     tmax, contrib, Int32(1), path_ptr[].time)
+                ad_nee_enqueued(ctx.ad, path_index, base + s)
                 return
+        ad_nee_inline(ctx.ad, path_index, False)
         return
     comptime if enqueue_shadow:
         if _is_real_ptr(ctx.shadow_tasks) and not guide_is_active(guide_write) and ctx.n_mediums == 0:
@@ -503,6 +506,7 @@ def _shadow_contribute[enqueue_shadow: Bool, defer_only: Bool = False](
                         Point3f(origin[0], origin[1], origin[2]),
                         Vec3f(dir[0], dir[1], dir[2]),
                         tmax, contrib, Int32(1), path_ptr[].time)
+                    ad_nee_enqueued(ctx.ad, path_index, base + s)
                     return
     var shadow_ray = Ray(Point3f(origin[0], origin[1], origin[2]), Vec3f(dir[0], dir[1], dir[2]))
     var tr = SpectralSample(Float32(1.0))
@@ -523,6 +527,7 @@ def _shadow_contribute[enqueue_shadow: Bool, defer_only: Bool = False](
                                     ctx.blasNodesArr, ctx.blasPrimIdsArr, ctx.instances,
                                     ctx.lights.spheres, ctx.lights.sphere_count,
                                     materials=ctx.materials, motion=ctx.motion.at(path_ptr[].time))
+    ad_nee_inline(ctx.ad, ad_path(ctx.ad, path_ptr), not blocked)
     if not blocked:
         path_ptr[].estimate += _clamped(ctx, contrib * tr, Int(path_ptr[].bounce))
         # Record in the guide at the PARENT surface (one bounce back):

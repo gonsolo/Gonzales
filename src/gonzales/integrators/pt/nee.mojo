@@ -10,6 +10,8 @@ from gonzales.scene.appearance.materials import sss_boundary_lobe
 from gonzales.transport.render_state import PathState
 from gonzales.scene.shapes.primitives import Intersection, mesh_vi
 from gonzales.core.geometry import Ray
+from gonzales.integrators.pt.prb import ad_nee_stash
+from gonzales.transport.ad_record import ad_nee_inline, ad_path
 from gonzales.scene.shapes.primitives import mesh_pos
 from gonzales.scene.appearance.lights import AreaLight, InfiniteLight, light_sampler_sample, LightPick, light_pick, light_pdf_area, area_light_pick_triangle
 from gonzales.scene.appearance.light_tree import light_tree_present
@@ -175,8 +177,10 @@ def _lobe_nee_one[L: NeeLobe, enqueue_shadow: Bool, defer_only: Bool = False](
     var w = bsdf.nee_weight(ls, tab, path_ptr[].wavelengths)
     if w.is_black():
         return
+    ad_nee_stash(ctx.ad, path_ptr, Vec3f(ls.wi[0], ls.wi[1], ls.wi[2]), path_ptr[].throughput * w, ctx.spectral)
     if inline_shadow:
         path_ptr[].estimate += _clamped(ctx, path_ptr[].throughput * w, Int(path_ptr[].bounce))
+        ad_nee_inline(ctx.ad, ad_path(ctx.ad, path_ptr), True)
     else:
         _shadow_contribute[enqueue_shadow, defer_only](path_ptr, ctx, org, ls.wi, tmax, path_ptr[].throughput * w)
 

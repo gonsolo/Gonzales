@@ -1,5 +1,5 @@
 from gonzales.scene.accel.bvh import SceneView
-from gonzales.gpu.pt.gradient import prb_gradient_gpu, zero_counts_gpu
+from gonzales.gpu.pt.gradient import ad_flush_gpu, ad_replay_begin_gpu
 from gonzales.transport.ad_record import ADRecorder
 from gonzales.scene.accel.xert import xert_active, xert_alpha, xert_scene
 from gonzales.core.geometry import TERMINAL_SEGMENT_GRACE_ROUNDS
@@ -441,7 +441,8 @@ def _gpu_bounce_kernels(
     var path_base = handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
     var shared_ctx = shared_shade_context(sd, handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](), path_base, use_restir, shadow_ptr)
     if handle[].ad.nparam > 0:
-        shared_ctx.ad = ADRecorder(handle[].ad.records, handle[].ad.counts, handle[].ad.capacity, Int(path_base), handle[].ad.no_rr)
+        shared_ctx.ad = ADRecorder(handle[].ad.verts, handle[].ad.nee, handle[].ad.scratch, handle[].ad.dparams,
+                                   Int(path_base), handle[].ad.replay, handle[].ad.no_rr)
     shared_ctx.ad.no_rr = handle[].ad.no_rr
     shared_ctx.guide = handle[].guide_read
     shared_ctx.guide_write = handle[].guide_write
@@ -709,7 +710,7 @@ def _gpu_bounce_kernels(
             handle[].ctx.enqueue_function[sw_resolve_shadow_gpu[False, True]](sd, shadow_ptr, sw_ids, sw_count, grid_dim=task_grid, block_dim=block_size)
         else:
             handle[].ctx.enqueue_function[sw_resolve_shadow_gpu[False, False]](sd, shadow_ptr, sw_ids, sw_count, grid_dim=task_grid, block_dim=block_size)
-        handle[].ctx.enqueue_function[sw_add_shadow_gpu](path_ptr_c, shadow_ptr, live_idx, live_count, grid_dim=grid_dim, block_dim=block_size)
+        handle[].ctx.enqueue_function[sw_add_shadow_gpu](path_ptr_c, shadow_ptr, live_idx, live_count, shared_ctx.ad.nee, shared_ctx.ad.dparams, Int64(1) if shared_ctx.ad.replay else Int64(0), grid_dim=grid_dim, block_dim=block_size)
         _bench_stage(handle, 6, 15, 1)
     # Phase 0.4: resolve whatever shadow rays this bounce's per-material
     # kernels deferred above. Currently a verified no-op in production --
@@ -940,115 +941,136 @@ def gpu_render_wavefront(
             comptime block_size = 256
             var grid_total = ceildiv(n_total, block_size)
             var grid_pix   = ceildiv(n_pix, block_size)
-            handle[].ctx.enqueue_function[gen_primary_rays_wavefront_gpu](
-                handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
-                handle[].r2c_buf.unsafe_ptr().unsafe_bitcast[Float32](),
-                handle[].c2w_buf.unsafe_ptr().unsafe_bitcast[Float32](),
-                handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-                Int64(handle[].film.width), Int64(handle[].film.height),
-                si_start, log2spp, n_base4,
-                seed_dim0, seed_dim1, rng_seed_lo, rng_seed_hi,
-                handle[].filter.sigma, handle[].filter.norm_x, handle[].filter.support_x,
-                handle[].filter.norm_y, handle[].filter.support_y,
-                handle[].filter.type,
-                Int64(n_total), Int64(n_pix),
-                handle[].filter_lut_buf.unsafe_ptr().unsafe_bitcast[Float32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]() if handle[].filter.type == Int32(0) else Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-                handle[].lens.radius, handle[].lens.focal_distance, handle[].lens.shutter[0], handle[].lens.shutter[1],
-                Int32(1) if handle[].lens.timed else Int32(0),
-                handle[].scene_descriptor().motion,
-                handle[].ptex_redo_si_buf.unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), ptex_mode,
-                px_active,
-                grid_dim=grid_total,
-                block_dim=block_size,
-            )
-            # See geometry.mojo's TERMINAL_SEGMENT_GRACE_ROUNDS: a maxdepth-
-            # capped path still needs one more round to trace the ray from
-            # its last real scatter and collect whatever it lands on or
-            # escapes to. UNCONDITIONAL and universal, unlike the two
-            # conditional margins below (a different reason: free null-
-            # interface rounds / the SSS walk), which stay scene-gated.
-            if handle[].ad.nparam > 0:
-                handle[].ctx.enqueue_function[zero_counts_gpu](handle[].ad.counts, Int64(n_total),
-                                                               grid_dim=grid_total, block_dim=block_size)
-            var gpu_max_rounds = Int(maxDepth) + TERMINAL_SEGMENT_GRACE_ROUNDS
-            # Padding beyond the +1 above is CONDITIONAL on the scene
-            # containing a medium or an `interface` material -- the only
-            # things that make a null crossing -- because there is no
-            # per-round host sync here (unlike the CPU loop's cheap
-            # `anyActive` early-exit) to make extra rounds free: each one is a
-            # real, unconditional dispatch of every kernel in
-            # _gpu_bounce_kernels. Gating on media alone starved paths through
-            # medium-free interface glass (pavilion interior 0.945x pbrt).
-            comptime _MEDIUM_INTERFACE_MARGIN = 8
-            # An SSS interior is walked one scattering event per round and
-            # those steps are not charged to maxDepth (Medium.is_sss), so
-            # the round count is what actually bounds the walk. Unlike the
-            # margin above this is a large budget, and unlike the CPU loop
-            # there is no `anyActive` early exit here -- every round is a real
-            # dispatch. Gated on the scene actually containing an SSS medium
-            # so no other scene pays for it.
-            comptime _SSS_WALK_ROUNDS = 256
-            if handle[].media.n_mediums > 0 or handle[].has_interface_material:
-                gpu_max_rounds += _MEDIUM_INTERFACE_MARGIN
-            if handle[].media.has_sss_medium or handle[].has_sss_walk:
-                gpu_max_rounds += _SSS_WALK_ROUNDS
-            var live_paths = n_total
-            var round_log = env_on["GONZALES_ROUND_LOG"]()
-            var log_line = String("rounds live:")
-            _gsms_begin(handle)
-            for round in range(gpu_max_rounds):
-                live_paths = _gpu_bounce_kernels(
-                    handle, n_total, grid_total, maxDepth,
-                    use_vulkan_rt, interop_scene, interop_rays_buf, interop_results_buf,
-                    mesh_material_idx_buf, mesh_al_idx_buf, n_meshes_vk,
-                    instance_base_mesh_buf=instance_base_mesh_buf,
-                    round=round, prev_live=live_paths,
-                )
-                handle[].bench[unsafe_offset=14] += 1   # rounds, for the session report
-                if live_paths == n_total and not use_vulkan_rt:
-                    live_paths = read_counter(handle[].ctx, handle[].active_count_buf, 0)   # the software path's compacted count
-                if round_log:
-                    log_line += " " + String(live_paths)
-                if live_paths == 0:
-                    break
-            if round_log:
-                print(log_line, "of", n_total)
-            _gsms_resolve(handle)
-            if handle[].ad.nparam > 0:
-                handle[].ctx.enqueue_function[prb_gradient_gpu](
+            # A gradient render replays the batch from the same seeds (integrators/pt/prb.mojo).
+            var ad_on = handle[].ad.nparam > 0
+            for ad_pass in range(2 if ad_on else 1):
+                handle[].ctx.enqueue_function[gen_primary_rays_wavefront_gpu](
+                    handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
+                    handle[].r2c_buf.unsafe_ptr().unsafe_bitcast[Float32](),
+                    handle[].c2w_buf.unsafe_ptr().unsafe_bitcast[Float32](),
                     handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-                    handle[].ad.records, handle[].ad.counts, handle[].ad.scratch, handle[].ad.resid, handle[].ad.dparams,
-                    Int64(handle[].ad.capacity), Int64(n_total), Int64(n_pix),
-                    handle[].spectral.coeffs_buf.unsafe_ptr().unsafe_bitcast[Float32](), Int64(handle[].spectral.res),
-                    handle[].spectral.cie_x_buf.unsafe_ptr().unsafe_bitcast[Float32](),
-                    handle[].spectral.cie_y_buf.unsafe_ptr().unsafe_bitcast[Float32](),
-                    handle[].spectral.cie_z_buf.unsafe_ptr().unsafe_bitcast[Float32](),
-                    handle[].spectral.d65_buf.unsafe_ptr().unsafe_bitcast[Float32](),
-                    grid_dim=grid_total, block_dim=block_size,
+                    Int64(handle[].film.width), Int64(handle[].film.height),
+                    si_start, log2spp, n_base4,
+                    seed_dim0, seed_dim1, rng_seed_lo, rng_seed_hi,
+                    handle[].filter.sigma, handle[].filter.norm_x, handle[].filter.support_x,
+                    handle[].filter.norm_y, handle[].filter.support_y,
+                    handle[].filter.type,
+                    Int64(n_total), Int64(n_pix),
+                    handle[].filter_lut_buf.unsafe_ptr().unsafe_bitcast[Float32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]() if handle[].filter.type == Int32(0) else Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+                    handle[].lens.radius, handle[].lens.focal_distance, handle[].lens.shutter[0], handle[].lens.shutter[1],
+                    Int32(1) if handle[].lens.timed else Int32(0),
+                    handle[].scene_descriptor().motion,
+                    handle[].ptex_redo_si_buf.unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), ptex_mode,
+                    px_active,
+                    grid_dim=grid_total,
+                    block_dim=block_size,
                 )
-            handle[].ctx.enqueue_function[accumulate_film_wavefront_gpu](
-                handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-                handle[].film_buf.unsafe_ptr().unsafe_bitcast[Float32](),
-                handle[].albedo_film_buf.unsafe_ptr().unsafe_bitcast[Float32](),
-                handle[].film_sq_buf.unsafe_ptr().unsafe_bitcast[Float32](),
-                Int64(n_pix), Int64(batch), sample_clamp,
-                        handle[].spectral.coeffs_buf.unsafe_ptr().unsafe_bitcast[Float32](),
-        Int64(handle[].spectral.res),
-        handle[].spectral.cie_x_buf.unsafe_ptr().unsafe_bitcast[Float32](),
-        handle[].spectral.cie_y_buf.unsafe_ptr().unsafe_bitcast[Float32](),
-        handle[].spectral.cie_z_buf.unsafe_ptr().unsafe_bitcast[Float32](),
-        handle[].spectral.d65_buf.unsafe_ptr().unsafe_bitcast[Float32](),
-        handle[].ptex_redo_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), ptex_mode,
-        handle[].aux_film_buf.unsafe_ptr().unsafe_bitcast[Float32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-        px_active, si_start,
-        grid_dim=grid_pix,
-                block_dim=block_size,
-            )
+                # See geometry.mojo's TERMINAL_SEGMENT_GRACE_ROUNDS: a maxdepth-
+                # capped path still needs one more round to trace the ray from
+                # its last real scatter and collect whatever it lands on or
+                # escapes to. UNCONDITIONAL and universal, unlike the two
+                # conditional margins below (a different reason: free null-
+                # interface rounds / the SSS walk), which stay scene-gated.
+                var gpu_max_rounds = Int(maxDepth) + TERMINAL_SEGMENT_GRACE_ROUNDS
+                # Padding beyond the +1 above is CONDITIONAL on the scene
+                # containing a medium or an `interface` material -- the only
+                # things that make a null crossing -- because there is no
+                # per-round host sync here (unlike the CPU loop's cheap
+                # `anyActive` early-exit) to make extra rounds free: each one is a
+                # real, unconditional dispatch of every kernel in
+                # _gpu_bounce_kernels. Gating on media alone starved paths through
+                # medium-free interface glass (pavilion interior 0.945x pbrt).
+                comptime _MEDIUM_INTERFACE_MARGIN = 8
+                # An SSS interior is walked one scattering event per round and
+                # those steps are not charged to maxDepth (Medium.is_sss), so
+                # the round count is what actually bounds the walk. Unlike the
+                # margin above this is a large budget, and unlike the CPU loop
+                # there is no `anyActive` early exit here -- every round is a real
+                # dispatch. Gated on the scene actually containing an SSS medium
+                # so no other scene pays for it.
+                comptime _SSS_WALK_ROUNDS = 256
+                if handle[].media.n_mediums > 0 or handle[].has_interface_material:
+                    gpu_max_rounds += _MEDIUM_INTERFACE_MARGIN
+                if handle[].media.has_sss_medium or handle[].has_sss_walk:
+                    gpu_max_rounds += _SSS_WALK_ROUNDS
+                var live_paths = n_total
+                var round_log = env_on["GONZALES_ROUND_LOG"]()
+                var log_line = String("rounds live:")
+                _gsms_begin(handle)
+                for round in range(gpu_max_rounds):
+                    if ad_pass == 1:
+                        _ad_flush(handle, n_total, grid_total)
+                    live_paths = _gpu_bounce_kernels(
+                        handle, n_total, grid_total, maxDepth,
+                        use_vulkan_rt, interop_scene, interop_rays_buf, interop_results_buf,
+                        mesh_material_idx_buf, mesh_al_idx_buf, n_meshes_vk,
+                        instance_base_mesh_buf=instance_base_mesh_buf,
+                        round=round, prev_live=live_paths,
+                    )
+                    handle[].bench[unsafe_offset=14] += 1   # rounds, for the session report
+                    if live_paths == n_total and not use_vulkan_rt:
+                        live_paths = read_counter(handle[].ctx, handle[].active_count_buf, 0)   # the software path's compacted count
+                    if round_log:
+                        log_line += " " + String(live_paths)
+                    if live_paths == 0:
+                        break
+                if round_log:
+                    print(log_line, "of", n_total)
+                _gsms_resolve(handle)
+                if ad_pass == 0:
+                    handle[].ctx.enqueue_function[accumulate_film_wavefront_gpu](
+                    handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+                    handle[].film_buf.unsafe_ptr().unsafe_bitcast[Float32](),
+                    handle[].albedo_film_buf.unsafe_ptr().unsafe_bitcast[Float32](),
+                    handle[].film_sq_buf.unsafe_ptr().unsafe_bitcast[Float32](),
+                    Int64(n_pix), Int64(batch), sample_clamp,
+                            handle[].spectral.coeffs_buf.unsafe_ptr().unsafe_bitcast[Float32](),
+            Int64(handle[].spectral.res),
+            handle[].spectral.cie_x_buf.unsafe_ptr().unsafe_bitcast[Float32](),
+            handle[].spectral.cie_y_buf.unsafe_ptr().unsafe_bitcast[Float32](),
+            handle[].spectral.cie_z_buf.unsafe_ptr().unsafe_bitcast[Float32](),
+            handle[].spectral.d65_buf.unsafe_ptr().unsafe_bitcast[Float32](),
+            handle[].ptex_redo_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), ptex_mode,
+            handle[].aux_film_buf.unsafe_ptr().unsafe_bitcast[Float32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            px_active, si_start,
+            grid_dim=grid_pix,
+                    block_dim=block_size,
+                )
+                if ad_on and ad_pass == 0:
+                    _ad_replay_begin(handle, n_total, n_pix, grid_total)
+                    handle[].ad.replay = True
+                elif ad_pass == 1:
+                    _ad_flush(handle, n_total, grid_total)
+                    handle[].ad.replay = False
             if handle[].bench[unsafe_offset=3] != 0:
                 handle[].ctx.synchronize()
         except e:
             print("GPU wavefront render failed: " + String(e))
             _stop_if_out_of_memory(String(e))
+
+
+def _ad_replay_begin(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], n_total: Int, n_pix: Int, grid: Int) raises:
+    handle[].ctx.enqueue_function[ad_replay_begin_gpu](
+        handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+        handle[].ad.verts, handle[].ad.finals, handle[].ad.scratch, handle[].ad.resid, Int64(n_total), Int64(n_pix),
+        handle[].spectral.coeffs_buf.unsafe_ptr().unsafe_bitcast[Float32](), Int64(handle[].spectral.res),
+        handle[].spectral.cie_x_buf.unsafe_ptr().unsafe_bitcast[Float32](),
+        handle[].spectral.cie_y_buf.unsafe_ptr().unsafe_bitcast[Float32](),
+        handle[].spectral.cie_z_buf.unsafe_ptr().unsafe_bitcast[Float32](),
+        handle[].spectral.d65_buf.unsafe_ptr().unsafe_bitcast[Float32](),
+        grid_dim=grid, block_dim=256)
+
+
+def _ad_flush(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], n_total: Int, grid: Int) raises:
+    handle[].ctx.enqueue_function[ad_flush_gpu](
+        handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+        handle[].ad.verts, handle[].ad.nee, handle[].ad.finals, handle[].ad.scratch, handle[].ad.dparams, Int64(n_total),
+        handle[].spectral.coeffs_buf.unsafe_ptr().unsafe_bitcast[Float32](), Int64(handle[].spectral.res),
+        handle[].spectral.cie_x_buf.unsafe_ptr().unsafe_bitcast[Float32](),
+        handle[].spectral.cie_y_buf.unsafe_ptr().unsafe_bitcast[Float32](),
+        handle[].spectral.cie_z_buf.unsafe_ptr().unsafe_bitcast[Float32](),
+        handle[].spectral.d65_buf.unsafe_ptr().unsafe_bitcast[Float32](),
+        grid_dim=grid, block_dim=256)
 
 
 def gpu_download_albedo[Of: Origin[mut=True]](
