@@ -1,5 +1,6 @@
 from gonzales.core.os_thread import OsThread, ThreadArg
-from std.os import setenv
+from std.os import getenv, setenv
+from gonzales.app.optimize import optimize_swap
 from std.memory.alloc import unsafe_alloc
 from std.memory import OwnedPointer, unsafe_memcpy
 from std.collections import List, Array
@@ -3084,6 +3085,13 @@ def parse_and_render(
         for _ in range(n_pixels):
             results.append(zero)
         var sd = mojo_parsed_scene_descriptor(psc, spectral, host_textures=True)
+
+        var swap = getenv("GONZALES_OPTIMIZE_SWAP")
+        if swap != "":
+            var ab = swap.split(",")
+            optimize_swap(psc, sd, sobol_matrices, fw, fh, atol(ab[0]), atol(ab[1]),
+                          atol(getenv("GONZALES_OPTIMIZE_ITERS", "200")))
+            exit(0)
 
         if use_guide and psc[unsafe_offset=0].bvh_node_count > Int32(0):
             # ── Guided rendering: guide.mojo's train_guided, the schedule the GPU driver also uses ──
