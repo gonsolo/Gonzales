@@ -1,6 +1,6 @@
 from gonzales.core.os_thread import OsThread, ThreadArg
 from std.os import getenv, setenv
-from gonzales.app.optimize import AlbedoRenderer, optimize_swap, optimize_swap_cpu
+from gonzales.app.optimize import AlbedoRenderer, optimize_live, optimize_swap, optimize_swap_cpu
 from gonzales.scene.appearance.materials import Material
 from gonzales.integrators.pt.prb import ADIO
 from gonzales.transport.ad_record import ADDevice, ADRecord, ad_device_none
@@ -3048,8 +3048,12 @@ def parse_and_render(
             if swap != "":
                 var ab = swap.split(",")
                 var gr = GpuAlbedoRenderer(Pointer(to=renderer).unsafe_origin_cast[MutUntrackedOrigin](), psc, n_pixels)
-                optimize_swap(gr, Int(psc[].material_count), Int(spp), Int(handle[].film.width), Int(handle[].film.height),
-                              atol(ab[0]), atol(ab[1]), atol(getenv("GONZALES_OPTIMIZE_ITERS", "200")))
+                if getenv("GONZALES_OPTIMIZE_LIVE") != "":
+                    optimize_live(gr, Int(psc[].material_count), Int(spp), Int(handle[].film.width), Int(handle[].film.height),
+                                  atol(ab[0]), atol(ab[1]))
+                else:
+                    optimize_swap(gr, Int(psc[].material_count), Int(spp), Int(handle[].film.width), Int(handle[].film.height),
+                                  atol(ab[0]), atol(ab[1]), atol(getenv("GONZALES_OPTIMIZE_ITERS", "200")))
                 exit(0)
             if guided:
                 var root = psc[unsafe_offset=0].bvh_nodes[unsafe_offset=0]
