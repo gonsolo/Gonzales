@@ -257,11 +257,12 @@ def render_tile[Osp: Origin[mut=True], Oc2w: Origin[mut=True]](
         textures=scene.gpuTextures, n_textures=Int(scene.gpuTextureCount),
         has_glass=scene.hasGlass != Int32(0), bvh4=scene.bvh4, filter_glossy=scene.filterGlossy, clamp=scene.clamp, cycles=scene.cycles,
         motion=scene.motion)
-    var ad_count = unsafe_alloc[Int32](1)
-    ad_count[] = Int32(0)
-    var ad_cap = n * trueMaxDepth if ad.nparam > 0 else 0
-    var ad_records = unsafe_alloc[ADRecord](max(ad_cap, 1))
-    shade_ctx.ad = ADRecorder(ad_records, ad_count, ad_cap, Int(paths), ad.no_rr)
+    var ad_cap = maxD if ad.nparam > 0 else 0   # diffuse vertices per path, at most one per round
+    var ad_counts = unsafe_alloc[Int32](n)
+    for i in range(n):
+        ad_counts[unsafe_offset=i] = Int32(0)
+    var ad_records = unsafe_alloc[ADRecord](max(n * ad_cap, 1))
+    shade_ctx.ad = ADRecorder(ad_records, ad_counts, ad_cap, Int(paths), ad.no_rr)
     shade_ctx.n_mediums = Int(scene.mediumCount)
     shade_ctx.mediums = scene.mediums
     shade_ctx.medium_ifaces = scene.mediumInterfaces
@@ -358,9 +359,9 @@ def render_tile[Osp: Origin[mut=True], Oc2w: Origin[mut=True]](
     # Gradient renders: every recorded diffuse vertex adds its share to the material gradient.
     if ad.nparam > 0:
         var scratch = unsafe_alloc[Float32](21)
-        for k in range(Int(ad_count[])):
-            var rec = ad_records[unsafe_offset=k]
-            var p = Int(rec.path)
+        for p in range(n):
+          for k in range(Int(ad_counts[unsafe_offset=p])):
+            var rec = ad_records[unsafe_offset=p * ad_cap + k]
             var pix = p // spp
             var px = Int(tileMinX) + pix % tileW
             var py = Int(tileMinY) + pix // tileW
@@ -371,7 +372,7 @@ def render_tile[Osp: Origin[mut=True], Oc2w: Origin[mut=True]](
                                ad.dparams, scratch)
         scratch.unsafe_free()
     ad_records.unsafe_free()
-    ad_count.unsafe_free()
+    ad_counts.unsafe_free()
 
     # Accumulate the spp samples per pixel and emit one result per pixel.
     idx = 0

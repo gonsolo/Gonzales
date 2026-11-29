@@ -1053,10 +1053,9 @@ def shade_diffuse[use_gpu: Bool, enqueue_shadow: Bool, mnee: Bool = True, defer_
     var normal = gc.normal   # already turned toward wo, see face_toward
     var hit_point = gc.hit_point
     var alb = gc.alb
-    comptime if not use_gpu:
-        if ctx.ad.capacity > 0:
-            var path = (Int(path_ptr) - ctx.ad.paths_base) // size_of[PathState]()
-            ad_record(ctx.ad, path, Int(inter.primId.materialIndex), path_ptr[].estimate, alb)
+    if ctx.ad.capacity > 0:
+        var path = (Int(path_ptr) - ctx.ad.paths_base) // size_of[PathState]()
+        ad_record(ctx.ad, path, Int(inter.primId.materialIndex), path_ptr[].estimate, alb)
 
     # Sampler design: diffuse uses Sobol for key visible decisions (light selection,
     # barycentrics, env direction, scatter, RR) and PCG for auxiliary draws that

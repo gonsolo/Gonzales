@@ -7,6 +7,8 @@
 from std.autodiff import autodiff, detach
 from std.memory import Pointer
 from std.memory.alloc import unsafe_alloc
+from std.atomic import Atomic
+from std.sys.info import is_gpu
 
 from gonzales.core.geometry import RGB
 from gonzales.transport.ad_record import ADRecord
@@ -100,4 +102,7 @@ def ad_vertex_gradient(sp: SpectralHandle, rec: ADRecord, final: SpectralSample,
         if not (d == d and abs(d) < Float32(1e30)):
             return   # the uplift's derivative is unbounded where a channel reaches 0 or 1
     for c in range(3):
-        dparams[unsafe_offset=base + c] += dalb[unsafe_offset=c]
+        comptime if is_gpu():
+            _ = Atomic.fetch_add(dparams.unsafe_offset(base + c), dalb[unsafe_offset=c])
+        else:
+            dparams[unsafe_offset=base + c] += dalb[unsafe_offset=c]

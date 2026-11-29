@@ -17,10 +17,11 @@ struct ADRecord(TrivialRegisterPassable):
 
 @fieldwise_init
 struct ADRecorder(TrivialRegisterPassable):
+    """Record k of path p is records[p * capacity + k]; counts[p] says how many there are."""
     var records: Pointer[ADRecord, MutUntrackedOrigin]
-    var count: Pointer[Int32, MutUntrackedOrigin]
-    var capacity: Int
-    var paths_base: Int   # address of the tile's PathState array
+    var counts: Pointer[Int32, MutUntrackedOrigin]
+    var capacity: Int     # per path
+    var paths_base: Int   # address of the PathState array
     var no_rr: Bool       # gradient checks: no Russian roulette, so finite differences are smooth
 
 
@@ -33,7 +34,28 @@ def ad_recorder_none() -> ADRecorder:
 def ad_record(rec: ADRecorder, path: Int, mat: Int, before: SpectralSample, alb: RGB):
     if rec.capacity == 0:
         return
-    var k = Int(rec.count[])
+    var k = Int(rec.counts[unsafe_offset=path])
     if k < rec.capacity:
-        rec.records[unsafe_offset=k] = ADRecord(Int32(path), Int32(mat), before, alb)
-        rec.count[] = Int32(k + 1)
+        rec.records[unsafe_offset=path * rec.capacity + k] = ADRecord(Int32(path), Int32(mat), before, alb)
+        rec.counts[unsafe_offset=path] = Int32(k + 1)
+
+
+@fieldwise_init
+struct ADDevice(TrivialRegisterPassable):
+    """GPU gradient renders: device buffers for the recorder, the pixel adjoint and the gradient."""
+    var records: Pointer[ADRecord, MutUntrackedOrigin]
+    var counts: Pointer[Int32, MutUntrackedOrigin]
+    var scratch: Pointer[Float32, MutUntrackedOrigin]   # 21 floats per path
+    var resid: Pointer[Float32, MutUntrackedOrigin]
+    var dparams: Pointer[Float32, MutUntrackedOrigin]
+    var capacity: Int
+    var nparam: Int
+    var no_rr: Bool
+
+
+def ad_device_none() -> ADDevice:
+    return ADDevice(Pointer[ADRecord, MutUntrackedOrigin].unsafe_dangling(),
+                    Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+                    Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+                    Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+                    Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(), 0, 0, False)
