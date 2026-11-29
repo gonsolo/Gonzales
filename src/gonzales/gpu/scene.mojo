@@ -1,4 +1,5 @@
 from max.gpu import MAX_THREADS_PER_BLOCK_METADATA
+from gonzales.transport.ad_record import ADDevice, ad_device_none
 from std.utils import StaticTuple
 from gonzales.scene.accel.bvh import BVH2Node, BVH4, SceneView, build_bvh2
 from max.algorithm import parallelize
@@ -1052,6 +1053,7 @@ struct GpuSceneHandle(Movable):
     # SpectralHandle; spectral_res=0 means no real table was uploaded (dummy
     # 1-element buffers, BDPT/SPPM GPU dispatch, Stage 3/4 not wired yet).
     var spectral: SpectralBuffers
+    var ad: ADDevice   # gradient renders (app/optimize.mojo); ad.nparam == 0 otherwise
 
     def has_material(self, kind: Int8) -> Bool:
         return (self.mat_kind_mask >> Int32(kind)) & Int32(1) != Int32(0)
@@ -1765,6 +1767,7 @@ def gpu_upload_scene(
                 curve_bvh_bufs=List[DeviceBuffer[DType.uint8]](),
                 film=FilmDims(s.film_w, s.film_h),
                 spectral=spectral^,
+                ad=ad_device_none(),
             ))
 
             gpu_alloc_pixel_buffers(handle.unsafe_bitcast[GpuSceneHandle](), n_pixels, restir_di, restir_vol, batch)

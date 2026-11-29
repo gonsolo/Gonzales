@@ -1,6 +1,9 @@
 from gonzales.core.os_thread import OsThread, ThreadArg
 from std.os import getenv, setenv
-from gonzales.app.optimize import optimize_swap
+from gonzales.app.optimize import AlbedoRenderer, optimize_swap, optimize_swap_cpu
+from gonzales.scene.appearance.materials import Material
+from gonzales.integrators.pt.prb import ADIO
+from gonzales.transport.ad_record import ADDevice, ADRecord, ad_device_none
 from std.memory.alloc import unsafe_alloc
 from std.memory import OwnedPointer, unsafe_memcpy
 from std.collections import List, Array
@@ -2028,6 +2031,72 @@ struct CpuGuidedRenderer(GuidedRenderer):
 
 
 # 8x8 tiles keep a tile's wavefront (paths x spp) inside the core's cache; 32x32 streamed ~8 MB per sweep.
+struct GpuAlbedoRenderer(AlbedoRenderer):
+    """app/optimize.mojo's renderer on the GPU path tracer: the film and the gradient come back to the host."""
+    var renderer: Pointer[GpuGuidedRenderer, MutUntrackedOrigin]
+    var psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]
+    var n_pixels: Int
+    var capacity: Int
+    var records: DeviceBuffer[DType.uint8]
+    var counts: DeviceBuffer[DType.uint8]
+    var scratch: DeviceBuffer[DType.uint8]
+    var resid: DeviceBuffer[DType.uint8]
+    var grad: DeviceBuffer[DType.uint8]
+
+    def __init__(out self, renderer: Pointer[GpuGuidedRenderer, MutUntrackedOrigin],
+                 psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], n_pixels: Int) raises:
+        self.renderer = renderer
+        self.psc = psc
+        self.n_pixels = n_pixels
+        self.capacity = Int(psc[].max_depth) + 16   # diffuse vertices per path, one per round at most
+        var handle = renderer[].handle
+        var n_paths = handle[].batch * n_pixels
+        var nparam = 3 * Int(psc[].material_count)
+        self.records = handle[].ctx.enqueue_create_buffer[DType.uint8](n_paths * self.capacity * size_of[ADRecord]())
+        self.counts = handle[].ctx.enqueue_create_buffer[DType.uint8](n_paths * 4)
+        self.scratch = handle[].ctx.enqueue_create_buffer[DType.uint8](n_paths * 21 * 4)
+        self.resid = handle[].ctx.enqueue_create_buffer[DType.uint8](n_pixels * 3 * 4)
+        self.grad = handle[].ctx.enqueue_create_buffer[DType.uint8](nparam * 4)
+
+    def render(mut self, begin: Int, end: Int, img: Pointer[Float32, MutUntrackedOrigin], ad: ADIO) raises:
+        var handle = self.renderer[].handle
+        handle[].ctx.enqueue_memset(handle[].film_buf, UInt8(0))
+        if ad.nparam > 0:
+            handle[].ctx.enqueue_copy(self.resid, ad.resid.unsafe_bitcast[UInt8]())
+            handle[].ctx.enqueue_memset(self.grad, UInt8(0))
+            handle[].ad = ADDevice(_dev[ADRecord](self.records), _dev[Int32](self.counts), _dev[Float32](self.scratch),
+                                   _dev[Float32](self.resid), _dev[Float32](self.grad), self.capacity, ad.nparam, ad.no_rr)
+        else:
+            handle[].ad.no_rr = ad.no_rr
+        self.renderer[].render_samples(begin, end)
+        handle[].ad = ad_device_none()
+        var film = unsafe_alloc[Float32](3 * self.n_pixels)
+        handle[].ctx.enqueue_copy(film.unsafe_bitcast[UInt8](), handle[].film_buf)
+        var g = unsafe_alloc[Float32](max(ad.nparam, 1))
+        if ad.nparam > 0:
+            handle[].ctx.enqueue_copy(g.unsafe_bitcast[UInt8](), self.grad)
+        handle[].ctx.synchronize()
+        var inv = Float32(1) / Float32(end - begin)
+        for i in range(3 * self.n_pixels):
+            var v = film[unsafe_offset=i]
+            img[unsafe_offset=i] = v * inv if v == v and abs(v) < Float32(1e30) else Float32(0)
+        for j in range(ad.nparam):
+            ad.dparams[unsafe_offset=j] += g[unsafe_offset=j]
+        film.unsafe_free()
+        g.unsafe_free()
+
+    def materials(self) -> Pointer[Material, MutUntrackedOrigin]:
+        return self.psc[].materials
+
+    def upload(mut self) raises:
+        var handle = self.renderer[].handle
+        handle[].ctx.enqueue_copy(handle[].materials_buf, self.psc[].materials.unsafe_bitcast[UInt8]())
+
+
+def _dev[T: AnyType](buf: DeviceBuffer[DType.uint8]) -> Pointer[T, MutUntrackedOrigin]:
+    return buf.unsafe_ptr().unsafe_bitcast[T]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+
+
 comptime CPU_TILE_SIZE = Int32(8)
 
 
@@ -2975,6 +3044,13 @@ def parse_and_render(
                 interop_rays_buf_opt^, interop_results_buf_opt^, mesh_material_idx_buf_opt^, mesh_al_idx_buf_opt^,
                 n_meshes_vk, instance_base_mesh_buf_opt^)
             renderer.start_ptex()
+            var swap = getenv("GONZALES_OPTIMIZE_SWAP")
+            if swap != "":
+                var ab = swap.split(",")
+                var gr = GpuAlbedoRenderer(Pointer(to=renderer).unsafe_origin_cast[MutUntrackedOrigin](), psc, n_pixels)
+                optimize_swap(gr, Int(psc[].material_count), Int(spp), Int(handle[].film.width), Int(handle[].film.height),
+                              atol(ab[0]), atol(ab[1]), atol(getenv("GONZALES_OPTIMIZE_ITERS", "200")))
+                exit(0)
             if guided:
                 var root = psc[unsafe_offset=0].bvh_nodes[unsafe_offset=0]
                 print("Path guiding: adaptive SD-tree on the GPU")
@@ -3089,7 +3165,7 @@ def parse_and_render(
         var swap = getenv("GONZALES_OPTIMIZE_SWAP")
         if swap != "":
             var ab = swap.split(",")
-            optimize_swap(psc, sd, sobol_matrices, fw, fh, atol(ab[0]), atol(ab[1]),
+            optimize_swap_cpu(psc, sd, sobol_matrices, fw, fh, atol(ab[0]), atol(ab[1]),
                           atol(getenv("GONZALES_OPTIMIZE_ITERS", "200")))
             exit(0)
 

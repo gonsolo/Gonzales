@@ -1,4 +1,6 @@
 from gonzales.scene.accel.bvh import SceneView
+from gonzales.gpu.pt.gradient import prb_gradient_gpu, zero_counts_gpu
+from gonzales.transport.ad_record import ADRecorder
 from gonzales.scene.accel.xert import xert_active, xert_alpha, xert_scene
 from gonzales.core.geometry import TERMINAL_SEGMENT_GRACE_ROUNDS
 from gonzales.scene.appearance.materials import MatKind
@@ -438,6 +440,9 @@ def _gpu_bounce_kernels(
         )
     var path_base = handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
     var shared_ctx = shared_shade_context(sd, handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](), path_base, use_restir, shadow_ptr)
+    if handle[].ad.nparam > 0:
+        shared_ctx.ad = ADRecorder(handle[].ad.records, handle[].ad.counts, handle[].ad.capacity, Int(path_base), handle[].ad.no_rr)
+    shared_ctx.ad.no_rr = handle[].ad.no_rr
     shared_ctx.guide = handle[].guide_read
     shared_ctx.guide_write = handle[].guide_write
     if xert_active():
@@ -962,6 +967,9 @@ def gpu_render_wavefront(
             # escapes to. UNCONDITIONAL and universal, unlike the two
             # conditional margins below (a different reason: free null-
             # interface rounds / the SSS walk), which stay scene-gated.
+            if handle[].ad.nparam > 0:
+                handle[].ctx.enqueue_function[zero_counts_gpu](handle[].ad.counts, Int64(n_total),
+                                                               grid_dim=grid_total, block_dim=block_size)
             var gpu_max_rounds = Int(maxDepth) + TERMINAL_SEGMENT_GRACE_ROUNDS
             # Padding beyond the +1 above is CONDITIONAL on the scene
             # containing a medium or an `interface` material -- the only
@@ -1006,6 +1014,18 @@ def gpu_render_wavefront(
             if round_log:
                 print(log_line, "of", n_total)
             _gsms_resolve(handle)
+            if handle[].ad.nparam > 0:
+                handle[].ctx.enqueue_function[prb_gradient_gpu](
+                    handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+                    handle[].ad.records, handle[].ad.counts, handle[].ad.scratch, handle[].ad.resid, handle[].ad.dparams,
+                    Int64(handle[].ad.capacity), Int64(n_total), Int64(n_pix),
+                    handle[].spectral.coeffs_buf.unsafe_ptr().unsafe_bitcast[Float32](), Int64(handle[].spectral.res),
+                    handle[].spectral.cie_x_buf.unsafe_ptr().unsafe_bitcast[Float32](),
+                    handle[].spectral.cie_y_buf.unsafe_ptr().unsafe_bitcast[Float32](),
+                    handle[].spectral.cie_z_buf.unsafe_ptr().unsafe_bitcast[Float32](),
+                    handle[].spectral.d65_buf.unsafe_ptr().unsafe_bitcast[Float32](),
+                    grid_dim=grid_total, block_dim=block_size,
+                )
             handle[].ctx.enqueue_function[accumulate_film_wavefront_gpu](
                 handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
                 handle[].film_buf.unsafe_ptr().unsafe_bitcast[Float32](),
