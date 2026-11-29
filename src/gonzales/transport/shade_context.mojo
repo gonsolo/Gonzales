@@ -1,4 +1,5 @@
 """What a shading point can see of the scene."""
+from gonzales.transport.ad_record import ADRecorder, ad_recorder_none
 from gonzales.scene.accel.xert import XeScene, xe_scene_none
 from gonzales.scene.shapes.motion import MotionTable
 from gonzales.core.geometry import RGB, Vec3f, _is_real_ptr
@@ -163,6 +164,7 @@ struct ShadeContext:
     var cycles: SIMD[DType.int32, 4]    # SceneView.cycles
     var xe: XeScene                     # Intel ray tracing for shadow rays without a deferral slot; accel dangling elsewhere
     var motion: MotionTable             # SceneView.motion: place it at a path's time with motion.at(path.time)
+    var ad: ADRecorder                  # CPU gradient renders: diffuse vertices are recorded here
 
 
 @always_inline
@@ -198,4 +200,4 @@ def _shade_context(
             distant_lights=sd.distantLights, distant_count=Int(sd.distantLightCount),
             point_lights=sd.pointLights, point_count=Int(sd.pointLightCount),
             infinite_lights=sd.infiniteLights, infinite_count=Int(sd.infiniteLightCount),
-            spheres=sd.spheres, sphere_count=Int(sd.sphereCount), light_sampler=sd.lightSampler), filter_glossy=sd.filterGlossy, clamp=sd.clamp, cycles=sd.cycles, xe=xe, motion=sd.motion)
+            spheres=sd.spheres, sphere_count=Int(sd.sphereCount), light_sampler=sd.lightSampler), filter_glossy=sd.filterGlossy, clamp=sd.clamp, cycles=sd.cycles, xe=xe, motion=sd.motion, ad=ad_recorder_none())

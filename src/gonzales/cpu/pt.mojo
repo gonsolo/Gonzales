@@ -1,4 +1,6 @@
 """The path tracer on the CPU: tiles and their threads."""
+from gonzales.integrators.pt.prb import ADIO, adio_none, ad_vertex_gradient
+from gonzales.transport.ad_record import ADRecord, ADRecorder
 from std.math import ceildiv, max
 from std.memory.alloc import unsafe_alloc
 from max.algorithm import parallelize
@@ -107,6 +109,7 @@ def render_tile[Osp: Origin[mut=True], Oc2w: Origin[mut=True]](
     # _sample_medium_core's own `_is_real_ptr` check already gates the
     # whole reuse path off.
     vol_io: VolReservoirIO = vol_reservoir_io_null(),
+    ad: ADIO = adio_none(),
 ):
     var sp = samplerParamsPtr[unsafe_offset=0]
     var scene = scenePtr[unsafe_offset=0]
@@ -254,6 +257,11 @@ def render_tile[Osp: Origin[mut=True], Oc2w: Origin[mut=True]](
         textures=scene.gpuTextures, n_textures=Int(scene.gpuTextureCount),
         has_glass=scene.hasGlass != Int32(0), bvh4=scene.bvh4, filter_glossy=scene.filterGlossy, clamp=scene.clamp, cycles=scene.cycles,
         motion=scene.motion)
+    var ad_count = unsafe_alloc[Int32](1)
+    ad_count[] = Int32(0)
+    var ad_cap = n * trueMaxDepth if ad.nparam > 0 else 0
+    var ad_records = unsafe_alloc[ADRecord](max(ad_cap, 1))
+    shade_ctx.ad = ADRecorder(ad_records, ad_count, ad_cap, Int(paths), ad.no_rr)
     shade_ctx.n_mediums = Int(scene.mediumCount)
     shade_ctx.mediums = scene.mediums
     shade_ctx.medium_ifaces = scene.mediumInterfaces
@@ -347,6 +355,24 @@ def render_tile[Osp: Origin[mut=True], Oc2w: Origin[mut=True]](
                 continue
             path_medium_after_shading(paths.unsafe_offset(i), intersections[unsafe_offset=i], scene)
 
+    # Gradient renders: every recorded diffuse vertex adds its share to the material gradient.
+    if ad.nparam > 0:
+        var scratch = unsafe_alloc[Float32](21)
+        for k in range(Int(ad_count[])):
+            var rec = ad_records[unsafe_offset=k]
+            var p = Int(rec.path)
+            var pix = p // spp
+            var px = Int(tileMinX) + pix % tileW
+            var py = Int(tileMinY) + pix // tileW
+            var r = 3 * (py * ad.width + px)
+            ad_vertex_gradient(scene.spectral, rec, paths[unsafe_offset=p].estimate,
+                               paths[unsafe_offset=p].wavelengths,
+                               RGB(ad.resid[unsafe_offset=r], ad.resid[unsafe_offset=r + 1], ad.resid[unsafe_offset=r + 2]),
+                               ad.dparams, scratch)
+        scratch.unsafe_free()
+    ad_records.unsafe_free()
+    ad_count.unsafe_free()
+
     # Accumulate the spp samples per pixel and emit one result per pixel.
     idx = 0
     var out = 0
@@ -405,6 +431,7 @@ def render_all_tiles[Osp: Origin[mut=True], Oc2w: Origin[mut=True], Ores: Origin
     use_sms_restir: Bool = False,
     sms_io: SMSReservoirIO = sms_reservoir_io_null(),
     vol_io: VolReservoirIO = vol_reservoir_io_null(),
+    ad: ADIO = adio_none(),
 ):
     var res_x = Int(max_x - min_x)
     var tw = Int(tile_w)
@@ -417,6 +444,12 @@ def render_all_tiles[Osp: Origin[mut=True], Oc2w: Origin[mut=True], Ores: Origin
 
     # One scratch buffer per tile so threads never alias each other's writes.
     var tile_bufs = unsafe_alloc[TileResult](n_tiles * max_tile_pixels)
+    # Gradient renders: one gradient per tile, summed below, so tiles never race.
+    var ad_slots = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
+    if ad.nparam > 0:
+        ad_slots = unsafe_alloc[Float32](n_tiles * ad.nparam)
+        for i in range(n_tiles * ad.nparam):
+            ad_slots[unsafe_offset=i] = Float32(0)
 
     # Progress counter — incremented after each tile (racy, display-only).
     var done_ptr = unsafe_alloc[Int32](1)
@@ -447,7 +480,8 @@ def render_all_tiles[Osp: Origin[mut=True], Oc2w: Origin[mut=True], Ores: Origin
             raster_to_camera, camera_to_world,
             Int32(tx), Int32(ty), tx_max, ty_max,
             sampler_params, scene, tile_buf, max_depth, guide_read, gw, use_restir,
-            frame_w, restir_io, use_gi, gi_io, use_sms_restir, sms_io, vol_io)
+            frame_w, restir_io, use_gi, gi_io, use_sms_restir, sms_io, vol_io,
+            ADIO(ad.resid, ad_slots + tile_idx * ad.nparam, ad.nparam, ad.width, ad.no_rr) if ad.nparam > 0 else ad)
         for iy in range(th_actual):
             for ix in range(tw_actual):
                 var src = iy * tw_actual + ix
@@ -495,6 +529,11 @@ def render_all_tiles[Osp: Origin[mut=True], Oc2w: Origin[mut=True], Ores: Origin
         # to be enough to saturate the machine, not to match the tile count.
         parallelize(tile_worker, min(num_performance_cores(), n_tiles))
         next_tile.unsafe_free()
+    if ad.nparam > 0:
+        for t in range(n_tiles):
+            for j in range(ad.nparam):
+                ad.dparams[unsafe_offset=j] += ad_slots[unsafe_offset=t * ad.nparam + j]
+        ad_slots.unsafe_free()
     # Merge per-tile-group write guides into [0] so caller gets unified result.
     if n_write_guides > 1:
         for i in range(1, n_write_guides):

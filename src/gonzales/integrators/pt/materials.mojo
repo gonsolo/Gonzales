@@ -1,4 +1,6 @@
 """The path tracer's material shaders."""
+from gonzales.transport.ad_record import ad_record
+from std.sys import size_of
 from std.math import sqrt, atan, exp, pow
 from gonzales.scene.shapes.motion import MotionTable
 from gonzales.scene.shapes.primitives import Instance
@@ -1051,6 +1053,10 @@ def shade_diffuse[use_gpu: Bool, enqueue_shadow: Bool, mnee: Bool = True, defer_
     var normal = gc.normal   # already turned toward wo, see face_toward
     var hit_point = gc.hit_point
     var alb = gc.alb
+    comptime if not use_gpu:
+        if ctx.ad.capacity > 0:
+            var path = (Int(path_ptr) - ctx.ad.paths_base) // size_of[PathState]()
+            ad_record(ctx.ad, path, Int(inter.primId.materialIndex), path_ptr[].estimate, alb)
 
     # Sampler design: diffuse uses Sobol for key visible decisions (light selection,
     # barycentrics, env direction, scatter, RR) and PCG for auxiliary draws that
@@ -1158,7 +1164,7 @@ def shade_diffuse[use_gpu: Bool, enqueue_shadow: Bool, mnee: Bool = True, defer_
     var bounce_next = bounce_now + Int32(1)
     path_ptr[].bounce = bounce_next
     _count_bounce(path_ptr, ctx.cycles, BOUNCE_DIFFUSE)
-    if bounce_next > 1 and ctx.cycles[3] == 0:
+    if bounce_next > 1 and ctx.cycles[3] == 0 and not ctx.ad.no_rr:
         # See _apply_russian_roulette for why rr_lum carries eta_scale.
         var rr_lum = thr.luma() * path_ptr[].eta_scale
         var q = Float32(1.0) - (rr_lum if rr_lum < Float32(0.95) else Float32(0.95))
