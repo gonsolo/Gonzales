@@ -80,7 +80,7 @@ def ad_vertex_gradient(sp: SpectralHandle, rec: ADRecord, final: SpectralSample,
     adj[unsafe_offset=2] = pixel_adj.b
     # d(loss)/d(sample radiance at each hero wavelength).
     autodiff[film_term](est, dest, detach(adj), detach(sp.coeffs), sp.res, detach(sp.cie_x),
-                        detach(sp.cie_y), detach(sp.cie_z), detach(sp.d65), wl)
+                        detach(sp.cie_y), detach(sp.cie_z), detach(sp.d65), detach(wl))
     alb[unsafe_offset=0] = rec.alb.r
     alb[unsafe_offset=1] = rec.alb.g
     alb[unsafe_offset=2] = rec.alb.b
@@ -93,7 +93,7 @@ def ad_vertex_gradient(sp: SpectralHandle, rec: ADRecord, final: SpectralSample,
     for c in range(3):
         dalb[unsafe_offset=c] = 0.0
     autodiff[uplift_term](alb, dalb, detach(weight), detach(sp.coeffs), sp.res, detach(sp.cie_x),
-                          detach(sp.cie_y), detach(sp.cie_z), detach(sp.d65), wl)
+                          detach(sp.cie_y), detach(sp.cie_z), detach(sp.d65), detach(wl))
     var base = 3 * Int(rec.mat)
     for c in range(3):
         var d = dalb[unsafe_offset=c]
