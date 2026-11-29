@@ -411,6 +411,10 @@ def _smoothstep(x: Float64) -> Float64:
     return x * x * (Float64(3.0) - Float64(2.0) * x)
 
 @always_inline
+def _smoothstep_f32(x: Float32) -> Float32:
+    return x * x * (Float32(3.0) - Float32(2.0) * x)
+
+@always_inline
 def _inverse_smoothstep(x: Float64) -> Float64:
     """Analytic inverse of _smoothstep (solves 3x^2-2x^3=y for x), matching
     pbrt's InverseSmoothStep exactly."""
@@ -524,20 +528,17 @@ def rgb_to_coeffs_table_lookup(table: List[Float32], res: Int, r: Float64, g: Fl
     if zf > Float64(1.0): zf = Float64(1.0)
     var kf = _inverse_smoothstep(_inverse_smoothstep(zf)) * Float64(res - 1)
 
-    var i0 = Int(x); var i1 = i0 + 1
-    if i1 > res - 1: i1 = res - 1
-    if i0 > res - 1: i0 = res - 1
+    var i0 = min(Int(x), res - 2); var i1 = i0 + 1
     var ti = x - Float64(i0)
 
-    var j0 = Int(y); var j1 = j0 + 1
-    if j1 > res - 1: j1 = res - 1
-    if j0 > res - 1: j0 = res - 1
+    var j0 = min(Int(y), res - 2); var j1 = j0 + 1
     var tj = y - Float64(j0)
 
-    var k0i = Int(kf); var k1i = k0i + 1
-    if k1i > res - 1: k1i = res - 1
-    if k0i > res - 1: k0i = res - 1
-    var tk = kf - Float64(k0i)
+    # As pbrt: linear in z between the nodes, so d(coeffs)/dz stays finite at z = 1.
+    var k0i = min(Int(kf), res - 2); var k1i = k0i + 1
+    var z0 = _smoothstep(_smoothstep(Float64(k0i) / Float64(res - 1)))
+    var z1 = _smoothstep(_smoothstep(Float64(k1i) / Float64(res - 1)))
+    var tk = (zf - z0) / (z1 - z0)
 
     var acc0 = Float64(0.0); var acc1 = Float64(0.0); var acc2 = Float64(0.0)
     for corner in range(8):
@@ -720,7 +721,9 @@ def rgb_to_coeffs_table_lookup_ptr(table: Pointer[Float32, MutUntrackedOrigin], 
     if maxv <= Float32(0.0):
         return RGBSigmoidCoeffs(Float32(0.0), Float32(0.0), Float32(-1e6))
     if r == g and g == b and r < Float32(1.0):   # grey: the constant sigmoid is exact, as in pbrt
-        return RGBSigmoidCoeffs(Float32(0.0), Float32(0.0), (r - Float32(0.5)) / sqrt(r * (Float32(1.0) - r)))
+        # Finite for every r: autodiff may evaluate this branch when it is not taken (0 * inf = NaN at r = 1).
+        var t = min(max(r, Float32(1e-4)), Float32(1.0 - 1e-4))
+        return RGBSigmoidCoeffs(Float32(0.0), Float32(0.0), (t - Float32(0.5)) / sqrt(t * (Float32(1.0) - t)))
 
     var other1: Float32
     var other2: Float32
@@ -737,20 +740,17 @@ def rgb_to_coeffs_table_lookup_ptr(table: Pointer[Float32, MutUntrackedOrigin], 
     if zf > Float32(1.0): zf = Float32(1.0)
     var kf = _inverse_smoothstep_f32(_inverse_smoothstep_f32(zf)) * Float32(res - 1)
 
-    var i0 = Int(x); var i1 = i0 + 1
-    if i1 > res - 1: i1 = res - 1
-    if i0 > res - 1: i0 = res - 1
+    var i0 = min(Int(x), res - 2); var i1 = i0 + 1
     var ti = x - Float32(i0)
 
-    var j0 = Int(y); var j1 = j0 + 1
-    if j1 > res - 1: j1 = res - 1
-    if j0 > res - 1: j0 = res - 1
+    var j0 = min(Int(y), res - 2); var j1 = j0 + 1
     var tj = y - Float32(j0)
 
-    var k0i = Int(kf); var k1i = k0i + 1
-    if k1i > res - 1: k1i = res - 1
-    if k0i > res - 1: k0i = res - 1
-    var tk = kf - Float32(k0i)
+    # As pbrt: linear in z between the nodes, so d(coeffs)/dz stays finite at z = 1.
+    var k0i = min(Int(kf), res - 2); var k1i = k0i + 1
+    var z0 = _smoothstep_f32(_smoothstep_f32(Float32(k0i) / Float32(res - 1)))
+    var z1 = _smoothstep_f32(_smoothstep_f32(Float32(k1i) / Float32(res - 1)))
+    var tk = (zf - z0) / (z1 - z0)
 
     # The eight corners differ from the first only by one stride per axis, so the table address is built once and
     # offset per corner (k fastest, then j, then i), instead of re-multiplying through the three axes eight times.
