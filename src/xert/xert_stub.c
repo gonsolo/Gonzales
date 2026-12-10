@@ -62,6 +62,8 @@ static struct {
   int64_t n;
 } heat;
 
+void xert_set_subdiv(uint64_t table) { (void)table; }
+
 void xert_set_heat(uint64_t counts, int64_t n) {
   heat.counts = counts;
   heat.n = n;
