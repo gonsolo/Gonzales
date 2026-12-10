@@ -964,15 +964,19 @@ def named_sensor_srgb_matrix(
 # corpus does), and would silently fall back to cie1931 in that case, same as
 # if the sensor were simply unsupported.
 
+def _end_of(text: String, key: StaticString) raises -> Int:   # offset past the first `key`, or -1
+    var parts = text.split(key, 1)
+    return parts[0].byte_length() + key.byte_length() if len(parts) > 1 else -1
+
+
 def scan_film_sensor_params(scene_text: String) raises -> Tuple[String, Float32]:
     var sensor_name = String("cie1931")
     var wb = Float32(0.0)
     var bytes = scene_text.as_bytes()
     var n = len(bytes)
 
-    var sidx = scene_text.find('"string sensor"')
-    if sidx >= 0:
-        var i = sidx + String('"string sensor"').byte_length()
+    var i = _end_of(scene_text, '"string sensor"')
+    if i >= 0:
         var q1 = -1
         while i < n:
             if bytes[i] == UInt8(34):   # '"'
@@ -990,9 +994,8 @@ def scan_film_sensor_params(scene_text: String) raises -> Tuple[String, Float32]
             if q2 > q1:
                 sensor_name = String(StringSlice(unsafe_from_utf8=bytes[q1 + 1:q2]))
 
-    var widx = scene_text.find('"float whitebalance"')
-    if widx >= 0:
-        var k = widx + String('"float whitebalance"').byte_length()
+    var k = _end_of(scene_text, '"float whitebalance"')
+    if k >= 0:
         while k < n and (bytes[k] == UInt8(32) or bytes[k] == UInt8(9) or bytes[k] == UInt8(10)
                          or bytes[k] == UInt8(13) or bytes[k] == UInt8(91) or bytes[k] == UInt8(34)):
             k += 1     # skip space/tab/newline/cr/'['/'"'
