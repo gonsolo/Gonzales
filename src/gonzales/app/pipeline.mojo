@@ -585,7 +585,11 @@ def _rtcore_attach_native(interop_scene: VulkanInteropRtSceneHandle, psc: Pointe
 # A fully pruned scene shades from the RT-core TLAS records instead of its own instance array (the software structures only
 # reach the first instance_prefix instances, whose places do not change): the instances are reordered into record order.
 # The context (made if need be) with every kernel compiled, before the scene takes the card's memory.
-def _kernels_ready(ctx: Optional[DeviceContext[]], verbose: Bool = False, part: Int = 0, parts: Int = 1) -> Optional[DeviceContext[]]:
+# Opt-in: on the B580 the full set makes the U-Net denoiser fault.
+def _kernels_ready(ctx: Optional[DeviceContext[]], verbose: Bool = False, part: Int = 0, parts: Int = 1,
+                   always: Bool = False) -> Optional[DeviceContext[]]:
+    if not always and not env_on["GONZALES_COMPILE_KERNELS"]():
+        return ctx.copy()
     comptime if has_accelerator():
         try:
             var c = ctx.value().copy() if ctx else DeviceContext()

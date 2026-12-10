@@ -215,7 +215,7 @@ def main() raises:
                 var ip = spec.split("/")
                 part = Int(ip[0])
                 parts = Int(ip[1])
-            _ = _kernels_ready(None, True, part, parts)
+            _ = _kernels_ready(None, True, part, parts, always=True)
             return
         elif arg == "--interactive":
             interactive = True
