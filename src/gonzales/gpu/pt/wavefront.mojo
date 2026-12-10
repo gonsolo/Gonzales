@@ -422,7 +422,7 @@ struct XeWalkTracer(WalkTracer, DevicePassable):
         var r = SIMD[DType.float32, 8](ray.origin.x, ray.origin.y, ray.origin.z, 0,
                                        ray.direction.x, ray.direction.y, ray.direction.z, 1.0e8)
         var res = bitcast[DType.float32](xert_trace_interop_one(self.sc, r, UInt32(0)))
-        _unpack_rt_result(Pointer(to=res).bitcast[Float32]().unsafe_origin_cast[MutUntrackedOrigin](), 0, 0, store,
+        _unpack_rt_result(Pointer(to=res).unsafe_bitcast[Float32]().unsafe_origin_cast[MutUntrackedOrigin](), 0, 0, store,
                           self.mesh_material_idx, self.mesh_al_idx, Int(self.n_meshes), self.instance_base_mesh,
                           Pointer[PathState, MutUntrackedOrigin].unsafe_dangling(), sd.meshes)
         _ = res
