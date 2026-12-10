@@ -401,6 +401,10 @@ GPU_ONLY_TEST_SRCS := Tests/unit/gpu/test_gpu.mojo \
 # Intel Arc (xe driver, no NVIDIA driver): the released Mojo has no Intel target, so tests build with
 # the source-built HAL Mojo, from a copy of src/ that imports _nvidia_cuda from its new place.
 HAL_ROOT ?= /mnt/storage/gonzales_cache/mojo-src-hal
+# The plugin toolchain loads its compiler plugin and exports CUDA from max.gpu.host; the HAL one keeps it in _legacy
+INTEL_COMPILER_PLUGIN := $(wildcard $(HAL_ROOT)/lib/plugins/IntelCompilerPlugin.so)
+CUDA_PORT_MODULE := $(if $(INTEL_COMPILER_PLUGIN),max.gpu.host,max.gpu.host._legacy._nvidia_cuda)
+HAL_ENV = . $(HAL_ROOT)/env.sh && $(if $(INTEL_COMPILER_PLUGIN),export MODULAR_COMPILER_PLUGINS=$(INTEL_COMPILER_PLUGIN) &&)
 # Patched IGC until intel/intel-graphics-compiler#463 reaches the installed package
 IGC_FIX_LIB ?= $(HOME)/src/igc-ws/build/IGC/Release
 ifeq ($(wildcard /proc/driver/nvidia),)
@@ -413,10 +417,10 @@ UNIT_TEST_SRCS := $(filter-out Tests/unit/scene/accel/test_vulkaninterop.mojo Te
                                Tests/unit/scene/accel/test_rtcore.mojo,$(UNIT_TEST_SRCS))
 UNIT_TEST_DEPS := unittest-intel-src
 RELEASE_PREP = @$(MAKE) --no-print-directory unittest-intel-src
-RELEASE_ENV = . $(HAL_ROOT)/env.sh &&
+RELEASE_ENV = $(HAL_ENV)
 RELEASE_SRC = $(BUILD_DIR)/intel-src
 MOJO_BUILD_FLAGS = --target-accelerator intel:xe2
-UNIT_TEST_RUN = . $(HAL_ROOT)/env.sh && \
+UNIT_TEST_RUN = $(HAL_ENV) \
     MODULAR_DRIVER_PLUGINS="level_zero@$(HAL_ROOT)/lib/plugins/LevelZeroPlugin.so;cpu@$(HAL_ROOT)/lib/plugins/CPUPlugin.so" \
     LD_LIBRARY_PATH=$(IGC_FIX_LIB):$$LD_LIBRARY_PATH \
     uv run mojo run --target-accelerator intel:xe2 -I $(BUILD_DIR)/intel-src
@@ -542,8 +546,8 @@ smoketest: release
 	exit $$rc
 
 ut: unittest
-# The HAL Mojo has _nvidia_cuda under _legacy; rewrite a copy so the working tree stays untouched
-PORT_SRC = @grep -rl 'max.gpu.host._nvidia_cuda' $(1) | xargs -r sed -i 's/max\.gpu\.host\._nvidia_cuda/max.gpu.host._legacy._nvidia_cuda/'
+# Rewrite the _nvidia_cuda imports in a copy for the HAL Mojo, so the working tree stays untouched
+PORT_SRC = @grep -rl 'max.gpu.host._nvidia_cuda' $(1) | xargs -r sed -i 's/max\.gpu\.host\._nvidia_cuda/$(CUDA_PORT_MODULE)/'
 unittest-intel-src:
 	@mkdir -p $(BUILD_DIR)/intel-src && rsync -a --delete src/ $(BUILD_DIR)/intel-src/
 	$(call PORT_SRC,$(BUILD_DIR)/intel-src)
