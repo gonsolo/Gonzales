@@ -590,11 +590,20 @@ def _kernels_ready(ctx: Optional[DeviceContext[]], verbose: Bool = False, part: 
                    always: Bool = False) -> Optional[DeviceContext[]]:
     if not always and not env_on["GONZALES_COMPILE_KERNELS"]():
         return ctx.copy()
+    var kpart = part
+    var kparts = parts
+    var sel = env_str["GONZALES_COMPILE_KERNELS"]()
+    if not always and "/" in sel:   # i/N: every Nth kernel from i, as --compile-kernels=i/N
+        var ip = sel.split("/")
+        try:
+            kpart = Int(ip[0]); kparts = Int(ip[1])
+        except:
+            pass
     comptime if has_accelerator():
         try:
             var c = ctx.value().copy() if ctx else DeviceContext()
             var t0 = perf_counter_ns()
-            var failed = compile_kernels(c, verbose, part, parts)
+            var failed = compile_kernels(c, verbose, kpart, kparts)
             print("GPU: kernels compiled in", Float64(perf_counter_ns() - t0) / 1.0e9, "s" + ("" if failed == 0 else ", " + String(failed) + " failed"))
             return Optional[DeviceContext[]](c^)
         except e:
