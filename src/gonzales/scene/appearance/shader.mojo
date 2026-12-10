@@ -13,7 +13,7 @@ from gonzales.scene.appearance.image_sample import sample_image
 comptime F4 = SIMD[DType.float32, 4]
 comptime SHADER_STRIDE = 8
 comptime SHADER_REGS = 16
-comptime SHADER_PREFIX = "#gzs:"   # a texture table name holding a program, its words in hex
+comptime SHADER_PREFIX: StaticString = "#gzs:"   # a texture table name holding a program, its words in hex
 
 
 struct ShaderOp:
