@@ -551,6 +551,15 @@ PORT_SRC = @grep -rl 'max.gpu.host._nvidia_cuda' $(1) | xargs -r sed -i 's/max\.
 unittest-intel-src:
 	@mkdir -p $(BUILD_DIR)/intel-src && rsync -a --delete src/ $(BUILD_DIR)/intel-src/
 	$(call PORT_SRC,$(BUILD_DIR)/intel-src)
+# Fills the driver's kernel cache, one process per kernel, WARM_JOBS at a time (IGC peaks near 13 GB).
+# The plugin toolchain compiles without loading the kernels, so it takes no VRAM and can run beside a render.
+WARM_JOBS ?= 4
+warm-kernels: $(GONZALES)
+	@n=$$(grep -c 'ctx.compile_function' src/gonzales/app/kernel_list.mojo); t=$$(date +%s); \
+	$(HAL_ENV) export MODULAR_L0_COMPILE_ONLY=1 LD_LIBRARY_PATH=$(IGC_FIX_LIB):$(BUILD_DIR):$$LD_LIBRARY_PATH \
+	    MODULAR_DRIVER_PLUGINS="level_zero@$(HAL_ROOT)/lib/plugins/LevelZeroPlugin.so;cpu@$(HAL_ROOT)/lib/plugins/CPUPlugin.so" && \
+	seq 0 $$((n - 1)) | xargs -P $(WARM_JOBS) -I{} sh -c '$(GONZALES) --compile-kernels={}/'$$n' > /dev/null 2>&1'; \
+	echo "warm-kernels: $$n kernels in $$(( $$(date +%s) - t )) s"
 # On the AMD card: test_gpu stays in; the CUDA interop and RT-core tests only have stubs there
 unittest-amd:
 	$(MAKE) unittest AMD=1 BUILD_DIR=build-amd CUDA_HOME=/nonexistent
