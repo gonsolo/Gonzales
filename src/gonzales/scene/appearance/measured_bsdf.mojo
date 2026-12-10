@@ -52,9 +52,7 @@ def load_measured_bsdf_reflectance(path: String) -> Tuple[Bool, Float32]:
     var file_buf: Pointer[UInt8, MutUntrackedOrigin]
     var file_size: Int
     try:
-        var f = open(path, "r")
-        var bytes = f.read_bytes()
-        f.close()
+        var bytes = open(path, "r").read_bytes()
         file_size = len(bytes)
         if file_size < 18:
             return (False, Float32(0.0))
@@ -328,9 +326,7 @@ def load_measured_brdf_full(path: String) -> Tuple[Bool, MeasuredBRDF]:
     var file_buf: Pointer[UInt8, MutUntrackedOrigin]
     var file_size: Int
     try:
-        var f = open(path, "r")
-        var bytes = f.read_bytes()
-        f.close()
+        var bytes = open(path, "r").read_bytes()
         file_size = len(bytes)
         if file_size < 18:
             return _fail()

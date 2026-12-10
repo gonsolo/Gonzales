@@ -83,9 +83,7 @@ def load_spd_rgb(path: String) -> Tuple[RGB, Bool]:
     var n = 0
 
     try:
-        var f = open(path, "r")
-        var text = f.read()
-        f.close()
+        var text = open(path, "r").read()
         for line_ref in text.splitlines():
             if n >= SPD_MAX_SAMPLES:
                 break
@@ -188,9 +186,7 @@ def load_spd_rgb_at(path: String, lr: Float32, lg: Float32, lb: Float32) -> Tupl
     var values = unsafe_alloc[Float32](SPD_MAX_SAMPLES)
     var n = 0
     try:
-        var f = open(path, "r")
-        var text = f.read()
-        f.close()
+        var text = open(path, "r").read()
         for line_ref in text.splitlines():
             if n >= SPD_MAX_SAMPLES:
                 break

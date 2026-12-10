@@ -561,14 +561,12 @@ def save_spectrum_table(table: List[Float32], res: Int, path: String) raises:
     """Binary layout: 4-byte little-endian magic "SPTB", 4-byte res (Int32
     little-endian), then 3*res*res*res*3 Float32 values (native byte order,
     same order as build_spectrum_table's flat layout)."""
-    var f = open(path, "w")
     var header = List[UInt8](capacity=8)
     header.append(UInt8(83)); header.append(UInt8(80)); header.append(UInt8(84)); header.append(UInt8(66))  # "SPTB"
     var res32 = Int32(res)
     var res_bytes = Pointer(to=res32).unsafe_bitcast[UInt8]()
     for i in range(4):
         header.append(res_bytes[unsafe_offset=i])
-    f.write_bytes(Span(header))
 
     var count = len(table)
     var data = List[UInt8](capacity=count * 4)
@@ -576,16 +574,15 @@ def save_spectrum_table(table: List[Float32], res: Int, path: String) raises:
         var v = table[i]
         var vp = Pointer(to=v).unsafe_bitcast[UInt8]()
         data.append(vp[unsafe_offset=0]); data.append(vp[unsafe_offset=1]); data.append(vp[unsafe_offset=2]); data.append(vp[unsafe_offset=3])
-    f.write_bytes(Span(data))
-    f.close()
+    with open(path, "w") as f:
+        f.write_bytes(Span(header))
+        f.write_bytes(Span(data))
 
 def load_spectrum_table(path: String) -> Tuple[Bool, Int, List[Float32]]:
     """Returns (ok, res, table). ok=False on any format mismatch/failure."""
     var empty = List[Float32]()
     try:
-        var f = open(path, "r")
-        var bytes = f.read_bytes()
-        f.close()
+        var bytes = open(path, "r").read_bytes()
         var n = len(bytes)
         if n < 8:
             return (False, 0, empty^)

@@ -208,9 +208,7 @@ def load_ply(
     var file_buf: Pointer[UInt8, MutUntrackedOrigin]
     var file_size: Int
     try:
-        var f = open(path_str, "r")
-        var bytes = f.read_bytes()
-        f.close()
+        var bytes = open(path_str, "r").read_bytes()
         file_size = len(bytes)
         file_buf = unsafe_alloc[UInt8](file_size + 1)
         unsafe_memcpy(dest=file_buf, src=bytes.unsafe_ptr(), count=file_size)

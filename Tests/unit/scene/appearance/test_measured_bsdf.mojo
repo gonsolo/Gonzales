@@ -247,9 +247,8 @@ def _write_synthetic_bsdf(path: String) raises:
     for v in spectra_data: _put_f32(buf, v)
     for v in jacobian_data: buf.append(v)
 
-    var f = open(path, "w")
-    f.write_bytes(Span(buf))
-    f.close()
+    with open(path, "w") as f:
+        f.write_bytes(Span(buf))
 
 def test_load_measured_brdf_full_parses_synthetic_file() raises:
     var path = "/tmp/gonzales_test_measured_synthetic.bsdf"
@@ -275,11 +274,10 @@ def test_load_measured_brdf_full_fails_gracefully_on_missing_file() raises:
 
 def test_load_measured_brdf_full_fails_gracefully_on_garbage_file() raises:
     var path = "/tmp/gonzales_test_measured_garbage.bsdf"
-    var f = open(path, "w")
     var junk = List[UInt8]()
     for _i in range(64): junk.append(UInt8(0xAB))
-    f.write_bytes(Span(junk))
-    f.close()
+    with open(path, "w") as f:
+        f.write_bytes(Span(junk))
     var (ok, _mb) = load_measured_brdf_full(path)
     assert_true(not ok)
 

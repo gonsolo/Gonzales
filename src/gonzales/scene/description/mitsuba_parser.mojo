@@ -946,9 +946,7 @@ def mojo_parse_mitsuba_scene(path: Pointer[UInt8, MutUntrackedOrigin],
 
     var byte_list: List[UInt8]
     try:
-        var fh = open(path_str, "r")
-        byte_list = fh.read_bytes()
-        fh.close()
+        byte_list = open(path_str, "r").read_bytes()
     except:
         print("Error: cannot open scene file:", path_str)
         return Pointer[ParsedScene_Mojo, MutUntrackedOrigin].unsafe_dangling()

@@ -64,9 +64,7 @@ def load_mitsuba_serialized(path: String) -> MitsubaMesh:
 
     var raw_list: List[UInt8]
     try:
-        var f0 = open(path, "r")
-        raw_list = f0.read_bytes()
-        f0.close()
+        raw_list = open(path, "r").read_bytes()
     except:
         return mesh^
     var raw_n = len(raw_list)
@@ -91,9 +89,7 @@ def load_mitsuba_serialized(path: String) -> MitsubaMesh:
 
     var body_list: List[UInt8]
     try:
-        var f = open(inflated_path, "r")
-        body_list = f.read_bytes()
-        f.close()
+        body_list = open(inflated_path, "r").read_bytes()
     except:
         return mesh^
     var n = len(body_list)
