@@ -1030,8 +1030,8 @@ def corner_grid(d: DispSurface, pi: Int, lo: Vec3f, step: Float32, dst: _F32):
     var n = 1 << patch_level(d, pi)
     var k = Vec3f(floor(lo.x / step), floor(lo.y / step), floor(lo.z / step))
     dst[unsafe_offset=0] = k.x * step; dst[unsafe_offset=1] = k.y * step; dst[unsafe_offset=2] = k.z * step; dst[unsafe_offset=3] = step
-    dst.unsafe_offset(4).bitcast[UInt32]()[unsafe_offset=0] = UInt32(0)
-    var q = dst.unsafe_offset(5).bitcast[UInt16]()
+    dst.unsafe_offset(4).unsafe_bitcast[UInt32]()[unsafe_offset=0] = UInt32(0)
+    var q = dst.unsafe_offset(5).unsafe_bitcast[UInt16]()
     for j in range(n + 1):
         for i in range(n + 1):
             var g = grid_vertex(d, pi, i, j, n); var o = 5 * (j * (n + 1) + i)
@@ -1062,7 +1062,7 @@ def weld_corner_grid(np: Int, lv: Levels, grid: _F32) raises:
             r = Int(par[r])
         return r
     def gpos(p: Int, o: Int) {imm} -> Tuple[Int, Int, Int]:
-        var g = grid.unsafe_offset(corner_off(lv, p)); var st = g[unsafe_offset=3]; var q = g.unsafe_offset(5).bitcast[UInt16]()
+        var g = grid.unsafe_offset(corner_off(lv, p)); var st = g[unsafe_offset=3]; var q = g.unsafe_offset(5).unsafe_bitcast[UInt16]()
         return (Int(g[unsafe_offset=0] / st) + Int(q[unsafe_offset=5 * o]), Int(g[unsafe_offset=1] / st) + Int(q[unsafe_offset=5 * o + 1]),
                 Int(g[unsafe_offset=2] / st) + Int(q[unsafe_offset=5 * o + 2]))
     def key(p: Tuple[Int, Int, Int]) -> String:
@@ -1090,7 +1090,7 @@ def weld_corner_grid(np: Int, lv: Levels, grid: _F32) raises:
                 var pf = p if n > n2 else p2; var ef = e if n > n2 else e2; var r = max(n, n2) // nc; var b = 0
                 while (1 << b) < r:
                     b += 1
-                var w = grid.unsafe_offset(corner_off(lv, pf) + 4).bitcast[UInt32]()
+                var w = grid.unsafe_offset(corner_off(lv, pf) + 4).unsafe_bitcast[UInt32]()
                 w[unsafe_offset=0] = w[unsafe_offset=0] | UInt32(b << (4 * ef)); mixed += 1
     var slot = Dict[Int, Int](); var sp = List[Int](); var sn = List[Vec3f]()   # per group: x, y, z sums and count; normal sum
     var owner = List[Int32](length=pb[np], fill=Int32(0))
@@ -1103,7 +1103,7 @@ def weld_corner_grid(np: Int, lv: Levels, grid: _F32) raises:
         var r = find(parent, x); var p = Int(owner[x]); var o = x - pb[p]
         if r not in slot:
             slot[r] = len(sn); sp.append(0); sp.append(0); sp.append(0); sp.append(0); sn.append(Vec3f(0, 0, 0))
-        var s = slot[r]; var gp = gpos(p, o); var q = grid.unsafe_offset(corner_off(lv, p) + 5).bitcast[UInt16]()
+        var s = slot[r]; var gp = gpos(p, o); var q = grid.unsafe_offset(corner_off(lv, p) + 5).unsafe_bitcast[UInt16]()
         sp[4 * s] += gp[0]; sp[4 * s + 1] += gp[1]; sp[4 * s + 2] += gp[2]; sp[4 * s + 3] += 1
         sn[s] = sn[s] + _oct_dec(q[unsafe_offset=5 * o + 3], q[unsafe_offset=5 * o + 4])
     var moved = 0
@@ -1111,7 +1111,7 @@ def weld_corner_grid(np: Int, lv: Levels, grid: _F32) raises:
         if not joined[x]:
             continue
         var s = slot[find(parent, x)]; var p = Int(owner[x]); var o = x - pb[p]
-        var g = grid.unsafe_offset(corner_off(lv, p)); var st = g[unsafe_offset=3]; var q = g.unsafe_offset(5).bitcast[UInt16]()
+        var g = grid.unsafe_offset(corner_off(lv, p)); var st = g[unsafe_offset=3]; var q = g.unsafe_offset(5).unsafe_bitcast[UInt16]()
         var c = Float64(sp[4 * s + 3])
         for a in range(3):
             var v = UInt16(min(max(Int(round(Float64(sp[4 * s + a]) / c)) - Int(g[unsafe_offset=a] / st), 0), 65535))
@@ -1134,8 +1134,8 @@ def _bl_frame(d: DispSurface, pi: Int, k: Int, org: Vec3f) -> BLFrame:
     var g = d.corners.unsafe_offset(corner_off(d.lv[], pi))
     var st = g[unsafe_offset=3]
     var b = Vec3f(g[unsafe_offset=0], g[unsafe_offset=1], g[unsafe_offset=2])
-    var ew = g.unsafe_offset(4).bitcast[UInt32]()[unsafe_offset=0]
-    var q = g.unsafe_offset(5).bitcast[UInt16]()
+    var ew = g.unsafe_offset(4).unsafe_bitcast[UInt32]()[unsafe_offset=0]
+    var q = g.unsafe_offset(5).unsafe_bitcast[UInt16]()
     comptime for c in range(4):   # b + q st is exact, the same float in every patch that stores the point
         var o = 5 * ((kv + (1 if c >= 2 else 0)) * (n + 1) + ku + (1 if c == 1 or c == 2 else 0))
         f.px[c] = (b.x + Float32(q[unsafe_offset=o]) * st) - org.x; f.py[c] = (b.y + Float32(q[unsafe_offset=o + 1]) * st) - org.y
