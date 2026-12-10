@@ -64,9 +64,9 @@ def _parse_res(s: String, start: Int) -> Tuple[Int32, Int32]:
 
 # Creates the CUDA context (about 130 ms of driver start-up) off the parse's critical path.
 def _create_context_thread(arg: ThreadArg) -> ThreadArg:
-    var slot = arg.unsafe_bitcast[Optional[DeviceContext]]()
+    var slot = arg.unsafe_bitcast[Optional[DeviceContext[]]]()
     try:
-        slot[unsafe_offset=0] = Optional[DeviceContext](DeviceContext())
+        slot[unsafe_offset=0] = Optional[DeviceContext[]](DeviceContext())
     except:
         pass
     return arg
@@ -412,8 +412,8 @@ def main() raises:
     var will_parse = not (pixel_x >= 0 and pixel_y >= 0) and not use_vulkan_rt and not interactive
     var want_ctx = will_parse and use_gpu and gpu_available()
 
-    var ctx_slot = unsafe_alloc[Optional[DeviceContext]](1)
-    ctx_slot.unsafe_write(Optional[DeviceContext](None))
+    var ctx_slot = unsafe_alloc[Optional[DeviceContext[]]](1)
+    ctx_slot.unsafe_write(Optional[DeviceContext[]](None))
     var ctx_thread = OsThread()
     if want_ctx:
         ctx_thread.start(_create_context_thread, ctx_slot.unsafe_bitcast[UInt8]().unsafe_origin_cast[MutUntrackedOrigin]())

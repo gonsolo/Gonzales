@@ -2317,7 +2317,7 @@ def parse_and_render(
     use_gpu: Bool,
     spectral: SpectralHandle = null_spectral_handle(),
     preparsed: Pointer[ParsedScene_Mojo, MutUntrackedOrigin] = Pointer[ParsedScene_Mojo, MutUntrackedOrigin].unsafe_dangling(),  # the scene, when main() already parsed it
-    gpu_ctx: Optional[DeviceContext] = None,  # the CUDA context, when main() already created it
+    gpu_ctx: Optional[DeviceContext[]] = None,  # the CUDA context, when main() already created it
     override_w: Int32 = Int32(0), override_h: Int32 = Int32(0),
     no_denoise: Bool = False,
     spp_override: Int32 = Int32(0),
@@ -3852,7 +3852,7 @@ def _session_batch(n_pixels: Int) -> Int:
     return max(1, min(WAVEFRONT_BATCH, (1 << 20) // max(n_pixels, 1)))
 
 def session_new(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], sobol: Pointer[UInt32, MutUntrackedOrigin],
-                spectral: SpectralHandle, gpu_ctx: Optional[DeviceContext]) -> SessionPtr:
+                spectral: SpectralHandle, gpu_ctx: Optional[DeviceContext[]]) -> SessionPtr:
     """Uploads the parsed scene, which the session then owns; dangling if that fails."""
     var n_pixels = Int(psc[unsafe_offset=0].film_w) * Int(psc[unsafe_offset=0].film_h)
     var timing = env_on["GONZALES_TIMING"]()
