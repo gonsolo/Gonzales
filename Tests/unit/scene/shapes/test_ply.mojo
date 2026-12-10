@@ -60,9 +60,8 @@ def _append_u16_le(mut data: List[UInt8], v: UInt16):
     tmp.unsafe_free()
 
 def _write_file(path: String, data: List[UInt8]) raises:
-    var f = open(path, "w")
-    f.write_all(Span(data))
-    f.close()
+    with open(path, "w") as f:
+        f.write_all(Span(data))
 
 def _path_cstr(path: String) -> Pointer[UInt8, MutUntrackedOrigin]:
     var n = path.byte_length()

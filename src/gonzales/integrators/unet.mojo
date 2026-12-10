@@ -61,9 +61,7 @@ struct UNetWeights(Movable):
     var co: List[Int]
 
     def __init__(out self, path: String) raises:
-        var f = open(path, "r")
-        var raw = f.read_bytes()
-        f.close()
+        var raw = open(path, "r").read_bytes()
         self.data = List[Float32]()
         self.w_off = List[Int](); self.b_off = List[Int](); self.ci = List[Int](); self.co = List[Int]()
         if _u(raw, 0, 2) != 0x41D7:

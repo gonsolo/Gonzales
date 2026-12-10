@@ -69,9 +69,8 @@ def _write_tza() raises -> List[List[Float32]]:
         _put(f, e[2], 8)
     for k in range(8):
         f[4 + k] = UInt8((table_off >> (8 * k)) & 255)
-    var fh = open(PATH, "w")
-    fh.write_bytes(Span(f))
-    fh.close()
+    with open(PATH, "w") as fh:
+        fh.write_bytes(Span(f))
     return t^
 
 

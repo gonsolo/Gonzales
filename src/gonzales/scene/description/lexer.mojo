@@ -402,9 +402,7 @@ def scanner_open(path: Pointer[UInt8, MutUntrackedOrigin]) -> Pointer[PbrtScanne
     var handle = unsafe_alloc[PbrtScanner](1)
     var path_str = String(unsafe_from_utf8_ptr=path.as_imm())
     try:
-        var f = open(path_str, "r")
-        var bytes = f.read_bytes()
-        f.close()
+        var bytes = open(path_str, "r").read_bytes()
         var size = len(bytes)
         var buf = unsafe_alloc[UInt8](size + 1)
         unsafe_memcpy(dest=buf, src=bytes.unsafe_ptr(), count=size)
