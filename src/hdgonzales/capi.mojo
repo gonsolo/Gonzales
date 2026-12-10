@@ -25,9 +25,9 @@ comptime CStrPtr = Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigi
 struct Renderer(Movable):
     var sobol: Pointer[UInt32, MutUntrackedOrigin]
     var spectral: SpectralContext
-    var ctx: Optional[DeviceContext]
+    var ctx: Optional[DeviceContext[]]
 
-    def __init__(out self, sobol: Pointer[UInt32, MutUntrackedOrigin], var spectral: SpectralContext, var ctx: Optional[DeviceContext]):
+    def __init__(out self, sobol: Pointer[UInt32, MutUntrackedOrigin], var spectral: SpectralContext, var ctx: Optional[DeviceContext[]]):
         self.sobol = sobol
         self.spectral = spectral^
         self.ctx = ctx^
@@ -46,7 +46,7 @@ def gz_renderer_new(data_dir: Pointer[UInt8, MutUntrackedOrigin]) abi("C") -> Re
     if not sobol or not spectral[0]:
         print("Gonzales: cannot load tables from", dir)
         return RendererPtr.unsafe_dangling()
-    var ctx: Optional[DeviceContext] = None
+    var ctx: Optional[DeviceContext[]] = None
     try:
         ctx = DeviceContext()
     except e:

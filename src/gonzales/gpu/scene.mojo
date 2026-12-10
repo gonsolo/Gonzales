@@ -945,7 +945,7 @@ struct MeasuredBuffers(Movable):
 # Allocated on the heap, returned as an opaque pointer.
 @fieldwise_init
 struct GpuSceneHandle(Movable):
-    var ctx: DeviceContext
+    var ctx: DeviceContext[]
     var bvh: BvhBuffers
     var blas: BlasBuffers
     var walk_bvh: WalkBvhBuffers
@@ -1579,7 +1579,7 @@ def gpu_upload_scene(
     spectral_cie_y: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
     spectral_cie_z: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
     spectral_d65: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-    ctx_in: Optional[DeviceContext] = None,   # a context created ahead of the scene parse
+    ctx_in: Optional[DeviceContext[]] = None,   # a context created ahead of the scene parse
     restir_di: Bool = True,    # False: no per-pixel ReSTIR reservoirs (a pixel's worth is kept so the buffers exist)
     restir_vol: Bool = True,
     instances_external: Bool = False,   # the instances will be the RT-core TLAS records (see pipeline._share_instances)

@@ -585,14 +585,14 @@ def _rtcore_attach_native(interop_scene: VulkanInteropRtSceneHandle, psc: Pointe
 # A fully pruned scene shades from the RT-core TLAS records instead of its own instance array (the software structures only
 # reach the first instance_prefix instances, whose places do not change): the instances are reordered into record order.
 # The context (made if need be) with every kernel compiled, before the scene takes the card's memory.
-def _kernels_ready(ctx: Optional[DeviceContext], verbose: Bool = False, part: Int = 0, parts: Int = 1) -> Optional[DeviceContext]:
+def _kernels_ready(ctx: Optional[DeviceContext[]], verbose: Bool = False, part: Int = 0, parts: Int = 1) -> Optional[DeviceContext[]]:
     comptime if has_accelerator():
         try:
             var c = ctx.value().copy() if ctx else DeviceContext()
             var t0 = perf_counter_ns()
             var failed = compile_kernels(c, verbose, part, parts)
             print("GPU: kernels compiled in", Float64(perf_counter_ns() - t0) / 1.0e9, "s" + ("" if failed == 0 else ", " + String(failed) + " failed"))
-            return Optional[DeviceContext](c^)
+            return Optional[DeviceContext[]](c^)
         except e:
             print("GPU: kernel compile skipped:", e)
     return ctx.copy()
@@ -2459,7 +2459,7 @@ def parse_and_render(
     use_gpu: Bool,
     spectral: SpectralHandle = null_spectral_handle(),
     preparsed: Pointer[ParsedScene_Mojo, MutUntrackedOrigin] = Pointer[ParsedScene_Mojo, MutUntrackedOrigin].unsafe_dangling(),  # the scene, when main() already parsed it
-    gpu_ctx: Optional[DeviceContext] = None,  # the CUDA context, when main() already created it
+    gpu_ctx: Optional[DeviceContext[]] = None,  # the CUDA context, when main() already created it
     override_w: Int32 = Int32(0), override_h: Int32 = Int32(0),
     no_denoise: Bool = False,
     spp_override: Int32 = Int32(0),
@@ -3995,7 +3995,7 @@ def _session_batch(n_pixels: Int) -> Int:
     return max(1, min(WAVEFRONT_BATCH, (1 << 20) // max(n_pixels, 1)))
 
 def session_new(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], sobol: Pointer[UInt32, MutUntrackedOrigin],
-                spectral: SpectralHandle, gpu_ctx: Optional[DeviceContext]) -> SessionPtr:
+                spectral: SpectralHandle, gpu_ctx: Optional[DeviceContext[]]) -> SessionPtr:
     """Uploads the parsed scene, which the session then owns; dangling if that fails."""
     var n_pixels = Int(psc[unsafe_offset=0].film_w) * Int(psc[unsafe_offset=0].film_h)
     var timing = env_on["GONZALES_TIMING"]()
