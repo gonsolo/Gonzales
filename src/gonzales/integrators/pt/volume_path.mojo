@@ -19,6 +19,8 @@ from std.collections import Array
 from std.math import exp, log, sqrt
 from gonzales.transport.medium_interface import medium_after
 from gonzales.transport.sss_walk import _sss_walk_step
+from gonzales.transport.shadow_media import shadow_transmittance
+from gonzales.core.spectrum import SampledWavelengths
 from gonzales.scene.shapes.primitives import PrimKind
 
 
@@ -36,12 +38,22 @@ def path_medium_after_shading(path_ptr: Pointer[PathState, MutUntrackedOrigin], 
 
 
 @always_inline
+def _volume_walk_transmittance(org: Point3f, dir: Vec3f, tmax: Float32, med_idx: Int, wl: SampledWavelengths,
+                               time: Float32, mut pcg: PCG32, ref sd: SceneView) -> SpectralSample:
+    """Transmittance through every medium up to the light, for a shadow ray that leaves through an interface."""
+    return shadow_transmittance(org.to_simd(), dir, tmax, Int32(med_idx), sd.bvh2Nodes, sd.primIds, sd.meshes, sd.curves,
+                                sd.blasNodesArr, sd.blasPrimIdsArr, sd.instances, sd.spheres, Int(sd.sphereCount),
+                                sd.materials, sd.mediums, sd.mediumInterfaces, sd.grids, sd.nvdbGrids,
+                                sd.spectral, wl, pcg, motion=sd.motion.at(time))
+
+@always_inline
 def _volume_nee_light(
     path_ptr: Pointer[PathState, MutUntrackedOrigin],
     ls: LightSample,
     scatter_pt_w: Vec3f,
     wo: Vec3f,
     medv: MediumView,
+    med_idx: Int,
     mut pcg: PCG32,
     ref sd: SceneView,
 ):
@@ -100,6 +112,8 @@ def _volume_nee_light(
         var span = ls.dist if exit_i.hit == Int8(0) else exit_i.tHit
         var st = medv.sigma_t(path_ptr[].wavelengths)   # per lane: red's sigma_t for all of them tinted chromatic media
         var Th = SpectralSample(exp(-st.v0 * span), exp(-st.v1 * span), exp(-st.v2 * span), exp(-st.v3 * span))
+        if exit_i.hit != Int8(0) and exit_i.tHit < e_tmax and sd.materials[unsafe_offset=Int(exit_i.primId.materialIndex)].type == MatKind.interface:
+            Th = _volume_walk_transmittance(e_org, edir, e_tmax, med_idx, path_ptr[].wavelengths, path_ptr[].time, pcg, sd)
         var ph_h = hg_phase(dot(wo, edir), g)
         var mis_h = Float32(1.0) if ls.is_delta else power_heuristic(ls.pdf, ph_h)
         path_ptr[].estimate += path_ptr[].throughput * medium_emission_spectral(
@@ -408,8 +422,8 @@ def _volume_area_light_nee(
                 var shad_ray = Ray(shad_org, vec3f(shadow_dir))
                 var shad_tmax = max(dist - Float32(0.0002), Float32(0.0)) * Float32(0.9995)
                 if not any_hit_bvh2_core(sd.bvh2Nodes, sd.primIds, sd.meshes, sd.curves, shad_ray, shad_tmax, sd.blasNodesArr, sd.blasPrimIdsArr, sd.instances, sd.spheres, n_spheres, materials=sd.materials, motion=sd.motion.at(path_ptr[].time)):
-                    # Both medium kinds attenuate only up to the medium's own boundary, the first interface surface.
                     var t_med = dist
+                    var crosses_interface = False
                     var _exit_inter = Array[Intersection, 1](fill=Intersection(
                         PrimId(Int64(-1), Int64(-1), Int64(0), Int32(-1), PrimKind.triangle, Int8(0), Int8(0), Int8(0)),
                         Float32(0), Float32(0), Float32(0), Int8(0), Int8(0), Int8(0), Int8(0)))
@@ -424,12 +438,14 @@ def _volume_area_light_nee(
                     # over-attenuate instead of under-.
                     if exit_ptr[unsafe_offset=0].hit != Int8(0) and exit_ptr[unsafe_offset=0].tHit <= shad_tmax:
                         var exit_mat = sd.materials[unsafe_offset=Int(exit_ptr[unsafe_offset=0].primId.materialIndex)]
-                        if exit_mat.type == MatKind.interface:
-                            t_med = exit_ptr[unsafe_offset=0].tHit
+                        crosses_interface = exit_mat.type == MatKind.interface
                     # Density fields ratio-track every lane up to t_med: a grid's box can reach past the medium's
                     # shape, where it is vacuum. Homogeneous media take Beer-Lambert per lane below.
                     var T_lanes = SpectralSample(Float32(1))
-                    if med.grid_idx >= Int32(0) or med.nvdb_idx >= Int32(0):
+                    if crosses_interface:
+                        T_lanes = _volume_walk_transmittance(shad_org, Vec3f(shadow_dir[0], shadow_dir[1], shadow_dir[2]), shad_tmax,
+                            med_idx, path_ptr[].wavelengths, path_ptr[].time, pcg, sd)
+                    elif med.grid_idx >= Int32(0) or med.nvdb_idx >= Int32(0):
                         T_lanes = medium_ratio_track(med, sd.grids, sd.nvdbGrids, Vec3f(resolve_pt[0], resolve_pt[1], resolve_pt[2]),
                             Vec3f(shadow_dir[0], shadow_dir[1], shadow_dir[2]), Float32(0), t_med,
                             MediumView.at(sd, Int32(med_idx)).sigma_t(path_ptr[].wavelengths), pcg)
@@ -761,18 +777,18 @@ def _sample_medium_core(
         var wo_v = -ray_dir
         for dl_i in range(Int(sd.distantLightCount)):
             _volume_nee_light(path_ptr, _sample_distant_light_nee(distant_light_at(sd.motion.at(path_ptr[].time), sd.distantLights, dl_i)),
-                scatter_w, wo_v, medv, pcg, sd)
+                scatter_w, wo_v, medv, med_idx, pcg, sd)
         for pl_i in range(Int(sd.pointLightCount)):
             _volume_nee_light(path_ptr, _sample_point_light_nee(point_light_at(sd.motion.at(path_ptr[].time), sd.pointLights, pl_i), scatter_w),
-                scatter_w, wo_v, medv, pcg, sd)
+                scatter_w, wo_v, medv, med_idx, pcg, sd)
         for sph_i in range(n_spheres):
             if sd.spheres[unsafe_offset=sph_i].isAreaLight == Int8(1):
                 _volume_nee_light(path_ptr, _sample_sphere_light_nee(sd.motion.at(path_ptr[].time).sphere(sd.spheres, sph_i), n_spheres, scatter_w, pcg),
-                    scatter_w, wo_v, medv, pcg, sd)
+                    scatter_w, wo_v, medv, med_idx, pcg, sd)
         for inf_i in range(Int(sd.infiniteLightCount)):
             _volume_nee_light(path_ptr,
                 _sample_infinite_light_nee(sd.infiniteLights[unsafe_offset=inf_i], Point2f(pcg.next_float(), pcg.next_float()), scatter_pt),
-                scatter_w, wo_v, medv, pcg, sd)
+                scatter_w, wo_v, medv, med_idx, pcg, sd)
         # Sample the scatter direction from the medium's Henyey-Greenstein
         # phase function. `g` was parsed into Medium all along but never
         # used: scattering was hardcoded isotropic (uniform sphere), so a
