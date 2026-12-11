@@ -2144,7 +2144,6 @@ struct CpuGuidedRenderer(GuidedRenderer):
         var sp = TileSamplerParams(
             sobolMatrices=self.sobol_matrices,
             rngSeed=self.psc[unsafe_offset=0].rng_seed,
-            sobolSeed=Int32(0),
             log2SamplesPerPixel=self.psc[unsafe_offset=0].log2_spp,
             nBase4Digits=self.psc[unsafe_offset=0].n_base4_digits,
             samplesPerPixel=Int32(end - begin),
@@ -2186,8 +2185,6 @@ comptime CPU_TILE_SIZE = Int32(8)
 struct GpuGuidedRenderer(GuidedRenderer):
     var handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]
     var psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]
-    var seed_dim0: UInt32
-    var seed_dim1: UInt32
     var n_pixels: Int
     var guided: Bool
     var progress: Progress
@@ -2213,7 +2210,7 @@ struct GpuGuidedRenderer(GuidedRenderer):
 
     def __init__(
         out self, handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin],
-        seed_dim0: UInt32, seed_dim1: UInt32, n_pixels: Int, spp: Int, guided: Bool, use_vk: Bool,
+        n_pixels: Int, spp: Int, guided: Bool, use_vk: Bool,
         interop_scene: VulkanInteropRtSceneHandle,
         var interop_rays_buf: Optional[DeviceBuffer[DType.float32]],
         var interop_results_buf: Optional[DeviceBuffer[DType.float32]],
@@ -2223,7 +2220,7 @@ struct GpuGuidedRenderer(GuidedRenderer):
         var instance_base_mesh_buf: Optional[DeviceBuffer[DType.uint8]],
         quiet: Bool = False,
     ):
-        self.handle = handle; self.psc = psc; self.seed_dim0 = seed_dim0; self.seed_dim1 = seed_dim1
+        self.handle = handle; self.psc = psc
         self.n_pixels = n_pixels; self.guided = guided; self.progress = Progress(spp, "spp", quiet); self.use_vk = use_vk
         self.interop_scene = interop_scene
         self.interop_rays_buf = interop_rays_buf^; self.interop_results_buf = interop_results_buf^
@@ -2374,7 +2371,6 @@ struct GpuGuidedRenderer(GuidedRenderer):
             self.psc[unsafe_offset=0].camera_to_world,
             Int32(si), Int32(actual_batch),
             self.psc[unsafe_offset=0].log2_spp, self.psc[unsafe_offset=0].n_base4_digits,
-            self.seed_dim0, self.seed_dim1,
             UInt32(self.psc[unsafe_offset=0].rng_seed & UInt64(0xFFFFFFFF)),
             UInt32(self.psc[unsafe_offset=0].rng_seed >> UInt64(32)),
             Int64(self.n_pixels), max_depth if max_depth >= Int32(0) else self.psc[unsafe_offset=0].max_depth,
@@ -3058,10 +3054,6 @@ def parse_and_render(
                     instance_base_mesh_buf_opt = ibm_buf^
                 instance_base_mesh_host.unsafe_free()
 
-        var hash_bits = UInt64(mix_bits_u64(UInt64(0)))
-        var seed_dim0 = UInt32(hash_bits & UInt64(0xFFFFFFFF))
-        # See rendering.mojo's matching comment: was a hardcoded 0.
-        var seed_dim1 = UInt32(UInt64(mix_bits_u64(UInt64(1))) & UInt64(0xFFFFFFFF))
         # use_vol_restir_reuse joins use_restir's own condition here: both
         # need the "1 sample/pixel per dispatch" gpu_render_sample path
         # instead of gpu_render_wavefront to get persistent per-pixel
@@ -3108,7 +3100,6 @@ def parse_and_render(
                     handle,
                     psc[unsafe_offset=0].camera_to_world,
                     Int32(si), psc[unsafe_offset=0].log2_spp, psc[unsafe_offset=0].n_base4_digits,
-                    seed_dim0, seed_dim1,
                     UInt32(psc[unsafe_offset=0].rng_seed & UInt64(0xFFFFFFFF)),
                     UInt32(psc[unsafe_offset=0].rng_seed >> UInt64(32)),
                     Int64(n_pixels), psc[unsafe_offset=0].max_depth,
@@ -3123,7 +3114,7 @@ def parse_and_render(
             # driver); only diffuse surfaces are guided and only inline (software) shadow rays teach the tree.
             var guided = use_guide and psc[unsafe_offset=0].bvh_node_count > Int32(0)
             var renderer = GpuGuidedRenderer(
-                handle, psc, seed_dim0, seed_dim1, n_pixels, spp, guided, use_vk, interop_scene,
+                handle, psc, n_pixels, spp, guided, use_vk, interop_scene,
                 interop_rays_buf_opt^, interop_results_buf_opt^, mesh_material_idx_buf_opt^, mesh_al_idx_buf_opt^,
                 n_meshes_vk, instance_base_mesh_buf_opt^)
             renderer.start_ptex()
@@ -3254,7 +3245,6 @@ def parse_and_render(
             var sp = TileSamplerParams(
                 sobolMatrices=sobol_matrices,
                 rngSeed=psc[unsafe_offset=0].rng_seed,
-                sobolSeed=Int32(0),
                 log2SamplesPerPixel=psc[unsafe_offset=0].log2_spp,
                 nBase4Digits=psc[unsafe_offset=0].n_base4_digits,
                 samplesPerPixel=psc[unsafe_offset=0].samples_per_pixel,
@@ -3539,7 +3529,7 @@ def render_interactive(
     var world_pos_int   = List[Float32]()
     var sp_int     = OwnedPointer[TileSamplerParams](TileSamplerParams(
         sobolMatrices=sobol,
-        rngSeed=UInt64(0), sobolSeed=Int32(0),
+        rngSeed=UInt64(0),
         log2SamplesPerPixel=Int32(0), nBase4Digits=Int32(1),
         samplesPerPixel=Int32(1),
         filterSigma=psc[unsafe_offset=0].filter_sigma,
@@ -3719,8 +3709,7 @@ def render_interactive(
                 gpu_render_wavefront(
                     handle, c2w_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
                     si, Int32(1), Int32(log2spp_i), Int32(n_base4_i),
-                    UInt32(0), UInt32(0),
-                    UInt32(frame_count & 0xFFFFFFFF), UInt32(0),
+                    UInt32(0), UInt32(0),   # seed; frames differ by si
                     Int64(n_pixels), psc[unsafe_offset=0].max_depth,
                     psc[unsafe_offset=0].sample_clamp(),
                     True, Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(), rtb.rays, rtb.results,
@@ -3730,8 +3719,7 @@ def render_interactive(
                 gpu_render_sample(
                     handle, c2w_buf.unsafe_ptr(),
                     si, Int32(log2spp_i), Int32(n_base4_i),
-                    UInt32(0), UInt32(0),
-                    UInt32(frame_count & 0xFFFFFFFF), UInt32(0),
+                    UInt32(0), UInt32(0),   # seed; frames differ by si
                     Int64(n_pixels), psc[unsafe_offset=0].max_depth,
                     use_restir=use_restir, frame_index=frame_count,
                     use_vol_restir_reuse=use_vol_restir_reuse,
@@ -3774,7 +3762,6 @@ def render_interactive(
             sp_int[] = TileSamplerParams(
                 sobolMatrices=sobol,
                 rngSeed=UInt64(frame_count),
-                sobolSeed=Int32(frame_count % 65536),
                 log2SamplesPerPixel=Int32(0),
                 nBase4Digits=Int32(1),
                 samplesPerPixel=Int32(1),
@@ -4034,7 +4021,7 @@ def session_new(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], sobol: Point
             print("Gonzales:   rt build", Float64(perf_counter_ns() - t0) / 1.0e9, "s")
     var s = unsafe_alloc[RenderSession](1)
     s.unsafe_write(RenderSession(psc, GpuGuidedRenderer(
-        handle, psc, UInt32(mix_bits_u64(UInt64(0))), UInt32(mix_bits_u64(UInt64(1))), n_pixels,
+        handle, psc, n_pixels,
         Int(psc[unsafe_offset=0].samples_per_pixel), False, rtb.on, Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(),
         rtb.rays, rtb.results, rtb.mesh_material_idx, rtb.mesh_al_idx, rtb.n_meshes, rtb.instance_base_mesh, quiet=True),
         spectral, rtb.xert.copy(), rtb.xert_host.copy()))

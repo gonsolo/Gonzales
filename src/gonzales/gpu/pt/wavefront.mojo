@@ -264,7 +264,6 @@ def gen_primary_rays_wavefront_gpu(
     paths: Pointer[PathState, MutUntrackedOrigin],
     fw_dp: Int64, fh_dp: Int64,
     si_start: Int32, log2spp: Int32, n_base4: Int32,
-    seed_dim0: UInt32, seed_dim1: UInt32,
     rng_seed_lo: UInt32, rng_seed_hi: UInt32,
     filter_sigma: Float32, filter_norm_x: Float32, filter_support_x: Float32,
     filter_norm_y: Float32, filter_support_y: Float32,
@@ -300,7 +299,7 @@ def gen_primary_rays_wavefront_gpu(
     var lens = ThinLens(lens_radius, focal_distance, SIMD[DType.float32, 2](shutter_open, shutter_close), timed != Int32(0), camera_medium)
     var (ray, pcg_state, pcg_inc, sobol_idx, wavelengths, sobol_seed) = gen_primary_ray_state(
         px, py, si, Int(log2spp), Int(n_base4),
-        seed_dim0, seed_dim1, rng_seed, sobol_matrices, r2c, c2w,
+        rng_seed, sobol_matrices, r2c, c2w,
         filter_norm_x, filter_sigma, filter_support_x,
         filter_norm_y, filter_support_y,
         filter_type, filter_lut,
@@ -2075,7 +2074,6 @@ def gen_primary_rays_gpu(
     paths: Pointer[PathState, MutUntrackedOrigin],
     fw_dp: Int64, fh_dp: Int64,
     si: Int32, log2spp: Int32, n_base4: Int32,
-    seed_dim0: UInt32, seed_dim1: UInt32,
     rng_seed_lo: UInt32, rng_seed_hi: UInt32,
     filter_sigma: Float32, filter_norm_x: Float32, filter_support_x: Float32,
     filter_norm_y: Float32, filter_support_y: Float32,
@@ -2095,7 +2093,7 @@ def gen_primary_rays_gpu(
     var lens = ThinLens(lens_radius, focal_distance, SIMD[DType.float32, 2](shutter_open, shutter_close), timed != Int32(0), camera_medium)
     var (ray, pcg_state, pcg_inc, sobol_idx, wavelengths, sobol_seed) = gen_primary_ray_state(
         px, py, si, Int(log2spp), Int(n_base4),
-        seed_dim0, seed_dim1, rng_seed, sobol_matrices, r2c, c2w,
+        rng_seed, sobol_matrices, r2c, c2w,
         filter_norm_x, filter_sigma, filter_support_x,
         filter_norm_y, filter_support_y,
         filter_type,

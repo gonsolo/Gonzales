@@ -150,7 +150,6 @@ def sample_ggx_vndf(
 struct TileSamplerParams(TrivialRegisterPassable):
     var sobolMatrices: Pointer[UInt32, MutUntrackedOrigin]
     var rngSeed: UInt64
-    var sobolSeed: Int32
     var log2SamplesPerPixel: Int32
     var nBase4Digits: Int32
     var samplesPerPixel: Int32
@@ -696,8 +695,7 @@ def sobol_dim_seed(seed: UInt32, dim: Int) -> UInt32:
 def gen_primary_ray_state[Oc2w: Origin[mut=True] = MutUntrackedOrigin](
     px: Int32, py: Int32, si: Int32,
     log2spp: Int, n_base4: Int,
-    seed_dim0: UInt32, seed_dim1: UInt32,
-    rng_seed: UInt64,
+    rng_seed: UInt64,   # the one render seed: PCG and the Sobol scramble both come from it
     sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
     r2c: Pointer[Float32, MutUntrackedOrigin],   # rasterToCamera  (16 Float32, col-major)
     c2w: Pointer[Float32, Oc2w],   # cameraToWorld   (16 Float32, col-major)
@@ -721,6 +719,8 @@ def gen_primary_ray_state[Oc2w: Origin[mut=True] = MutUntrackedOrigin](
     var (pcg_state, pcg_inc) = derive_pcg_seeds(px, py, si, rng_seed)
     # Dimensions 0 and 1 place the sample on the film, dimension 2 picks the hero wavelength (scrambled like the
     # per-bounce dimensions, sobol_dim_seed); dimension 3 is only there to make the width a power of two.
+    var seed_dim0 = mix_bits_u64(rng_seed * 2)
+    var seed_dim1 = mix_bits_u64(rng_seed * 2 + 1)
     var sobol_seed = mix_bits_u64((UInt64(seed_dim0) << 32) | UInt64(seed_dim1))
     var u3 = sobol_sample_n[4](Int(sobol_idx), 0, SIMD[DType.uint32, 4](seed_dim0, seed_dim1, sobol_dim_seed(sobol_seed, 2), UInt32(0)), sobol_matrices)
     var u0 = u3[0]

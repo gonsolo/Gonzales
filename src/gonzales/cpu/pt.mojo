@@ -143,15 +143,6 @@ def render_tile[Osp: Origin[mut=True], Oc2w: Origin[mut=True]](
     var n_base4 = Int(sp.nBase4Digits)
     var matrices = sp.sobolMatrices
 
-    var hash_bits = UInt64(mix_bits_u64(UInt64(0) ^ UInt64(sp.sobolSeed)))
-    var seed_dim0 = UInt32(hash_bits & UInt64(0xFFFFFFFF))
-    # Per-dimension Owen-scramble seed, same shape as dimension 0's above.
-    # This was a hardcoded 0, which left dimension 1's scramble independent
-    # of sobolSeed -- so --seed decorrelated the x filter offset but never
-    # the y one, leaving two "independent" runs partially correlated.
-    var hash_bits1 = UInt64(mix_bits_u64(UInt64(1) ^ UInt64(sp.sobolSeed)))
-    var seed_dim1 = UInt32(hash_bits1 & UInt64(0xFFFFFFFF))
-
     var paths = unsafe_alloc[PathState](n)
     var intersections = unsafe_alloc[Intersection](n)
     # Global (frame-wide) pixel index per path -- needed only for ReSTIR DI's
@@ -200,7 +191,7 @@ def render_tile[Osp: Origin[mut=True], Oc2w: Origin[mut=True]](
                 var (ray, pcg_state, pcg_inc, sobol_idx, wavelengths, sobol_seed) = gen_primary_ray_state(
                     px, py, Int32(si) + sp.sampleIndexOffset,
                     log2spp, n_base4,
-                    seed_dim0, seed_dim1, rng_seed, matrices,
+                    rng_seed, matrices,
                     rasterToCamera, cameraToWorld,
                     sp.filterNormX, sp.filterSigma, sp.filterSupportX,
                     sp.filterNormY, sp.filterSupportY,
