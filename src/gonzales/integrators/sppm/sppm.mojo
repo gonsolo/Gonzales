@@ -1338,7 +1338,7 @@ def _sppm_trace_photon[use_gpu: Bool, tex_gpu: Bool](
         var sin_p = sqrt(max(Float32(0), Float32(1) - cos_p * cos_p))
         var phi_p = Float32(2) * PI * u2p
         var pdir_p = Vec3f(sin_p * cos(phi_p), sin_p * sin(phi_p), cos_p)
-        flux = spec_illum(spectral_coeffs, spectral_res, spectral_cie_x, spectral_cie_y, spectral_cie_z, spectral_d65, pll.intensity.r, pll.intensity.g, pll.intensity.b, ph_wavelengths) * (Float32(4) * PI * inv_pick / Float32(n_emit))
+        flux = spec_illum(spectral_coeffs, spectral_res, spectral_cie_x, spectral_cie_y, spectral_cie_z, spectral_d65, pll.intensity.r, pll.intensity.g, pll.intensity.b, ph_wavelengths) * (Float32(4) * PI * inv_pick * pll.falloff(pdir_p) / Float32(n_emit))
         ro = pll.position
         rd = pdir_p
     var cur_med_idx = default_emit_med  # start in medium if light is above one

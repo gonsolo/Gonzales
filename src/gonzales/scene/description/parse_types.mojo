@@ -275,6 +275,7 @@ struct SceneParseState(Movable):
     var distant_rgbs: List[Float32]   # 3 floats per light
     var point_pos:    List[Float32]   # 3 floats per light
     var point_rgbs:   List[Float32]   # 3 floats per light
+    var point_spot:   List[Float32]   # 5 floats per light: axis, cos_start, cos_end
     var inf_tex_idx:  List[Int32]     # 1 per infinite light
     var inf_rgb:      List[Float32]   # 3 floats per light
     var inf_ctm:      List[Float32]   # 16 floats per light
@@ -527,6 +528,7 @@ struct SceneParseState(Movable):
         self.distant_rgbs = List[Float32]()
         self.point_pos    = List[Float32]()
         self.point_rgbs   = List[Float32]()
+        self.point_spot   = List[Float32]()
         self.inf_tex_idx  = List[Int32]()
         self.inf_rgb      = List[Float32]()
         self.inf_ctm      = List[Float32]()

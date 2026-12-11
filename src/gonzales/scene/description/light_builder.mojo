@@ -1,5 +1,5 @@
 from std.memory.alloc import unsafe_alloc
-from std.math import sqrt
+from std.math import sqrt, cos
 from gonzales.scene.description.lexer import (PbrtScanner, scanner_parse_quoted_string, _psc_collect_params,
                     _psc_streq)
 from gonzales.scene.description.parse_types import SceneParseState, scene_path
@@ -67,21 +67,44 @@ def handle_light_source(handle: Pointer[PbrtScanner, MutUntrackedOrigin],
         s[unsafe_offset=0].distant_rgbs.append(rgb.r * scale)
         s[unsafe_offset=0].distant_rgbs.append(rgb.g * scale)
         s[unsafe_offset=0].distant_rgbs.append(rgb.b * scale)
-    elif _psc_streq(ltype, "point"):
-        # Apply current CTM to position
-        var raw = unsafe_alloc[Float32](4)
+    elif _psc_streq(ltype, "point") or _psc_streq(ltype, "spot"):
+        var spot = _psc_streq(ltype, "spot")
+        var to = params.get_rgb("to", RGB(Float32(0), Float32(0), Float32(1)))
+        # position and the point the cone aims at, both through the CTM
+        var raw = unsafe_alloc[Float32](8)
         raw[unsafe_offset=0] = xyz.r; raw[unsafe_offset=1] = xyz.g; raw[unsafe_offset=2] = xyz.b; raw[unsafe_offset=3] = Float32(1)
-        var fin = unsafe_alloc[Float32](4)
-        transform_points(s[unsafe_offset=0].ctm.unsafe_ptr(), raw, Int32(1), fin)
+        raw[unsafe_offset=4] = to.r;  raw[unsafe_offset=5] = to.g;  raw[unsafe_offset=6] = to.b;  raw[unsafe_offset=7] = Float32(1)
+        var fin = unsafe_alloc[Float32](8)
+        transform_points(s[unsafe_offset=0].ctm.unsafe_ptr(), raw, Int32(2), fin)
         s[unsafe_offset=0].point_pos.append(fin[unsafe_offset=0])
         s[unsafe_offset=0].point_pos.append(fin[unsafe_offset=1])
         s[unsafe_offset=0].point_pos.append(fin[unsafe_offset=2])
+        var ax = fin[unsafe_offset=4] - fin[unsafe_offset=0]
+        var ay = fin[unsafe_offset=5] - fin[unsafe_offset=1]
+        var az = fin[unsafe_offset=6] - fin[unsafe_offset=2]
+        var alen = sqrt(ax*ax + ay*ay + az*az)
+        if alen > Float32(0):
+            ax /= alen; ay /= alen; az /= alen
+        else:
+            ax = Float32(0); ay = Float32(0); az = Float32(1)
+        var cos_start = Float32(-2)
+        var cos_end = Float32(-2)
+        var solid = Float32(12.566370614359172)
+        if spot:
+            var cone = params.get_float("coneangle", Float32(30))
+            var delta = params.get_float("conedeltaangle", Float32(5))
+            var deg = Float32(0.017453292519943295)
+            cos_start = cos((cone - delta) * deg)
+            cos_end = cos(cone * deg)
+            solid = Float32(6.283185307179586) * ((Float32(1) - cos_start) + Float32(0.5) * (cos_start - cos_end))
         var power = params.get_float("power", Float32(-1))
-        if power > Float32(0):
-            scale *= power / Float32(12.566370614359172)
+        if power > Float32(0) and solid > Float32(0):
+            scale *= power / solid
         s[unsafe_offset=0].point_rgbs.append(rgb.r * scale)
         s[unsafe_offset=0].point_rgbs.append(rgb.g * scale)
         s[unsafe_offset=0].point_rgbs.append(rgb.b * scale)
+        s[unsafe_offset=0].point_spot.append(ax); s[unsafe_offset=0].point_spot.append(ay); s[unsafe_offset=0].point_spot.append(az)
+        s[unsafe_offset=0].point_spot.append(cos_start); s[unsafe_offset=0].point_spot.append(cos_end)
         raw.unsafe_free(); fin.unsafe_free()
     elif _psc_streq(ltype, "infinite"):
         if filename != "":

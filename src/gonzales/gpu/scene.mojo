@@ -566,7 +566,7 @@ struct LightBuffers(Movable):
     var area_light_cdf_bufs: List[DeviceBuffer[DType.uint8]]   # each mesh light's tri_cdf
     var distant_lights_buf: DeviceBuffer[DType.uint8]  # n_distant × sizeof(DistantLight) = 32
     var n_distant_lights: Int
-    var point_lights_buf: DeviceBuffer[DType.uint8]    # n_point × sizeof(PointLight) = 16
+    var point_lights_buf: DeviceBuffer[DType.uint8]    # n_point × sizeof(PointLight)
     var n_point_lights: Int
     var light_sampler_buf: DeviceBuffer[DType.uint8]   # (n_area+1) × sizeof(Float32) CDF
     var n_light_sampler: Int                           # n_area lights (CDF has n+1 entries)

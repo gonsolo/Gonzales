@@ -4163,8 +4163,10 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
         for i in range(np2):
             pl_buf[unsafe_offset=i] = PointLight(
                 Point3f(s[unsafe_offset=0].point_pos[i*3+0], s[unsafe_offset=0].point_pos[i*3+1], s[unsafe_offset=0].point_pos[i*3+2]),
-                Float32(0),
+                s[unsafe_offset=0].point_spot[i*5+3],
                 RGB(s[unsafe_offset=0].point_rgbs[i*3+0], s[unsafe_offset=0].point_rgbs[i*3+1], s[unsafe_offset=0].point_rgbs[i*3+2]),
+                s[unsafe_offset=0].point_spot[i*5+4],
+                Vec3f(s[unsafe_offset=0].point_spot[i*5+0], s[unsafe_offset=0].point_spot[i*5+1], s[unsafe_offset=0].point_spot[i*5+2]),
                 Float32(0))
         psc[unsafe_offset=0].point_lights = pl_buf
     else:
@@ -4552,7 +4554,7 @@ def _light_pick_cdf(ref s: ParsedScene_Mojo) -> Tuple[Pointer[Float32, MutUntrac
         total += Float32(4) * PI * disk * mean
         k += 1; cdf[unsafe_offset=k] = total
     for i in range(np_):
-        total += max(s.point_lights[unsafe_offset=i].intensity.luma(), Float32(0)) * Float32(4) * PI
+        total += max(s.point_lights[unsafe_offset=i].intensity.luma(), Float32(0)) * s.point_lights[unsafe_offset=i].solid_angle()
         k += 1; cdf[unsafe_offset=k] = total
     # A DEFENSIVE mixture, half uniform: p_i = 0.5/n + 0.5 P_i/sum P. Pure
     # power trusts Phi, and an environment's Phi counts all the flux through

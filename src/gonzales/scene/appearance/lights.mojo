@@ -92,11 +92,33 @@ struct DistantLight(TrivialRegisterPassable):
 
 @fieldwise_init
 struct PointLight(TrivialRegisterPassable):
-    """An isotropic point light at a world-space position."""
+    """A point light at a world-space position; a spot light when cos_end > -1.5 (pbrt SpotLight)."""
     var position: Point3f
-    var _pad: Float32
+    var cos_start: Float32   # cosine where the falloff begins
     var intensity: RGB
-    var _pad2: Float32
+    var cos_end: Float32     # cosine of the cone angle; -2 = isotropic
+    var axis: Vec3f
+    var _pad: Float32
+
+    @always_inline
+    def falloff(self, w: Vec3f) -> Float32:
+        """Fraction of the intensity emitted towards unit direction w."""
+        if self.cos_end < Float32(-1.5):
+            return Float32(1)
+        var c = w.x * self.axis.x + w.y * self.axis.y + w.z * self.axis.z
+        if c >= self.cos_start:
+            return Float32(1)
+        if c <= self.cos_end:
+            return Float32(0)
+        var t = (c - self.cos_end) / (self.cos_start - self.cos_end)
+        return t * t * (Float32(3) - Float32(2) * t)
+
+    @always_inline
+    def solid_angle(self) -> Float32:
+        """Integral of the falloff over all directions."""
+        if self.cos_end < Float32(-1.5):
+            return Float32(12.566370614359172)
+        return Float32(6.283185307179586) * ((Float32(1) - self.cos_start) + Float32(0.5) * (self.cos_start - self.cos_end))
 
 @fieldwise_init
 struct InfiniteLight(TrivialRegisterPassable):
@@ -277,6 +299,11 @@ def point_light_at(motion: MotionTable, lights: Pointer[PointLight, MutUntracked
         var p = l.position
         l.position = Point3f(m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12], m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13],
                              m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14])
+        var a = l.axis
+        var ma = Vec3f(m[0] * a.x + m[4] * a.y + m[8] * a.z, m[1] * a.x + m[5] * a.y + m[9] * a.z, m[2] * a.x + m[6] * a.y + m[10] * a.z)
+        var len2 = ma.x * ma.x + ma.y * ma.y + ma.z * ma.z
+        if len2 > Float32(0):
+            l.axis = ma * (Float32(1) / sqrt(len2))
     return l
 
 

@@ -566,7 +566,7 @@ def _sample_point_light_nee(
     if dist <= Float32(0.0001):
         return _invalid_light_sample()
     var wi = to_light * (Float32(1.0) / dist)
-    var Li = pl.intensity * (Float32(1.0) / dist_sq)
+    var Li = pl.intensity * (pl.falloff(-wi) / dist_sq)
     return LightSample(wi, Li, Float32(1.0), dist, True, True)
 
 @always_inline

@@ -28,7 +28,7 @@ from gonzales.scene.shapes.displaced_patches import LEVELS, Levels, SubdivSurfac
 from gonzales.scene.shapes.patches import BezierPatch
 
 comptime _MAGIC: Int = 0x474E5A53434143
-comptime _FORMAT: Int = 18   # 14: distant and point lights, normal slope maps; 15: alpha masks; 16: TriangleMesh.patches; 17: light tree; 18: subdiv
+comptime _FORMAT: Int = 19   # 14: distant and point lights, normal slope maps; 15: alpha masks; 16: TriangleMesh.patches; 17: light tree; 18: subdiv; 19: spot lights
 
 comptime _Ptr = Pointer[UInt8, MutUntrackedOrigin]
 

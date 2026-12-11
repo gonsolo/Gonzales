@@ -262,6 +262,8 @@ def gz_scene_add_point(s: ScenePtr, x: Float32, y: Float32, z: Float32, r: Float
     """(r, g, b) is the radiant intensity."""
     s[unsafe_offset=0].point_pos.append(x); s[unsafe_offset=0].point_pos.append(y); s[unsafe_offset=0].point_pos.append(z)
     s[unsafe_offset=0].point_rgbs.append(r); s[unsafe_offset=0].point_rgbs.append(g); s[unsafe_offset=0].point_rgbs.append(b)
+    for v in [Float32(0), Float32(0), Float32(1), Float32(-2), Float32(-2)]:
+        s[unsafe_offset=0].point_spot.append(v)
 
 @export
 def gz_scene_add_sphere_light(s: ScenePtr, x: Float32, y: Float32, z: Float32, radius: Float32,
