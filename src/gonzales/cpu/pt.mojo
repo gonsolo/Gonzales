@@ -218,7 +218,7 @@ def render_tile[Osp: Origin[mut=True], Oc2w: Origin[mut=True]](
                     Int32(0), pcg_state, pcg_inc,
                     Int8(1), Int8(0), Int8(0), Int8(0), Int8(0), Vec3f(Float32(0.0)), Vec3f(Float32(0.0)),
                     Float32(0.0),
-                    Int32(-1),
+                    sp.lens.medium,
                     Float32(1.0),   # current_dielectric_ior (vacuum)
                     Float32(1.0),   # previous_dielectric_ior (vacuum)
                     Float32(1.0),   # eta_scale

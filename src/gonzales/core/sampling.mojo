@@ -563,13 +563,16 @@ struct ThinLens(TrivialRegisterPassable):
     var focal_distance: Float32
     var shutter: SIMD[DType.float32, 2]   # shutteropen, shutterclose
     var timed: Bool
+    var medium: Int32   # the medium camera rays start in, pbrt's CameraMedium; -1 = vacuum
 
     def __init__(out self, radius: Float32, focal_distance: Float32,
-                 shutter: SIMD[DType.float32, 2] = SIMD[DType.float32, 2](0, 1), timed: Bool = False):
+                 shutter: SIMD[DType.float32, 2] = SIMD[DType.float32, 2](0, 1), timed: Bool = False,
+                 medium: Int32 = Int32(-1)):
         self.radius = radius
         self.focal_distance = focal_distance
         self.shutter = shutter
         self.timed = timed
+        self.medium = medium
 
     def mid_time(self) -> Float32:
         """The middle of the shutter: one time for the single-ray passes."""

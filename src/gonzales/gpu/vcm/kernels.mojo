@@ -356,7 +356,7 @@ def _bdpt_camera_path_init_gpu(
     seed: UInt64,
     pass_idx_dp: Int64,
     lens_radius: Float32, focal_distance: Float32,
-    shutter_open: Float32, shutter_close: Float32, timed: Int32,
+    shutter_open: Float32, shutter_close: Float32, timed: Int32, camera_medium: Int32,
     motion: MotionTable,
 ):
     """One thread per pixel: seed this thread's own PCG32 (same seed formula
@@ -374,7 +374,7 @@ def _bdpt_camera_path_init_gpu(
     var pcg = PCG32(seed ^ UInt64(pix * 6364136223846793005 + 1442695040888963407),
                      UInt64(pass_idx * 2654435761 + 1))
     var pass_wl = pass_wavelengths(pass_idx)
-    var lens = ThinLens(lens_radius, focal_distance, SIMD[DType.float32, 2](shutter_open, shutter_close), timed != Int32(0))
+    var lens = ThinLens(lens_radius, focal_distance, SIMD[DType.float32, 2](shutter_open, shutter_close), timed != Int32(0), camera_medium)
     states[unsafe_offset=pix] = _bdpt_camera_path_init[True](r2c, c2w, px, py, pcg, px_scale, n_light_paths_f, pass_wl, film_filter,
                                                              lens.pass_time(pass_idx), motion, lens=lens)
 

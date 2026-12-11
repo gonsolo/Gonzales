@@ -95,6 +95,7 @@ struct ParsedScene_Mojo:
     var camera_fov:       Float32
     var camera_lens_radius:    Float32
     var camera_focal_distance: Float32
+    var camera_medium:         Int32
     var film_iso:         Float32
     var film_exposuretime: Float32
     var film_wb:          SIMD[DType.float32, 16]  # 3x3 row-major in lanes 0..8; sensor white balance
@@ -189,7 +190,7 @@ struct ParsedScene_Mojo:
     var measured_count:  Int32
 
     def camera_lens(self) -> ThinLens:
-        return ThinLens(self.camera_lens_radius, self.camera_focal_distance, self.shutter, self.motion_count > Int32(0))
+        return ThinLens(self.camera_lens_radius, self.camera_focal_distance, self.shutter, self.motion_count > Int32(0), self.camera_medium)
 
     def motion_table(self) -> MotionTable:
         if self.motion_count == Int32(0):
@@ -427,6 +428,7 @@ def _psc_handle_camera(handle: Pointer[PbrtScanner, MutUntrackedOrigin],
     s[unsafe_offset=0].camera_fov = params.get_float("fov", s[unsafe_offset=0].camera_fov)
     s[unsafe_offset=0].lens_radius = params.get_float("lensradius", Float32(0))
     s[unsafe_offset=0].focal_distance = params.get_float("focaldistance", Float32(1e6))
+    s[unsafe_offset=0].camera_medium = s[unsafe_offset=0].cur_attr.outside_medium
     # An explicit screenwindow (pbrt: the fov spans [-1,1] of it) is folded into the shorter-axis fov, assuming it matches the film aspect.
     var sw = params.get_floats("screenwindow")
     if len(sw) == 4 and sw[1] > sw[0] and sw[3] > sw[2]:
@@ -4026,6 +4028,7 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
     psc[unsafe_offset=0].camera_fov       = s[unsafe_offset=0].camera_fov
     psc[unsafe_offset=0].camera_lens_radius    = s[unsafe_offset=0].lens_radius
     psc[unsafe_offset=0].camera_focal_distance = s[unsafe_offset=0].focal_distance
+    psc[unsafe_offset=0].camera_medium         = s[unsafe_offset=0].camera_medium
     psc[unsafe_offset=0].film_iso         = s[unsafe_offset=0].film_iso
     psc[unsafe_offset=0].film_exposuretime = s[unsafe_offset=0].film_exposuretime
     var film_wb = _film_white_balance_matrix(s[unsafe_offset=0].film_whitebalance)

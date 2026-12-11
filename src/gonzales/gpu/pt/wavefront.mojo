@@ -271,7 +271,7 @@ def gen_primary_rays_wavefront_gpu(
     filter_type: Int32,
     count_dp: Int64, n_pixels_dp: Int64,
     filter_lut: Pointer[Float32, MutUntrackedOrigin],
-    lens_radius: Float32, focal_distance: Float32, shutter_open: Float32, shutter_close: Float32, timed: Int32,
+    lens_radius: Float32, focal_distance: Float32, shutter_open: Float32, shutter_close: Float32, timed: Int32, camera_medium: Int32,
     motion: MotionTable,   # moves the camera
     # Ptex demand paging, ptex_mode 2: slot ti renders sample redo_si[ti] of its pixel, or nothing if that is < 0.
     redo_si: Pointer[Int32, MutUntrackedOrigin] = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
@@ -297,7 +297,7 @@ def gen_primary_rays_wavefront_gpu(
     if _is_real_ptr(px_active) and px_active[unsafe_offset=px_flat] == UInt8(0):
         skip = True
     var rng_seed = UInt64(rng_seed_hi) << UInt64(32) | UInt64(rng_seed_lo)
-    var lens = ThinLens(lens_radius, focal_distance, SIMD[DType.float32, 2](shutter_open, shutter_close), timed != Int32(0))
+    var lens = ThinLens(lens_radius, focal_distance, SIMD[DType.float32, 2](shutter_open, shutter_close), timed != Int32(0), camera_medium)
     var (ray, pcg_state, pcg_inc, sobol_idx, wavelengths, sobol_seed) = gen_primary_ray_state(
         px, py, si, Int(log2spp), Int(n_base4),
         seed_dim0, seed_dim1, rng_seed, sobol_matrices, r2c, c2w,
@@ -316,7 +316,7 @@ def gen_primary_rays_wavefront_gpu(
         Int32(0), pcg_state, pcg_inc,
         Int8(0) if skip else Int8(1), Int8(0), Int8(0), Int8(0), Int8(0), Vec3f(Float32(0.0)), Vec3f(Float32(0.0)),
         Float32(0.0),
-        Int32(-1),
+        lens.medium,
         Float32(1.0),   # current_dielectric_ior (vacuum)
         Float32(1.0),   # previous_dielectric_ior (vacuum)
         Float32(1.0),   # eta_scale
@@ -2081,7 +2081,7 @@ def gen_primary_rays_gpu(
     filter_norm_y: Float32, filter_support_y: Float32,
     filter_type: Int32,
     count_dp: Int64,
-    lens_radius: Float32, focal_distance: Float32, shutter_open: Float32, shutter_close: Float32, timed: Int32,
+    lens_radius: Float32, focal_distance: Float32, shutter_open: Float32, shutter_close: Float32, timed: Int32, camera_medium: Int32,
     motion: MotionTable,   # moves the camera
 ):
     var fw = Int(fw_dp)
@@ -2092,7 +2092,7 @@ def gen_primary_rays_gpu(
     var px = Int32(tid % fw)
     var py = Int32(tid // fw)
     var rng_seed = UInt64(rng_seed_hi) << UInt64(32) | UInt64(rng_seed_lo)
-    var lens = ThinLens(lens_radius, focal_distance, SIMD[DType.float32, 2](shutter_open, shutter_close), timed != Int32(0))
+    var lens = ThinLens(lens_radius, focal_distance, SIMD[DType.float32, 2](shutter_open, shutter_close), timed != Int32(0), camera_medium)
     var (ray, pcg_state, pcg_inc, sobol_idx, wavelengths, sobol_seed) = gen_primary_ray_state(
         px, py, si, Int(log2spp), Int(n_base4),
         seed_dim0, seed_dim1, rng_seed, sobol_matrices, r2c, c2w,
@@ -2111,7 +2111,7 @@ def gen_primary_rays_gpu(
         Int32(0), pcg_state, pcg_inc,
         Int8(1), Int8(0), Int8(0), Int8(0), Int8(0), Vec3f(Float32(0.0)), Vec3f(Float32(0.0)),
         Float32(0.0),
-        Int32(-1),
+        lens.medium,
         Float32(1.0),   # current_dielectric_ior (vacuum)
         Float32(1.0),   # previous_dielectric_ior (vacuum)
         Float32(1.0),   # eta_scale

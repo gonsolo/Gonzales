@@ -73,7 +73,6 @@ def _bdpt_trace_camera_and_connect[use_gpu: Bool](
     pass_wl: SampledWavelengths,
     film_filter: FilmFilter,
     time: Float32,
-    start_med_idx: Int32 = Int32(-1),
 ) -> Tuple[SpectralSample, SpectralSample, RGB, Int32, Int32, Int32]:
     """Trace one camera subpath from pixel (px,py). At each non-delta vertex,
     connect inline/synchronously to the shared Light Vertex Cache via"""
@@ -82,7 +81,7 @@ def _bdpt_trace_camera_and_connect[use_gpu: Bool](
     # SHARED WITH THE WAVEFRONT GPU DRIVER -- see _bdpt_trace_light_path's
     # matching comment. This body was a byte-for-byte copy of
     var st = _bdpt_camera_path_init[use_gpu](
-        r2c, c2w, px, py, pcg, px_scale, n_light_paths_f, pass_wl, film_filter, time, sd.motion, start_med_idx, sd.lens)
+        r2c, c2w, px, py, pcg, px_scale, n_light_paths_f, pass_wl, film_filter, time, sd.motion, sd.lens)
     var visit_naive = Int32(0)
     var visit_footprint = Int32(0)
     var visit_thin = Int32(0)
@@ -184,7 +183,6 @@ def _bdpt_camera_path_init[use_gpu: Bool](
     film_filter: FilmFilter,
     time: Float32,
     motion: MotionTable,
-    start_med_idx: Int32 = Int32(-1),
     lens: ThinLens = ThinLens.pinhole(),
 ) -> VCMCameraPathState:
     """A camera subpath's start: the primary ray and its MIS carries."""
@@ -216,7 +214,7 @@ def _bdpt_camera_path_init[use_gpu: Bool](
 
     var n_verts = 0
     var beta = SpectralSample(Float32(1))
-    var cur_med_idx = start_med_idx
+    var cur_med_idx = lens.medium
     var total = SpectralSample(Float32(0))
     var total_merge = SpectralSample(Float32(0))
     var first_alb = RGB(Float32(0))  # denoiser albedo AOV -- set at the first stored vertex, below

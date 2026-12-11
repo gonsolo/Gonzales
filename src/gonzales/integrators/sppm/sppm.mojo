@@ -758,7 +758,7 @@ def _sppm_trace_visible_point[use_gpu: Bool](
     # any segment that continues is specular by construction.
     var cone_len = Float32(0.0)
 
-    var cur_med_idx = Int32(-1)  # camera starts in vacuum
+    var cur_med_idx = sd.lens.medium
     # Touching-dielectric IOR stack for _dielectric_bounce -- see that
     # function's docstring. Both start at vacuum (1.0).
     var current_dielectric_ior = Float32(1.0)
