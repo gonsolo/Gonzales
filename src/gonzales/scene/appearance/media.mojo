@@ -235,6 +235,12 @@ def _ff_null(sig: SpectralSample, density: Float32, mu: Float32) -> SpectralSamp
                           max(Float32(1) - (density * sig.v3) / mu, Float32(0)))
 
 
+@always_inline
+def _reference_sigma_t(sigma_t: RGB) -> Float32:
+    """Red's extinction, or the larger of green and blue where red has none; 0 only for vacuum."""
+    return sigma_t.r if sigma_t.r > Float32(0.0) else max(sigma_t.g, sigma_t.b)
+
+
 def sample_homogeneous_free_flight(
     med: Medium, t_surf: Float32, mut pcg: PCG32,
     # Hero-wavelength MIS. Supply these and the free flight is drawn from the
@@ -248,7 +254,7 @@ def sample_homogeneous_free_flight(
     lane_n: Int = 0,
 ) -> FreeFlight:
     var sigma_t = med.sigma_a + med.sigma_s
-    var sig_t = sigma_t.r
+    var sig_t = _reference_sigma_t(sigma_t)
     if sig_t <= Float32(0.0):
         return FreeFlight(False, t_surf, sig_t, Float32(1.0), RGB(Float32(0)), RGB(Float32(1)), SpectralSample(Float32(0)), SpectralSample(Float32(1)))
     # n == 1 with lane 0 = red reproduces the pre-MIS sampler bit-for-bit.
@@ -259,7 +265,7 @@ def sample_homogeneous_free_flight(
         sig_k = sig_t
     var t_free = -log(max(pcg.next_float(), Float32(1e-7))) / sig_k
     if t_free < t_surf:
-        var alb_s = med.sigma_s.r / sig_t
+        var alb_s = med.sigma_s.r / sigma_t.r if sigma_t.r > Float32(0.0) else Float32(0.0)
         var alb_g_s = med.sigma_s.g / sigma_t.g if sigma_t.g > Float32(0.0) else alb_s
         var alb_b_s = med.sigma_s.b / sigma_t.b if sigma_t.b > Float32(0.0) else alb_s
         # COLLISION WEIGHT. The distance was sampled from red's exponential,
@@ -424,8 +430,7 @@ def medium_transmittance_ratio_spectral(
     taking on BDPT/SPPM's deterministic-continuation collision weight. Never
     fold a sigma_s/albedo factor into THIS function -- see the two callers'
     own docstrings for why they apply it differently."""
-    var sig_t_r = med.sigma_a.r + med.sigma_s.r
-    if sig_t_r <= Float32(0.0):
+    if _reference_sigma_t(med.sigma_a + med.sigma_s) <= Float32(0.0):
         return SpectralSample(Float32(1.0))
     var sig_t_spec = medium_sigma_t_spectral(
         med, wavelengths, spectral_coeffs, spectral_res, spectral_cie_x, spectral_cie_y, spectral_cie_z, spectral_d65)
@@ -463,8 +468,7 @@ def spectral_free_flight_weight(
     # A density field's weight is not analytic: the tracker carried it (its sigma_a/sigma_s are per unit density).
     if medium_is_heterogeneous(med):
         return ff.lane_weight
-    var sig_t_r = med.sigma_a.r + med.sigma_s.r
-    if sig_t_r <= Float32(0.0):
+    if _reference_sigma_t(med.sigma_a + med.sigma_s) <= Float32(0.0):
         return SpectralSample(Float32(1.0))
     # sig_t_spec computed ONCE and reused for both the d0..d3 ratio and (on
     # collision) the extra r0..r3 factor -- deliberately NOT routed through
