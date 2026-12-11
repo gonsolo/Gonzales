@@ -76,6 +76,9 @@ def handle_light_source(handle: Pointer[PbrtScanner, MutUntrackedOrigin],
         s[unsafe_offset=0].point_pos.append(fin[unsafe_offset=0])
         s[unsafe_offset=0].point_pos.append(fin[unsafe_offset=1])
         s[unsafe_offset=0].point_pos.append(fin[unsafe_offset=2])
+        var power = params.get_float("power", Float32(-1))
+        if power > Float32(0):
+            scale *= power / Float32(12.566370614359172)
         s[unsafe_offset=0].point_rgbs.append(rgb.r * scale)
         s[unsafe_offset=0].point_rgbs.append(rgb.g * scale)
         s[unsafe_offset=0].point_rgbs.append(rgb.b * scale)
@@ -107,5 +110,7 @@ def handle_light_source(handle: Pointer[PbrtScanner, MutUntrackedOrigin],
             for _ in range(12):
                 s[unsafe_offset=0].inf_portal.append(Float32(0))
             s[unsafe_offset=0].inf_has_portal.append(Int32(0))
+    else:
+        print('Warning: LightSource "' + String(unsafe_from_utf8_ptr=ltype.as_imm()) + '" is not supported; the light is ignored.')
 
     ltype.unsafe_free()
