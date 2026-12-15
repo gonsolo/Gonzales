@@ -5,7 +5,7 @@ from std.math import max, abs
 from std.memory.alloc import unsafe_alloc
 from gonzales.core.camera import camera_pixel_scale
 from gonzales.transport.medium_interface import default_emit_medium
-from gonzales.core.geometry import RGB, PI
+from gonzales.core.geometry import RGB, PI, Resolution
 from gonzales.scene.shapes.primitives import Intersection
 from gonzales.scene.accel.bvh import SceneView, _scene_bounding_sphere
 from gonzales.core.sampling import film_filter_of
@@ -38,7 +38,7 @@ def _bdpt_render_core(
     var iso_scale = psc[unsafe_offset=0].film_iso / Float32(100)
     # VCM Stage 2b: world-space size of one pixel at unit distance along the
     # camera forward axis -- same quantity the plain path tracer's mip LOD
-    var px_scale = camera_pixel_scale(psc[unsafe_offset=0].camera_fov, Int(fh))
+    var px_scale = camera_pixel_scale(psc[unsafe_offset=0].camera_fov, res)
 
     var n_light_paths_merge = max(n_photons_req, n_pix)
     print("VCM: " + String(fw) + "x" + String(fh) + "  " + String(n_spp) + " spp  "

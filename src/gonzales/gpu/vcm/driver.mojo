@@ -14,7 +14,7 @@ from max.gpu.host import DeviceBuffer
 from std.math import max, abs, ceildiv
 from std.memory.alloc import unsafe_alloc
 from gonzales.transport.medium_interface import default_emit_medium
-from gonzales.core.geometry import RGB, PI, Point2i
+from gonzales.core.geometry import RGB, PI, Point2i, Resolution
 from gonzales.scene.shapes.primitives import Intersection
 from gonzales.scene.accel.bvh import SceneView, _scene_bounding_sphere
 from gonzales.core.sampling import film_filter_of, FilmFilter
@@ -216,7 +216,7 @@ struct VcmGpu(Movable):
         _vcm_write(self.c2r, c2r, 9)
         w2c.unsafe_free()
         c2r.unsafe_free()
-        self.px_scale = camera_pixel_scale(psc[unsafe_offset=0].camera_fov, Int(self.fh))
+        self.px_scale = camera_pixel_scale(psc[unsafe_offset=0].camera_fov, Resolution(self.fw, self.fh))
         var pos = camera.position()
         self.cam = SIMD[DType.float32, 4](pos.x, pos.y, pos.z, Float32(0))
 

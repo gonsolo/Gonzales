@@ -7,9 +7,9 @@ from gonzales.core.sampling import ThinLens, sample_disk_concentric, encode_mort
 
 
 @always_inline
-def camera_pixel_scale(fov_degrees: Float32, height: Int) -> Float32:
-    """A pixel's width on the image plane at distance 1."""
-    return Float32(2.0) * tan(fov_degrees * Float32(3.14159265 / 360.0)) / Float32(height)
+def camera_pixel_scale(fov_degrees: Float32, res: Resolution) -> Float32:
+    """A pixel's width on the image plane at distance 1; the fov spans the shorter axis."""
+    return Float32(2.0) * tan(fov_degrees * Float32(3.14159265 / 360.0)) / Float32(min(res.width, res.height))
 
 
 @always_inline

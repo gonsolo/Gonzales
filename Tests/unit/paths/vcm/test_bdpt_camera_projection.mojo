@@ -11,7 +11,7 @@ from std.math import sqrt, abs, max
 from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, TestSuite
 from gonzales.core.geometry import Vec3f, Point2f, Resolution
-from gonzales.core.camera import Camera
+from gonzales.core.camera import Camera, camera_pixel_scale
 from gonzales.core.sampling import ThinLens
 
 comptime FW: Int32 = 64
@@ -83,6 +83,11 @@ def test_world_to_raster_rejects_points_behind_the_camera() raises:
     assert_true(not behind[0])
     var off = camera.project(Vec3f(Float32(50), Float32(0), Float32(1)), res)
     assert_true(not off[0])
+
+def test_pixel_scale_spans_the_shorter_axis() raises:
+    var landscape = camera_pixel_scale(Float32(40), Resolution(256, 128))
+    var portrait = camera_pixel_scale(Float32(40), Resolution(128, 256))
+    assert_true(landscape == portrait)
 
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()
