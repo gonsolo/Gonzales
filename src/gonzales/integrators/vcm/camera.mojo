@@ -187,13 +187,11 @@ def _bdpt_camera_path_init[use_gpu: Bool](
     # JITTER. This was `px + 0.5` -- the pixel CENTRE, identically for every
     # sample. VCM was the only integrator that did not jitter: the path tracer
     var df = film_filter_offset(pcg.next_2d(), film_filter)
-    var center = pixel.center()
-    var fX = center.x + df.x
-    var fY = center.y + df.y
+    var film = pixel.center() + df
     var ul = Point2f(0.5)
     if camera.lens().radius > Float32(0):
         ul = pcg.next_2d()
-    var start_ray = camera.ray(Point2f(fX, fY), ul)
+    var start_ray = camera.ray(film, ul)
     var cam_ray = motion.at(time).camera_ray(start_ray)
     var rd = cam_ray.direction
     var ro = cam_ray.origin

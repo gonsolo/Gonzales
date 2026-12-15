@@ -734,13 +734,11 @@ def _sppm_trace_visible_point[use_gpu: Bool](
     # which point on a dielectric-obscured surface (the caustic floor seen
     # through water) each of the vp_samples independent samples lands on.
     var df = film_filter_offset(pcg.next_2d(), film_filter)
-    var center = pixel.center()
-    var fX = center.x + df.x
-    var fY = center.y + df.y
+    var film = pixel.center() + df
     var ul = Point2f(0.5)
     if sd.lens.radius > Float32(0):
         ul = pcg.next_2d()
-    var primary = camera.with_lens(sd.lens).ray(Point2f(fX, fY), ul)
+    var primary = camera.with_lens(sd.lens).ray(film, ul)
     vp.time = time
     var motion = sd.motion.at(vp.time)
     var cam_ray = motion.camera_ray(primary)

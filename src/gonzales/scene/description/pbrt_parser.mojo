@@ -3138,20 +3138,13 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
         for i in range(chunk * CURVE_CHUNK, min(chunk * CURVE_CHUNK + CURVE_CHUNK, Int(n_curves))):
             var c0 = s[unsafe_offset=0].curves.control_point(i, 0)
             var c3 = s[unsafe_offset=0].curves.control_point(i, 3)
-            var chord_x = c3.x - c0.x; var chord_y = c3.y - c0.y; var chord_z = c3.z - c0.z
-            var chord_len = sqrt(chord_x*chord_x + chord_y*chord_y + chord_z*chord_z)
+            var chord = c3 - c0
+            var chord_len = chord.length()
             var max_dev = Float32(0.0)
             if chord_len > Float32(1e-8):
-                var dcx = chord_x / chord_len; var dcy = chord_y / chord_len; var dcz = chord_z / chord_len
+                var chord_dir = chord * (Float32(1) / chord_len)
                 for k in range(1, 3):
-                    var ck = s[unsafe_offset=0].curves.control_point(i, k)
-                    var vx = ck.x - c0.x
-                    var vy = ck.y - c0.y
-                    var vz = ck.z - c0.z
-                    var ccx = vy*dcz - vz*dcy
-                    var ccy = vz*dcx - vx*dcz
-                    var ccz = vx*dcy - vy*dcx
-                    var dist = sqrt(ccx*ccx + ccy*ccy + ccz*ccz)
+                    var dist = cross(s[unsafe_offset=0].curves.control_point(i, k) - c0, chord_dir).length()
                     if dist > max_dev: max_dev = dist
             var maxw = max(s[unsafe_offset=0].curves.width0(i), s[unsafe_offset=0].curves.width1(i))
             curve_n_pieces[unsafe_offset=i] = Int32(1) if max_dev < maxw * Float32(0.5) else Int32(CURVE_N_PIECES)

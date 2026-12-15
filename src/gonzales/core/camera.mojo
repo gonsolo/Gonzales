@@ -298,14 +298,12 @@ def gen_primary_ray_state(
     # them keep their argument layout.
     var delta = filter_sample_2d(Point2f(u3[0], u3[1]), filter_type, filter_sigma,
                                             filter_support_x, filter_support_y, filter_lut)
-    var center = pixel.center()
-    var filmX = center.x + delta.x
-    var filmY = center.y + delta.y
+    var film = pixel.center() + delta
 
     var ul = SIMD[DType.float32, 2](Float32(0.5))
     if camera.lens().radius > Float32(0):
         ul = sobol_sample_n[2](Int(sobol_idx), 3, SIMD[DType.uint32, 2](sobol_dim_seed(sobol_seed, 3), sobol_dim_seed(sobol_seed, 4)), sobol_matrices)
-    var ray = camera.ray(Point2f(filmX, filmY), Point2f(ul[0], ul[1]))
+    var ray = camera.ray(film, Point2f(ul[0], ul[1]))
 
     # Hero-wavelength sample — its own Sobol dimension (2), reserved once per
     # path at primary-ray generation (never resampled per bounce, so hero-
