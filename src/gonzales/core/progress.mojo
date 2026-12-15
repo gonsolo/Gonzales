@@ -31,8 +31,7 @@ def fmt_time(s: Float64) -> String:
     var min = sec // 60
     var rem = sec % 60
     if min > 0:
-        var rs = String(rem)
-        if rem < 10: rs = "0" + rs
+        var rs = ("0" if rem < 10 else "") + String(rem)
         return String(min) + "m " + rs + "s"
     return _fmt_f1(s) + "s"
 
