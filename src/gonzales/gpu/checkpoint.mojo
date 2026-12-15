@@ -103,7 +103,8 @@ struct Checkpoint(Movable):
         try:
             var text = open(cfg.scene, "r").read()
             size = text.byte_length()
-            h = _fnv(h, text.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), size)
+            for b in text.as_bytes():
+                h = (h ^ UInt64(b)) * UInt64(0x100000001B3)
         except:
             pass
         var counts = List[Int]()
