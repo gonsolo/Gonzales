@@ -193,13 +193,14 @@ def _bdpt_camera_path_init[use_gpu: Bool](
     var ul = Point2f(0.5)
     if camera.lens().radius > Float32(0):
         ul = pcg.next_2d()
-    var cam_ray = motion.at(time).camera_ray(camera.ray(Point2f(fX, fY), ul))
+    var start_ray = camera.ray(Point2f(fX, fY), ul)
+    var cam_ray = motion.at(time).camera_ray(start_ray)
     var rd = cam_ray.direction
     var ro = cam_ray.origin
 
     # VCM Stage 2b: real per-vertex MIS state for the eye subpath (see
     # project_vcm_stage2_mis_derivation memory). cameraPdfW derived by
-    var camera_pdf_w = camera.pdf_w(rd, px_scale)
+    var camera_pdf_w = camera.pdf_w(start_ray.direction, px_scale)   # the cosine is taken in the camera's own frame
     var dvcm_carry = n_light_paths_f / camera_pdf_w
     var dvc_carry = Float32(0)
     var dvm_carry = Float32(0)
