@@ -4,7 +4,7 @@ from std.collections import Array
 from std.math import sqrt, floor, abs
 from std.ffi import external_call
 from std.memory.alloc import unsafe_alloc
-from gonzales.core.geometry import offset_point, RGB, Point3f, Vec3f, dot, cross, Frame, fast_sincos, PI, TWO_PI, INV_FOUR_PI, _is_real_ptr
+from gonzales.core.geometry import offset_point, RGB, Point3f, Vec3f, Point2f, Vec2f, bilinear_tap, dot, cross, Frame, fast_sincos, PI, TWO_PI, INV_FOUR_PI, _is_real_ptr
 from gonzales.transport.render_state import PDF_DROP_DIRECT
 from gonzales.scene.appearance.materials import Material, MatKind, MeasuredBRDF, resolve_mix
 from gonzales.transport.render_state import PathState, ShadowTask, SuppressTask
@@ -256,16 +256,14 @@ def shade_nee_core[use_gpu: Bool, enqueue_shadow: Bool](
                 var iw = Int(ilight.cdf_w); var ih = Int(ilight.cdf_h)
                 var ea_uv = _equal_area_sphere_to_square(local_dir[0], local_dir[1], local_dir[2])
                 var u = ea_uv[0]; var v = ea_uv[1]
-                var fx = u * Float32(iw) - Float32(0.5)
-                var fy = v * Float32(ih) - Float32(0.5)
+                var tap = bilinear_tap(Point2f(u, v) * Vec2f(Float32(iw), Float32(ih)) - Vec2f(0.5))
                 # Un-clamped: may be -1 or iw/ih right at an edge, which is
                 # exactly what _wrap_octahedral_texel below needs to tell a
                 # genuine off-image tap from an in-range one. The bilinear
                 # WEIGHT stays tied to this raw floor, not to wherever the
                 # corner's mirrored texel ends up.
-                var x0r = Int(floor(fx))
-                var y0r = Int(floor(fy))
-                var wx = fx - Float32(x0r); var wy = fy - Float32(y0r)
+                var x0r = Int(tap.base.x); var y0r = Int(tap.base.y)
+                var wx = tap.w.x; var wy = tap.w.y
                 @always_inline
                 def texel(x: Int, y: Int) {imm} -> RGB:
                     return il_rgb(ilight, y*iw+x)

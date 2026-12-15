@@ -1,6 +1,6 @@
 """Bilinear and trilinear lookups in one image of the texture table."""
 from std.math import abs, floor, log2, acos, sqrt, pi
-from gonzales.core.geometry import RGB, Vec3f, _atan2f
+from gonzales.core.geometry import RGB, Vec3f, Point2f, Vec2f, bilinear_tap, _atan2f
 from gonzales.scene.appearance.materials import GpuTexture
 
 
@@ -36,10 +36,9 @@ def _sample_level(tex: GpuTexture, off: Int, lw: Int, lh: Int, u: Float32, v: Fl
     if s < Float32(0.0): s += Float32(1.0)
     var t = v - Float32(Int(v))
     if t < Float32(0.0): t += Float32(1.0)
-    var fx = s * Float32(lw) - Float32(0.5)
-    var fy = t * Float32(lh) - Float32(0.5)
-    var x0 = Int(floor(fx)); var y0 = Int(floor(fy))
-    var wx = fx - Float32(x0); var wy = fy - Float32(y0)
+    var tap = bilinear_tap(Point2f(s, t) * Vec2f(Float32(lw), Float32(lh)) - Vec2f(0.5))
+    var x0 = Int(tap.base.x); var y0 = Int(tap.base.y)
+    var wx = tap.w.x; var wy = tap.w.y
     # Wrap without integer division: x0 is in [-1, lw-1] here; % only for out-of-range inputs.
     var x0w = x0
     if x0w < 0 or x0w >= lw: x0w = ((x0 % lw) + lw) % lw

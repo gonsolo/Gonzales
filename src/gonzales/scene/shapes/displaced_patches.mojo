@@ -6,7 +6,7 @@
 from std.bit import count_leading_zeros
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
 from std.math import max, min, sqrt, abs, floor, ceil, log2, pow
-from gonzales.core.geometry import Vec3f, cross, dot
+from gonzales.core.geometry import Vec3f, Point2f, Vec2f, bilinear_tap, cross, dot
 from std.sys import get_defined_int
 
 comptime _SLAB_CHECK = get_defined_int["GZ_SLAB_CHECK", 0]() != 0
@@ -1472,10 +1472,10 @@ def _level_slope(d: DispSurface, f: Int, lvl: Int, u: Float32, v: Float32) -> Tu
         off += ((1 << cul) + 2) * ((1 << cvl) + 2)
         cul = max(cul - 1, 0); cvl = max(cvl - 1, 0); l += 1
     var w = 1 << cul; var h = 1 << cvl
-    var fx = min(max(u * Float32(w) - Float32(0.5), Float32(-0.5)), Float32(w) - Float32(0.5))
-    var fy = min(max(v * Float32(h) - Float32(0.5), Float32(-0.5)), Float32(h) - Float32(0.5))
-    var x0 = Int(floor(fx)); var y0 = Int(floor(fy))
-    var tx = fx - Float32(x0); var ty = fy - Float32(y0)
+    var size = Vec2f(Float32(w), Float32(h))
+    var tap = bilinear_tap((Point2f(u, v) * size - Vec2f(0.5)).clamp(Point2f(-0.5), Point2f(size.x, size.y) - Vec2f(0.5)))
+    var x0 = Int(tap.base.x); var y0 = Int(tap.base.y)
+    var tx = tap.w.x; var ty = tap.w.y
     var su = Float32(0); var sv = Float32(0)
     for k in range(4):
         var x = min(max(x0 + (k % 2), -1), w); var y = min(max(y0 + (k // 2), -1), h)
@@ -1576,10 +1576,10 @@ def chain_color(d: DispSurface, rgb: _U8, rgb_off: _I32, rgb_res: _I32, pi: Int,
         off += ((1 << cul) + 2) * ((1 << cvl) + 2)
         cul = max(cul - 1, 0); cvl = max(cvl - 1, 0); l += 1
     var w = 1 << cul; var h = 1 << cvl
-    var fx = min(max((u0 + s * sz) * Float32(w) - Float32(0.5), Float32(-0.5)), Float32(w) - Float32(0.5))
-    var fy = min(max((v0 + t * sz) * Float32(h) - Float32(0.5), Float32(-0.5)), Float32(h) - Float32(0.5))
-    var x0 = Int(floor(fx)); var y0 = Int(floor(fy))
-    var tx = fx - Float32(x0); var ty = fy - Float32(y0)
+    var size = Vec2f(Float32(w), Float32(h))
+    var tap = bilinear_tap((Point2f(u0 + s * sz, v0 + t * sz) * size - Vec2f(0.5)).clamp(Point2f(-0.5), Point2f(size.x, size.y) - Vec2f(0.5)))
+    var x0 = Int(tap.base.x); var y0 = Int(tap.base.y)
+    var tx = tap.w.x; var ty = tap.w.y
     var c = (_rgb_texel(rgb, off, w, x0, y0) * (Float32(1) - tx) + _rgb_texel(rgb, off, w, x0 + 1, y0) * tx) * (Float32(1) - ty) \
           + (_rgb_texel(rgb, off, w, x0, y0 + 1) * (Float32(1) - tx) + _rgb_texel(rgb, off, w, x0 + 1, y0 + 1) * tx) * ty
     var k = Float32(1) / Float32(255)

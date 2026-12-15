@@ -235,6 +235,35 @@ struct Point2f(TrivialRegisterPassable):
         """Broadcast constructor — Point2f(0) for the origin."""
         self.x = v; self.y = v
 
+    @always_inline
+    def __add__(self, v: Vec2f) -> Point2f:
+        return Point2f(self.x + v.x, self.y + v.y)
+
+    @always_inline
+    def __sub__(self, v: Vec2f) -> Point2f:
+        return Point2f(self.x - v.x, self.y - v.y)
+
+    @always_inline
+    def __sub__(self, o: Point2f) -> Vec2f:
+        return Vec2f(self.x - o.x, self.y - o.y)
+
+    @always_inline
+    def __mul__(self, s: Vec2f) -> Point2f:
+        return Point2f(self.x * s.x, self.y * s.y)
+
+    @always_inline
+    def clamp(self, lo: Point2f, hi: Point2f) -> Point2f:
+        return Point2f(min(max(self.x, lo.x), hi.x), min(max(self.y, lo.y), hi.y))
+
+@fieldwise_init
+struct Vec2f(TrivialRegisterPassable):
+    var x: Float32
+    var y: Float32
+
+    @always_inline
+    def __init__(out self, v: Float32):
+        self.x = v; self.y = v
+
 @fieldwise_init
 struct Point2i(TrivialRegisterPassable):
     """A 2D INTEGER point: a pixel coordinate carried as one value instead of
@@ -245,6 +274,17 @@ struct Point2i(TrivialRegisterPassable):
     kernel), so this is not meant to replace those."""
     var x: Int32
     var y: Int32
+
+@fieldwise_init
+struct BilinearTap(TrivialRegisterPassable):
+    var base: Point2i  # lower-left texel, may be -1
+    var w: Vec2f
+
+# p in texel units with texel centres at integers (callers subtract the half).
+@always_inline
+def bilinear_tap(p: Point2f) -> BilinearTap:
+    var x = Int(floor(p.x)); var y = Int(floor(p.y))
+    return BilinearTap(Point2i(Int32(x), Int32(y)), p - Point2f(Float32(x), Float32(y)))
 
 @always_inline
 def restir_jitter_pixel(center: Point2i, ang: Float32, rad: Float32) -> Point2i:
