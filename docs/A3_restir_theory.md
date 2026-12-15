@@ -28,8 +28,8 @@ weight each sample by a **MIS weight** `w_i(x)` chosen so the weights sum to
 I ≈ Σᵢ (1/nᵢ) Σⱼ w_i(X_ij) f(X_ij) / p_i(X_ij)
 ```
 
-**Balance heuristic** (provably good, what gonzales uses throughout
-`bdpt.mojo` and `shading.mojo`'s NEE+BSDF combination):
+**Balance heuristic** (provably good, what gonzales's VCM uses,
+`src/gonzales/paths/vcm/`):
 
 ```
 w_i(x) = nᵢ p_i(x) / Σₖ nₖ p_k(x)
@@ -42,7 +42,8 @@ technique `k`, at the point `x` a *different* technique produced.
 
 **Power heuristic** (`β > 1` in `w_i ∝ (nᵢp_i)^β`) sharpens the balance
 heuristic, further favoring the technique that was actually likely to
-produce `x`. Gonzales's VCM uses `β = 2` (see `bdpt.mojo`'s MIS weight code);
+produce `x`. Gonzales's path tracer uses `β = 2` for NEE against BSDF sampling
+(`power_heuristic` in `core/sampling.mojo`);
 ReSTIR literature mostly uses `β = 1` (plain balance heuristic) because RIS
 needs it for unbiasedness — see below.
 
@@ -180,7 +181,7 @@ by holding the half-vector (or another local constraint) fixed and
 re-solving via Newton iteration for the neighboring path's specular
 vertices, computing the shift's Jacobian from the **implicit function
 theorem** applied to the specular constraint. **Gonzales already has the
-core of this**: `_mnee_walk`/`_mnee_walk2` (`shading.mojo:1944`, `:1821`)
+core of this**: `_mnee_walk`/`_mnee_walk2` (`transport/manifold.mojo`)
 already do Newton iteration on the half-vector constraint, the
 constraint-Jacobian determinant (`det_b`), and the transfer matrix
 (`dx1_dxlight`) needed here. This is why `A2` calls SMS "a generalization
@@ -211,8 +212,8 @@ gives a kernel term proportional to `1/(π r²)`, scaled by how many photons
 
 This is a real, working example of the "common currency" derivation Phase
 9.2 needs for SMS — and it's not hypothetical, it's **implemented and
-verified in gonzales today**, at `bdpt.mojo:4185`
-(`eta_vcm = PI * merge_r2 * n_light_paths_merge`), feeding directly into
+verified in gonzales today**, in `cpu/vcm.mojo` and `gpu/vcm/driver.mojo`
+(`eta_vcm = PI * merge_r2 * n_light_paths`), feeding directly into
 the MIS weight-combination constants (`mis_vm_weight_factor`,
 `mis_vc_weight_factor`) used every sample. If you need a template for "how
 do I even start deriving a density for a technique that doesn't obviously
@@ -274,9 +275,11 @@ debiasing framework** (2022) only offers alternative single-quantity
 estimators of `1/q_SMS`, never addressing how to combine that estimate with
 other techniques' *exact* densities in one joint weight — plus a derived
 reduction that was toy-simulated and empirically refuted, and the pragmatic
-fallback (bias-bounded plug-in, falling back to a separate reservoir) that
-came out of that same simulation. Read `A2` directly for that log; it isn't
-duplicated here since it's an ongoing research record, not settled theory.
+direction (bias-bounded plug-in, falling back to a separate reservoir) that
+came out of that same simulation, itself refuted by measurement on
+2026-09-10, which leaves the separate reservoir. Read `A2` directly for that
+log; it isn't duplicated here since it's an ongoing research record, not
+settled theory.
 
 ---
 
@@ -293,7 +296,7 @@ which cross-combine two non-trivial techniques' reservoirs together
 either, per `A2`'s memory-tracked literature survey).
 
 **Phase 9** needs a genuinely new idea for Section 6's problem, or
-acceptance of the pragmatic fallback `A2` §9.2 already describes. This
+acceptance of separate reservoirs summed, as `A2` §9.2 concludes. This
 document gives the formal shape of the gap; it does not close it.
 
 **Phase 10** (cost-awareness) is a different axis entirely — not a density
@@ -306,41 +309,33 @@ the mechanism (unlike Phase 9) has already been validated by simulation.
 
 ## 8. Gonzales's VCM implementation today (implementation notes, not theory)
 
-VCM (`--vcm`, formerly `--bdpt`) is production code in `bdpt.mojo`, not a
-research prototype — but it's also slated for eventual retirement once the
-ReSTIR migration above lands, so this section is deliberately short: just
-the gonzales-specific facts that aren't general theory, verified against
-current source.
+VCM (`--vcm`, formerly `--bdpt`) lives in `integrators/vcm/`, `paths/vcm/`,
+`cpu/vcm.mojo` and `gpu/vcm/`. It is slated for eventual retirement once the
+ReSTIR migration above lands (subject to `A2`'s gates), so this section is
+deliberately short: just the gonzales-specific facts that aren't general
+theory, verified against the source on 2026-12-15.
 
 **Per-vertex MIS coverage.** Real per-vertex MIS weighting (dVCM/dVC/dVM,
 Section 5's `η_vcm` feeding `mis_vm_weight_factor`/`mis_vc_weight_factor`)
-applies wherever both connection endpoints have a genuine standalone pdf:
-diffuse, light-source (emission-profile) vertices, rough conductor/
-coated-conductor (GGX-VNDF pdf), hair (Marschner 3-lobe pdf), and measured
-(tabulated-BRDF pdf). Two deliberate, documented exclusions, not bugs:
-volume vertices (isotropic phase, no surface normal) fall through to
-unweighted `weight=1`; dielectric/thin_dielectric are delta/specular and
-never reach LVC storage at all. See `_bdpt_connect_pair`'s docstring in
-`bdpt.mojo` for the exact per-`mat_kind` breakdown. Volume-connect
-over-counting was a separate, now-fixed bug — see `docs/09_volumetric_media.md`,
-not repeated here.
+applies wherever a vertex has real forward and reverse densities. The one list
+is `_lobe_scoped` in `transport/bxdf.mojo`: volume vertices, Lambertian, GGX,
+layered (coated), hair, measured, diffuse transmission, rough dielectric and the
+subsurface entry and exit lobes. Delta vertices (smooth dielectric, mirror)
+are excluded and are never connected. Volume-connect over-counting was a
+separate, now-fixed bug — see `docs/09_volumetric_media.md`, not repeated here.
 
-**The t=1 gap: fixed on CPU and GPU, still open on wavefront.** BDPT's t=1
-strategy — connecting a light-subpath vertex straight to the camera via a
-splat, no camera-subpath vertex needed — was unimplemented for a long time,
-even though `_connect`'s MIS weight already reserved its ~21% share of the
-estimate through the dVC/dVCM recursion. That made `--vcm` structurally
-dark (0.774 of gonzales's own path tracer on a cornell-box reference) since
-leaving the strategy out didn't just omit those paths, it under-weighted
-every other strategy by the share MIS had already reserved for it. Fixed
-for CPU and the non-wavefront GPU path, bringing VCM/PT to 0.98.
-`--vcm-wavefront` still lacks it: the wavefront driver and the inline
-CPU/GPU bounce loop used to be a byte-for-byte-duplicated body, and that's
-exactly the kind of drift that let a fix land in one copy and not the
-other (see the comment above `_bdpt_light_path_bounce` in `bdpt.mojo`).
+**The t=1 strategy.** BDPT's t=1 strategy — connecting a light-subpath vertex
+straight to the camera via a splat, no camera-subpath vertex needed — was
+unimplemented for a long time, even though `_connect`'s MIS weight already
+reserved its ~21% share of the estimate through the dVC/dVCM recursion. That
+made `--vcm` structurally dark (0.774 of gonzales's own path tracer on a
+cornell-box reference) since leaving the strategy out didn't just omit those
+paths, it under-weighted every other strategy by the share MIS had already
+reserved for it. Fixed on 2026-09-06 for CPU, GPU and the wavefront driver,
+bringing VCM/PT to 0.98 (figures of that date). The wavefront and megakernel
+GPU drivers have since been merged into one.
 
-**Known non-reproducibility.** `--gpu --vcm` (the non-wavefront GPU path)
-isn't bitwise-reproducible run-to-run — the t=1 splat writes via atomic
+**Known non-reproducibility.** `--gpu --vcm` isn't bitwise-reproducible run-to-run — the t=1 splat writes via atomic
 add, so accumulation order isn't fixed. That's ordinary floating-point
 non-associativity, not a correctness bug.
 

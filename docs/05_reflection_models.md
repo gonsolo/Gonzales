@@ -4,28 +4,37 @@ When a ray hits a surface, the renderer needs to know how light scatters
 from that point. This is described by the Bidirectional Scattering
 Distribution Function (BSDF), which tells us the ratio of reflected (or
 transmitted) light for any pair of incoming and outgoing directions.
-All material shading lives in `shading.mojo`.
+The BSDF evaluator and sampler shared by all integrators is in
+`src/gonzales/transport/bxdf.mojo`; the path tracer's per-material shaders are
+in `src/gonzales/integrators/pt/materials.mojo`.
 
 ## The Shading Framework
 
-Rather than a protocol or virtual dispatch, gonzales uses compile-time
-`@parameter` dispatch on a material type integer:
+Rather than a protocol or virtual dispatch, gonzales branches on the material's
+type, an integer numbered by `MatKind`. The path tracer's dispatch
+(`integrators/pt/shading.mojo`), shortened:
 
 ```mojo
-fn shade_nee_core[use_gpu: Bool](path_ptr, mat, ...):
-    if mat.type == 1:   # diffuse
-        shade_diffuse(path_ptr, mat, ...)
-    elif mat.type == 3: # conductor
-        shade_conductor(path_ptr, mat, ...)
-    elif mat.type == 4: # dielectric
-        shade_dielectric(path_ptr, mat, ...)
-    elif mat.type == 5: # coated diffuse
-        shade_coated_diffuse(path_ptr, mat, ...)
+def _shade_dispatch[use_gpu: Bool, enqueue_shadow: Bool](mat, path_ptr, inter, ctx, ...):
+    if mat.type == MatKind.diffuse:
+        shade_diffuse[use_gpu, enqueue_shadow](...)
+    elif mat.type == MatKind.conductor or mat.type == MatKind.coated_conductor:
+        shade_conductor[use_gpu, enqueue_shadow](...)
+    elif mat.type == MatKind.dielectric:
+        shade_dielectric[False, enqueue_shadow](...)
+    elif mat.type == MatKind.coated_diffuse:
+        shade_coated_diffuse[use_gpu, enqueue_shadow](...)
+    ...
 ```
 
-The `use_gpu` compile-time parameter selects between GPU texture sampling
-and CPU texture sampling within the same function body, keeping CPU and GPU
-paths in sync with no code duplication.
+The `use_gpu` compile-time parameter selects between GPU and CPU code within
+the same function body, so the two paths share one source. On the GPU this
+dispatch happens between kernels: each material has its own shading kernel
+(`gpu/pt/shade.mojo`).
+
+A material's lobe is a `BSDF` value (`bxdf.mojo`) tagged with a `LobeKind`.
+The path tracer, VCM and SPPM build it from their own vertex data and get the
+same `f` and densities from it.
 
 ## Diffuse Reflection
 
@@ -65,12 +74,12 @@ glossy reflections.
 
 Real materials often have multiple layers — a clear coat over diffuse paint,
 lacquer over wood, a wet or oxidized metal surface. `coateddiffuse` is a
-smooth or rough dielectric coat over a Lambertian base, and
-`src/gonzales/transport/layered.mojo` is a line-by-line port of PBRT's `LayeredBxDF`
-for it: the rough `DielectricBxDF`, the Trowbridge-Reitz distribution, coat
-thickness 0.01 with `exp(−thickness/|cos θ|)` attenuation per crossing, and
-a random walk of at most ten interface events. All three integrators use it
-as one lobe (`LobeKind.layered`) with a real `f` and forward and reverse
+smooth or rough dielectric coat over a Lambertian base, `coatedconductor` the
+same coat over a GGX conductor, and `src/gonzales/transport/layered.mojo` is a
+line-by-line port of PBRT's `LayeredBxDF` for both: the rough
+`DielectricBxDF`, the Trowbridge-Reitz distribution, coat thickness (default
+0.01) with `exp(−thickness/|cos θ|)` attenuation per crossing, and a random
+walk of at most ten interface events. All three integrators use it as one lobe (`LobeKind.layered`) with a real `f` and forward and reverse
 densities, so a coated vertex takes part in every MIS decision.
 
 ### The random walk
@@ -124,6 +133,10 @@ A consequence for comparisons: where sunlight or a point light hits a rough
 coat directly, gonzales is now a few percent darker than PBRT, by design.
 
 ### Radiance compression: the η² factor
+
+This section and the two that follow record what was learned on the analytic
+coat walk that the `LayeredBxDF` port replaced (2026-09-24). The physics and
+the lessons still apply; the numbers are from that time.
 
 A ray crossing from a dense medium (the coat, index of refraction η) into
 air doesn't just lose energy to reflection at the interface — the *solid
@@ -200,7 +213,7 @@ is built to sit in that configuration, and
 (at grazing incidence `F` varies so steeply across the patch that the mean
 of `f` and `f` of the mean angle differ by ~7%). Gonzales matches it to
 0.1% across a 60°→4° view sweep. Reaching for an exact special case beats
-arguing about which renderer to trust.
+arguing about which renderer to trust. (Measured 2026-09-09, before the port.)
 
 That same check settles a standing 4.5% gap against PBRT: PBRT's
 `coateddiffuse` defaults to `thickness 0.01` and attenuates by
@@ -223,9 +236,9 @@ agreement with a structurally different closed-form model.
 
 ### Numerical hygiene in a stochastic recycling loop
 
-Two unrelated numerical-stability techniques recur throughout gonzales
-wherever a value compounds over an unbounded number of Monte Carlo steps —
-worth naming once here rather than re-deriving at each site:
+Two unrelated numerical-stability techniques came out of the pre-port coat
+walk. They apply wherever a value compounds over an unbounded number of Monte
+Carlo steps:
 
 - **Clamp the compounding *result*, not the individual step.** Each single
   operation (a Russian-roulette throughput compensation, one `beta *=
@@ -248,8 +261,10 @@ worth naming once here rather than re-deriving at each site:
 
 ## Mix BSDF
 
-Materials can mix two BSDFs by a scalar weight. This enables partially
-oxidized metal or wet surfaces without dedicated material models.
+Materials can mix two materials by a scalar, possibly textured, amount. At
+each hit one of the two is picked at random with that probability
+(`resolve_mix`). This enables partially oxidized metal or wet surfaces without
+dedicated material models.
 
 ## Hair (Marschner)
 
@@ -258,23 +273,20 @@ Mises–Fisher distribution over the deviation from the perfect-cone
 reflection angle, `bvh.mojo::_hair_Mp`) times an azimuthal term summing the
 R, TT, and TRT light paths (single reflection off the cuticle, and the two
 paths that refract through the fiber once or twice, each attenuated by an
-absorption term `A0`/`A1`/`A2`/`A3` — `_hair_eval_lobes`). Unlike every other
-material in gonzales, hair's NEE weight (`_nee_weight_hair`, `bxdf.mojo`)
-stays RGB-only rather than spectral: converting Marschner's per-path
-absorption to a genuine spectral quantity needs the fiber's `sigma_a`
-threaded through as an absorption coefficient rather than a color, which is
-a separate, larger piece of work than the plain reflectance/illuminant
-upsampling every other material uses (see `docs/02_spectra_and_color.md`) —
-a deliberate scope cut, not an oversight.
+absorption term `A0`/`A1`/`A2`/`A3` — `_hair_eval_lobes`). Hair goes through
+the same BSDF interface as other materials (`HairBSDF`, `bxdf.mojo`). The
+absorption `sigma_a` and the lobes are still computed in RGB; the resulting
+`f` is then upsampled to the path's wavelengths without the [0, 1] clamp used
+for reflectances, because a narrow R or TT lobe peaks far above 1 (see
+`docs/02_spectra_and_color.md`).
 
-Curves can themselves be area lights (`AreaLight_C.kind == 1`, sampled as a
+Curves can themselves be area lights (`AreaLight.kind == 1`, sampled as a
 random point on the tube: a random piece, arc-position, and angle around the
-circle). NEE, BDPT, and SPPM all reach curve lights through the same
-generic `sample_area_light_uniform` codepath mesh lights use, needing no
-curve-specific logic beyond the sampling branch itself — MNEE is the one
+circle). The path tracer's NEE (`integrators/pt/nee.mojo`) and the light paths
+of VCM and SPPM (`sample_area_light_point`) all handle them. MNEE is the
 exception, staying mesh-only since it needs a flat `(dp_du, dp_dv)` tangent
-basis a round tube doesn't have; curve lights behind glass fall back to
-plain shadow-ray NEE.
+basis a round tube doesn't have; curve lights behind glass fall back to plain
+shadow-ray NEE.
 
 ## Measured BRDFs
 
@@ -290,18 +302,13 @@ traps worth knowing if this code is touched again:
   equal-energy illuminant, whose white point doesn't match sRGB's D65
   reference — a flat 0.8 reflectance round-tripped to a visibly tinted
   RGB (0.96, 0.76, 0.73) instead of neutral gray. `bxdf_eval_measured`
-  returns the raw spectral value and lets the caller composite it with the
-  light's actual illuminant spectrum (or a neutral D65 shape, at sample
-  time when no specific light is known yet) before the one-time
-  `spectral_sample_to_rgb` conversion — the same reflectance-then-
-  illuminant discipline every other material follows.
-- **Fall back to the geometric normal, not the shading normal, for the
-  same-hemisphere gate.** At near-edge-on viewing angles on a curved,
-  low-poly mesh, an interpolated shading normal can land on the opposite
-  side of `wo` from the geometric normal even when the geometric normal is
-  correctly face-forwarded — a classic silhouette artifact. Gating
-  `bxdf_eval_measured`'s reflect/transmit test on the shading-normal frame
-  hard-zeroes every light sample at exactly those pixels; `shade_measured`
-  falls back to the geometric normal whenever `dot(shading_normal, wo) <=
-  0`, matching pbrt's own convention that the geometric normal gates which
-  side is valid while the shading normal only shapes the lobe.
+  returns the spectral value at the path's wavelengths, which is multiplied
+  with the light's spectrum in the spectral path state; RGB only appears at
+  the film.
+- **The shading frame decides the side, as in pbrt.** At near-edge-on viewing
+  angles on a curved, low-poly mesh, an interpolated shading normal can tilt
+  past `wo`, which used to hard-zero every light sample at those silhouette
+  pixels. pbrt-v4's `MeasuredBxDF` mirrors `wo`/`wi` into the upper
+  hemisphere of the shading frame, so `shade_measured` flips the shading
+  normal toward the viewer (`face_toward`). An earlier fallback to the
+  geometric normal was removed.

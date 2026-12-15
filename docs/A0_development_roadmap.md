@@ -1,8 +1,10 @@
 # Appendix 1: Development Roadmap
 
-> **Status (2026-06-04): All phases complete.** Gonzales is a pure Mojo renderer
-> — no Swift, no hand-written C++. The roadmap below is preserved as a historical
-> record of how the port progressed.
+> **Status (2026-12-15):** the port to Mojo is finished; Swift is gone. The
+> renderer is written in Mojo, with C/C++ glue for external libraries, the
+> Vulkan viewer, the RT cores and the Hydra delegate. The roadmap below is
+> preserved as a historical record. Steps 7c, 8, 9 and 10 are done too (see the
+> notes at each step); the optional CPU optimizations are not tracked here.
 
 **Design principle:** hardware-agnostic compute kernels. The same Mojo code
 targets CPU SIMD, GPU warps, and future wide-vector architectures (RISC-V V,
@@ -107,7 +109,7 @@ distinct compute dispatch.
 2. **Pure Wavefront (Mojo Redesign)**: Eradicate the Swift driver and use `[PathState_C]` natively, eliminating all translation overhead.
 3. **The Mega-Loop (GPU Only)**: Move the bounce loop entirely into Mojo. The CPU only launches primary rays and awaits final pixel estimates.
 
-**Decision taken:** Option 3 — the entire pipeline is now pure Mojo with no Swift driver. The bounce loop lives in `gpu.mojo` (`mojo_gpu_render_wavefront`) and `rendering.mojo` (`mojo_render_tile_v2`). Swift has been fully removed.
+**Decision taken:** Option 3 — the entire pipeline is now pure Mojo with no Swift driver. The bounce loop lives in `src/gonzales/gpu/pt/driver.mojo` (`gpu_render_wavefront`) and `src/gonzales/cpu/pt.mojo` (`render_tile`). Swift has been fully removed.
 
 ### Step 7: Interactive Viewer ✅ (2026-03-28)
 
@@ -135,10 +137,15 @@ Implement a lightweight, custom denoiser to complement OIDN. This will explore
 techniques like spatial/temporal filtering, A-Trous wavelets, and edge-avoiding
 blur for fast preview scenarios or environments where OIDN is unavailable.
 
+*Done:* an a-trous filter on the GPU, and since 2026-11-24 a U-Net in Mojo
+(the default in batch renders; `--denoiser unet|oidn|atrous`).
+
 ### Step 8: GPU BVH Construction
 
 For dynamic scenes, build the BVH on the GPU using Linear BVH (LBVH) with
 Morton codes. Use a TLAS/BLAS two-level structure for instanced geometry.
+
+*Done, with H-PLOC instead of LBVH* (`src/gonzales/scene/accel/gpu_bvh.mojo`).
 
 ## Phase 4: Ecosystem Integration
 
@@ -155,6 +162,9 @@ OpenUSD (Pixar's Universal Scene Description) integration:
   usdview, NVIDIA Omniverse)
 - **MaterialX support** — USD's material description format
 
+*Done except MaterialX:* USD scenes are read through libusd's Python bindings
+(`usd_reader.mojo`), and there is a Hydra render delegate (`src/hdgonzales/`).
+
 ### Step 10: Blender Integration
 
 Gonzales as a render engine inside Blender, via two paths:
@@ -165,6 +175,8 @@ Gonzales as a render engine inside Blender, via two paths:
 - **Hydra render delegate** — reuses the Hydra delegate from Step 9, plugs
   into Blender's Hydra viewport (see `intern/cycles/hydra/`). More
   future-proof: works in any Hydra-capable application
+
+*Done via Hydra:* `src/hdgonzales/blender/` is a `HydraRenderEngine` add-on.
 
 ## Optional: CPU-Specific Optimizations
 
@@ -217,9 +229,10 @@ C FFI, following the same pattern already used for OIIO and Ptex.
 | ----------------------- | ------- | ---------------------------------------------------------- |
 | **OpenImageIO**         | ✅ Used | Image I/O (EXR, PNG, JPEG) and texture system              |
 | **Ptex**                | ✅ Used | Per-face texture mapping (Disney scenes)                   |
-| **OpenImageDenoise**    | ✅ Used | AI denoiser for noise-free images at low sample counts     |
-| **MaterialX**           | Step 9  | Industry-standard material descriptions (required for USD) |
+| **OpenImageDenoise**    | Optional | Alternative denoiser backend; the default is a U-Net in Mojo |
+| **OpenSubdiv**          | ✅ Used | Subdivision surfaces                                       |
+| **MaterialX**           | Future  | Industry-standard material descriptions                    |
 | **OpenColorIO**         | Future  | Color management (ACES, scene-linear workflows)            |
 | **OpenShadingLanguage** | Future  | Runtime-compiled shaders (used by Cycles, Arnold)          |
-| **OpenVDB**             | Future  | Sparse volumetric data (clouds, smoke, fire)               |
+| **NanoVDB**             | ✅ Used | Sparse volumetric data (clouds, smoke, fire)               |
 | **Alembic**             | Future  | Animation cache format (animated geometry)                 |

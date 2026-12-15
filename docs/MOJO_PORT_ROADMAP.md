@@ -1,5 +1,11 @@
 # Gonzales → Pure Mojo Port Roadmap
 
+> **Status (2026-12-15): finished.** This is a historical plan; the present
+> tense and paths below are those of the time. `Sources/mojoKernel/kernel.mojo`
+> has since been split into `src/gonzales/`. The Phase D items (Ptex, volumetric
+> media, GPU path, Vulkan viewer) exist now, and denoising is no longer the
+> joint-bilateral filter of step 17 (now a U-Net in Mojo, with OIDN optional).
+
 Goal: port the entire gonzales renderer to **pure Mojo** — no Swift, no
 hand-written C++. The current architecture is a strangler-fig in progress:
 Swift is the application shell (CLI → parse → build scene → drive render →
@@ -134,7 +140,7 @@ Mojo can run the whole pipeline behind the ABI.
 - [x] 21b — checkerboard texture (world-space 3D XOR)
 - [x] 21c — imagemap texture via OpenImageIO FFI
 - [x] parallelism — tile dispatch parallelized over all logical cores (~4× on 8-core machine)
-- [ ] 21d — Ptex (FFI)
-- [ ] 22 — volumetric media
-- [ ] 23 — GPU path consolidation
-- [ ] 24 — Vulkan viewer
+- [x] 21d — Ptex (FFI)
+- [x] 22 — volumetric media
+- [x] 23 — GPU path consolidation
+- [x] 24 — Vulkan viewer

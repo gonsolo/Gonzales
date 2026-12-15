@@ -1,20 +1,19 @@
 # Manifold Caustics: Specular Manifold Sampling
 
 A dielectric caustic — light bent by glass or water onto a diffuse
-surface — is invisible to both of the sampling strategies chapter 5's
-dielectric section describes. NEE can't hit it: a shadow ray toward the
-light has probability zero of also landing exactly on the point where a
-specular chain happens to focus. BSDF sampling can't either, for the same
-reason in reverse: a randomly sampled reflection/refraction direction
-essentially never lands back on the light. What's needed is a solver that
-starts from "this shading point and this light" and finds the specular
-path connecting them directly. `shading.mojo`'s `_mnee_walk`/`_mnee_walk2`
-already do this for one or two specular vertices (MNEE — Manifold
-Next-Event Estimation). `sms.mojo` generalizes it to an arbitrary-length
-chain, and adds what a fixed 1-/2-vertex solve never needed: curved
-casters and an unbiased correction for multiple solutions. All code
-snippets below are current source, verified against `src/gonzales/transport/sms.mojo`
-while writing this chapter — not transcribed from development notes.
+surface — is invisible to both of the sampling strategies of chapter 7's
+path tracer. NEE can't hit it: a shadow ray toward the light has probability
+zero of also landing exactly on the point where a specular chain happens to
+focus. BSDF sampling does poorly for the same reason in reverse: a randomly
+sampled reflection/refraction direction rarely (for a point light, never)
+lands back on the light. What's needed is a solver that starts from "this
+shading point and this light" and finds the specular path connecting them
+directly. `transport/manifold.mojo`'s `_mnee_walk`/`_mnee_walk2` do this for
+one or two specular vertices (MNEE — Manifold Next-Event Estimation).
+`transport/sms.mojo` generalizes it to an arbitrary-length chain and adds
+curved casters; `transport/glossy_sms.mojo` starts such chains from glossy
+vertices. MNEE runs in the path tracer and VCM wherever the scene has smooth
+glass.
 
 ## The manifold walk
 
@@ -41,9 +40,9 @@ coupling matrices (themselves ported from Cycles' `mnee.h`) are exactly
 the n=1/n=2 special cases of this same system, and `sms_walk(n=2)` was
 verified to reduce to `_mnee_walk2`'s formulas by hand and confirmed
 bit-for-bit on a synthetic two-glass-pane case — a genuine generalization,
-not a rewrite, of code chapter 5 already describes. The two fast paths
-stay in `shading.mojo` untouched for n≤2; only chains of three or more
-specular vertices dispatch into `sms_walk`.
+not a rewrite. The two fast paths stay in `manifold.mojo` for flat casters
+with n≤2; chains of three or more specular vertices, and curved casters
+(analytic spheres and smooth meshes), dispatch into `sms_walk`.
 
 gonzales's own scenes default to the same **half-vector** formulation
 MNEE uses. `sms.mojo` also carries a second, independent formulation —
@@ -54,8 +53,8 @@ scene used to validate this code (`sphere_sms.xml`, from Zeltner et al.
 2020's own paper) sets `caustics_halfvector_constraints = false` and
 selects this formulation. The two give different roots, basins, and
 Jacobians for the same geometry; they are not interchangeable, and a
-curved single-vertex chain specifically uses the angle-difference form to
-match the reference.
+chain with a single curved refracting vertex specifically uses the
+angle-difference form to match the reference.
 
 ## Curved casters: reprojection is the hard part
 
@@ -110,14 +109,24 @@ both BVH walks as optional trailing parameters (dangling/zero defaults, so
 every pre-existing caller is unaffected unless it opts in), wired at all
 17 call sites that needed it.
 
-## The Bernoulli-trial estimator
+## One solve per seed, and the Bernoulli-trial estimator
 
 For a flat single-triangle refraction — MNEE's own scope — the manifold
 solution given a probe is essentially unique, so one deterministic Newton
-solve is enough. That stops being true for a chain of three or more
-specular vertices, or any normal-mapped caster: a single seed's solve is
-not guaranteed to be the *only* solution contributing along that light
-direction. `sms_solve_bernoulli` (Zeltner et al. 2020) handles this
+solve is enough. That stops being true for longer chains, curved casters
+or normal-mapped ones: a single seed's solve is not guaranteed to be the
+*only* solution contributing along that light direction.
+
+The area-light MNEE used by the path tracer and VCM nevertheless does one
+deterministic solve from the straight probe, and lets MIS cover the rest.
+The solve gives MNEE a density (light area pdf over the generalized geometry
+term), and zero density for every path it does not reproduce. When a BSDF ray
+reaches an emitter, `_mnee_bsdf_weight` repeats the solve for that light
+point: if it arrives at the same chain, the two strategies share the path by
+the power heuristic; otherwise (another root, another topology, no root) the
+path belongs to BSDF sampling alone (Hanika et al. 2015, Algorithm 2).
+
+`sms_solve_bernoulli` (Zeltner et al. 2020) instead handles multiple roots
 without a separate probability estimate: solve once from a jittered seed
 to fix a primary solution `X*`, then draw fresh seeds and count trials
 until one reconverges to `X*`. The trial count `T` is itself an unbiased
@@ -125,12 +134,19 @@ estimator of `1/q` where `q` is the probability a random seed finds that
 root (`E[T] = 1/q` for a geometric distribution) — no separate division
 step needed. Two seeds count as the *same* root when the directions from
 the shading point agree to within `cos ≈ 1 − 1e-5` (comparing directions,
-not positions, matters: `sms_walk`'s own Newton stop tolerance is looser
-than that, so two seeds in the same basin can land measurably apart in
-position without being different roots). The trial count is capped at
+not positions, matters: two seeds in the same basin can land measurably apart
+in position without being different roots). The trial count is capped at
 `SMS_BERNOULLI_MAX_TRIALS = 512`; truncation biases the result *darker*,
 never brighter, so the cap is a cost/darkness trade-off, not a
-correctness switch.
+correctness switch. The renderer no longer calls this function (only its
+unit test does).
+
+The same reciprocal estimate lives on in **glossy SMS**: from a glossy
+vertex, a seed direction (a lobe sample, or the straight line to the light) is
+traced through smooth dielectrics that may reflect or refract, solved to end
+on the light point, and re-seeded until the root is found again, with at most
+2048 trials (`GLOSSY_SMS_MAX_TRIALS`). It is MIS-weighted against sampling the
+lobe, and runs in the path tracer, VCM and SPPM.
 
 ## Six real bugs, one measured end to end
 
@@ -193,6 +209,10 @@ were found and fixed, in order:
    entire firefly source, which is why nothing inside the estimator
    itself had ever visibly changed the noise level while it was present.
 
+Fixes 5 and 6 have since been superseded: the suppression (and the
+`sms_covered` flag) was replaced on 2026-10-26 by the MIS weight described
+above.
+
 Every other SMS ingredient checked out fine along the way and stayed
 untouched: Snell's law held to a median residual of 0.0000 at every trial
 count, Fresnel behaved correctly toward grazing angles, the light-side
@@ -221,8 +241,8 @@ refraction.
 
 **Validation tooling**: `Tools/sms_mitsuba_ref.mojo` is a self-contained
 clean-room transcription of the reference single-scatter estimator plus a
-minimal path tracer sharing nothing with gonzales's renderer but `Vec3f`
-and the OIIO bridge — it reproduces the published reference render to
+minimal path tracer sharing only vector math and the RNG with gonzales's
+renderer — it reproduces the published reference render to
 within a few percent and is the tool used above to isolate the Jacobian
 bug via per-factor comparison. **Measurement discipline that mattered**:
 always pass `--seed N` — without it two runs of the same scene differ in

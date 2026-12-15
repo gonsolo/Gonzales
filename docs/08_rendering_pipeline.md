@@ -2,77 +2,86 @@
 
 This chapter describes how gonzales turns a scene description file into a
 final image. Two pipelines exist — GPU wavefront and CPU tile-based — both
-driven by the same `pipeline.mojo` entry points.
+driven by `app/pipeline.mojo`. This chapter follows the path tracer.
 
 ## Scene Parsing
 
-Gonzales reads PBRT-v4 format scene files. The parser (`parsing.mojo`,
-~2,000 lines) is a hand-written recursive descent parser that handles the
-full PBRT-v4 syntax: transforms, shapes, materials, textures, lights,
-cameras, and film settings. It builds C-ABI-compatible structs that are
-passed directly to the render kernels without an intermediate object graph.
+Gonzales reads PBRT-v4 format scene files (and Mitsuba XML and USD). The PBRT
+parser (`scene/description/pbrt_parser.mojo`, ~5,000 lines, with the tokenizer
+in `lexer.mojo`) is hand-written and handles transforms, shapes, materials,
+textures, media, lights, cameras and film settings. It fills flat structs
+(`ParsedScene_Mojo`) that the render kernels use without an intermediate object
+graph.
 
 ## GPU Wavefront Pipeline
 
 The GPU path processes all in-flight paths at the same bounce depth in
-parallel. Each frame:
+parallel (`gpu_render_wavefront` in `gpu/pt/driver.mojo`):
 
-1. **Generate** primary rays for all `n_pixels × spp` paths into `path_buf`
-2. **Repeat** for each bounce up to `maxDepth`:
-   - `traverse_gpu`: BVH traversal for all active paths
-   - `shade_nee_core[use_gpu=True]`: shading, NEE, next-ray generation
+1. **Generate** primary rays for `n_pixels × batch` paths into `path_buf`
+2. **Repeat** for each bounce:
+   - `traverse_paths_gpu` (or a hardware ray-tracing backend): closest hits
+   - medium sampling and the subsurface walk, where the scene has them
+   - `shade_nee_preamble_gpu`, then one shading kernel per material kind
+     (`shade_diffuse_gpu`, `shade_conductor_gpu`, …): shading, NEE, next ray
 3. **Accumulate** path estimates into `film_buf` and `albedo_film_buf`
 
-The wavefront batch size is `WAVEFRONT_BATCH = 8`, meaning 8 samples are
-processed together per bounce loop iteration. This amortizes kernel launch
-overhead and keeps the GPU busy across all SPP.
+The batch size is `WAVEFRONT_BATCH` (default 8, `-D WAVEFRONT_BATCH=n` at
+build time): that many samples per pixel are in flight together. This amortizes
+kernel launch overhead and keeps the GPU busy across all SPP.
 
-After rendering, `mojo_gpu_atrous_denoise` runs the denoiser entirely on GPU:
+After rendering, `gpu_atrous_denoise` (`gpu/denoise.mojo`) runs on the GPU:
 
 1. `normalize_beauty_albedo_gpu` — divide by sample count, apply ISO scale
-2. `estimate_variance_gpu` — 3×3 spatial luminance variance per pixel
-3. `atrous_filter_gpu × n_passes` — variance-adaptive à-trous wavelet filter
-   (Dammertz 2010), 5 passes with step sizes 1, 2, 4, 8, 16
-4. Download the denoised result to host
+2. `firefly_clamp_gpu` — clamp isolated bright pixels
+3. `estimate_variance_gpu` — luminance variance per pixel
+4. `atrous_filter_gpu × n_passes` — variance-adaptive à-trous wavelet filter
+   (Dammertz 2010), up to 5 passes with step sizes 1, 2, 4, 8, 16
+5. `temporal_accumulate_gpu` — blend with the reprojected previous frame
+6. Download the result to host
+
+In batch renders the à-trous result is then replaced by the learned denoiser
+(`integrators/denoiser.mojo`): a U-Net ported to Mojo, run on the GPU with
+weights trained on gonzales renders. `--denoiser oidn` runs the same weights
+through the OIDN library, `--denoiser atrous` keeps the wavelet result, and so
+does a missing weights file.
 
 ## CPU Tile-Based Pipeline
 
-The CPU path divides the image into 32×32 tiles and renders each tile as
-an independent unit of work. Mojo's `parallelize` distributes tiles across
-all available CPU cores:
+The CPU path (`cpu/pt.mojo`) divides the image into tiles (8×8 in batch
+renders) and renders each as an independent unit of work. One worker per core
+takes the next free tile from a shared atomic counter:
 
 ```mojo
-@parameter
-fn render_one(tile_idx: Int):
-    mojo_render_tile_v2(raster_to_camera, camera_to_world,
-                        Int32(tx), Int32(ty), tx_max, ty_max,
-                        sampler_params, scene, tile_buf, max_depth)
-    # copy tile_buf → results at global pixel coordinates
+def tile_worker(_worker_idx: Int) {imm}:
+    while True:
+        var idx = Int(Atomic.fetch_add(next_tile, Int32(1)))
+        if idx >= n_tiles:
+            break
+        render_one(idx)
 
-parallelize[render_one](n_tiles)
+parallelize(tile_worker, min(num_performance_cores(), n_tiles))
 ```
 
-After all tiles complete, `mojo_normalize_film` applies ISO scaling and
-`mojo_denoise` runs the joint bilateral denoiser (guided by first-bounce
-albedo). Both share data via flat `UnsafePointer[Float32]` buffers with
-no heap boxing.
+After all tiles complete, `normalize_film` applies ISO scaling and `denoise`
+(`integrators/postprocess.mojo`) runs the same à-trous filter as the GPU, guided
+by albedo, normals and depth. The buffers are flat `Float32` arrays.
 
 ## Film and Image Output
 
-Each tile produces one `TileResult_C` per pixel containing the accumulated
+Each tile produces one `TileResult` per pixel containing the accumulated
 radiance estimate, albedo, and filter weight. The film normalizes these
 by dividing by the filter weight, applies the ISO scale, and optionally
 clamps to a maximum component value.
 
-Image output uses OpenImageIO via Mojo's C FFI:
+Image output goes through OpenImageIO, called over Mojo's C FFI
+(`external_call["write_image_channels", ...]`).
 
-```mojo
-external_call["OIIO_write_image", Int32](
-    beauty_ptr, fw, fh, filename_ptr, ...)
-```
-
-This writes EXR files with full HDR precision. The albedo AOV is written
-as a separate `albedo.exr` for use with external denoisers.
+Every integrator ends in `write_render_outputs` (`integrators/outputs.mojo`).
+The film file holds the image with albedo, normal and depth layers, as a
+pbrt-v4 `GBufferFilm` does. The same buffers are also written next to it as
+`<name>.albedo.exr`, `.normal.exr`, `.depth.exr`, and `.noisy.exr` (the image
+before denoising) if the denoiser ran.
 
 ## Checkpoint and Resume
 
@@ -130,30 +139,32 @@ sample); a resumed render differs from a straight one by the same amount.
 
 ## Interactive Viewer
 
-The interactive path (`mojo_render_interactive`) renders one sample per
-frame and accumulates with an exponential moving average. The GPU branch
-calls `mojo_gpu_atrous_denoise` with a pass count ramped by frame count
-(1 pass immediately after camera movement, up to 5 passes at steady state)
-to prevent the large effective radius of the full 5-pass filter from
-darkening the image on the first noisy frame after a camera move.
+The interactive path (`render_interactive`) renders one sample per frame and
+accumulates while the camera is still: the CPU keeps a running mean, the GPU
+adds into the film buffer. The GPU branch calls `gpu_atrous_denoise` with all 5
+passes, and its temporal accumulation reprojects the previous frame through the
+previous camera. The learned denoiser is not used here.
 
-Camera input comes from a Vulkan viewer (`viewer.mojo` → `libvulkanviewer.so`),
-which writes a `CameraState` struct that `pipeline.mojo` polls each frame.
+Camera input comes from a Vulkan viewer (`app/viewer.mojo` →
+`libvulkanviewer.so`), which fills a `CameraState` struct that `pipeline.mojo`
+polls each frame.
 
 ## Putting It All Together
 
 ```
 Parse .pbrt → upload scene to GPU (or keep on CPU)
      ↓
-GPU: wavefront bounce loop (WAVEFRONT_BATCH × maxDepth kernels per SPP batch)
-CPU: parallelize over 32×32 tiles
+GPU: wavefront bounce loop (WAVEFRONT_BATCH samples per pixel in flight)
+CPU: a worker per core takes tiles from a queue
      ↓
-GPU: à-trous wavelet denoise (normalize → variance → 5 filter passes)
-CPU: bilateral denoise (joint, albedo-guided, radius 7)
+GPU/CPU: à-trous wavelet denoise (normalize → variance → 5 filter passes)
      ↓
-Write beauty.exr + albedo.exr via OpenImageIO
+Batch renders: learned U-Net denoiser
+     ↓
+Write the film file and its sidecars via OpenImageIO
 ```
 
-For the Cornell Box (512×512, 64 spp), this takes ~1.1 s on a 24-core CPU
+As measured in June 2026 (before spectral rendering and later changes): for the
+Cornell Box (512×512, 64 spp), ~1.1 s on a 24-core CPU
 or ~0.6 s on an RTX 3060. For the Bitterli bathroom (1024×1024, 64 spp),
 ~30 s CPU or ~3.2 s GPU render time.

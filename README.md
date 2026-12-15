@@ -10,7 +10,7 @@ A spectral Monte Carlo renderer written in **Mojo**, designed
 for high-end light transport simulation. Gonzales renders complex scenes —
 including Disney's Moana Island, all 32 Bitterli benchmark scenes and a 65-scene
 pbrt/Bitterli corpus — with path tracing, SPPM, BDPT and VCM on the CPU and on
-NVIDIA and Intel GPUs, plus an à-trous wavelet denoiser.
+NVIDIA and Intel GPUs, plus its own learned and à-trous wavelet denoisers.
 
 📖 Read the [Gonzales Book](https://gonsolo.github.io/gonzales/) for detailed
 documentation with annotated source code.
@@ -37,25 +37,27 @@ denoiser.*
 
 ## Architecture
 
-The renderer is written entirely in **Mojo** (~54,600 lines in `src/gonzales/`, plus
-~12,700 lines of unit tests) and organized into focused groups of modules:
+The renderer is written in **Mojo** (~74,800 lines in `src/gonzales/`, plus
+~14,900 lines of unit tests; recounted 2026-12-15), organized into layers
+(see [`src/gonzales/README.md`](src/gonzales/README.md)):
 
 | Group | Lines | Responsibility |
 |-------|------:|---------------|
-| Shading and BxDFs | 12,700 | Diffuse, coated (pbrt's LayeredBxDF), conductor, dielectric, hair, measured, BSSRDF; spectral upsampling and sensors |
-| Path tracer | 9,900 | CPU per-tile wavefront and GPU wavefront kernels, Z-Sobol sampler, film and outputs |
-| Scene parsing | 9,400 | pbrt-v4 and Mitsuba parsers, PLY loader (threaded prefetch), materials, lights |
-| BDPT / VCM | 6,900 | Bidirectional path tracing and vertex connection and merging (CPU and GPU) |
-| Acceleration | 4,600 | SAH BVH2 (GPU) and BVH4 (CPU), instancing, native curve primitives |
-| SPPM | 3,700 | Stochastic progressive photon mapping (CPU and GPU) |
-| ReSTIR and guiding | 1,900 | Reservoir resampling (DI, GI, volumes, SMS) and path guiding |
-| MNEE / SMS | 1,800 | Manifold next-event estimation and specular manifold sampling for glass caustics |
-| Media | 1,800 | Homogeneous, uniform-grid, NanoVDB and cloud media |
-| Denoising | 650 | GPU à-trous and CPU joint bilateral denoisers |
-| Vulkan RT, RT cores, viewer | 460 | Second GPU backend, `--rt-hardware`, interactive viewer |
+| Scene description | 11,000 | pbrt-v4, Mitsuba and USD front ends, scene building and caches |
+| GPU | 9,600 | Wavefront kernels and drivers for PT, SPPM and VCM; à-trous denoiser |
+| Light transport | 9,100 | BxDFs (including pbrt's LayeredBxDF, hair, measured), MNEE / SMS, subsurface walks, path guiding, texturing |
+| Acceleration | 7,400 | BVHs, instancing, curves, ray-tracing backends and own RT-core builders |
+| Application | 6,200 | Command line, render pipeline, viewer |
+| Path tracer | 6,100 | Path step, next-event estimation and ReSTIR |
+| Appearance | 5,700 | Materials, textures, media (NanoVDB, clouds), lights |
+| Shapes | 5,700 | Primitives, curves, displacement, motion, PLY loader |
+| Core | 4,900 | Math, spectra, Z-Sobol sampler |
+| VCM | 3,800 | Vertex connection and merging |
+| SPPM and estimators | 2,900 | Stochastic progressive photon mapping, photon stores |
+| CPU, film and outputs | 2,300 | CPU drivers, film, output files, U-Net denoiser |
 
-External C/C++ libraries (OpenImageIO, Ptex, Vulkan) are called via Mojo's
-C FFI — not reimplemented.
+External C/C++ libraries (OpenImageIO, Ptex, OpenSubdiv, NanoVDB, Vulkan) are
+called via Mojo's C FFI — not reimplemented.
 
 ## Key Features
 
@@ -67,13 +69,14 @@ C FFI — not reimplemented.
 - **Veach-style MIS** — Power heuristic balancing NEE and BSDF sampling; Russian roulette
 - **Full material set** — Coated diffuse/conductor, rough and smooth dielectrics, hair, subsurface, measured BRDFs, alpha cutouts, bump and normal maps, Ptex
 - **Volumes** — Heterogeneous media, NanoVDB, clouds, chromatic media
-- **Scene formats** — PBRT-v4 (including object instancing and curves) and Mitsuba
-- **Denoising** — Variance-adaptive à-trous GPU denoiser (Dammertz 2010) with albedo and normal guides
+- **Geometry** — Object instancing, curves, motion blur, tessellation-free displacement
+- **Scene formats** — PBRT-v4 (including object instancing and curves), Mitsuba and USD; a Hydra render delegate for usdview and Blender (`make hydra`)
+- **Denoising** — A U-Net written in Mojo with our own weights (default for batch renders), and a variance-adaptive à-trous denoiser (Dammertz 2010), both with albedo and normal guides
 - **Interactive viewer** — Vulkan viewer with progressive refinement
 
 ## Testing
 
-`make unittest` runs ~60 unit-test files concurrently; `make smoketest` runs an
+`make unittest` checks the layer order and runs ~80 unit-test files concurrently; `make smoketest` runs an
 integrator × feature matrix, and `make analytictest` checks renders against closed-form
 furnace and plane solutions.
 
@@ -109,7 +112,7 @@ tutorial path tracer has no textures and only approximate materials.
 
 | Project | Lines (own code) |
 |---|---|
-| **Gonzales** | **~66,800** (Mojo, C/C++ and CUDA under `src/`) |
+| **Gonzales** | **~85,800** (Mojo, C/C++ and CUDA under `src/`, without generated files; 2026-12-15) |
 | pbrt-v4 | ~84,000 (excluding bundled data tables and third-party libs) |
 | Embree kernel | ~96,000 (BVH/traversal only, no rendering) |
 
@@ -121,10 +124,15 @@ tutorial path tracer has no textures and only approximate materials.
 | [OpenImageIO](https://github.com/AcademySoftwareFoundation/OpenImageIO) | EXR/HDR image I/O | `yay openimageio` |
 | [Ptex](https://github.com/wdas/ptex) | Per-face texture mapping (Disney) | `yay ptex` |
 | [Vulkan](https://vulkan.lunarg.com/) | Interactive viewer | `yay vulkan-icd-loader` |
+| [GLFW](https://www.glfw.org/) | Viewer window | `yay glfw` |
+| [OpenSubdiv](https://github.com/PixarAnimationStudios/OpenSubdiv) | Subdivision surfaces | `yay opensubdiv` |
 | [Loupe](https://gitlab.gnome.org/GNOME/loupe) | EXR image viewer (for `make view_release`) | `yay loupe` |
 
-For GPU rendering, set `--target-accelerator` to match your GPU's compute
-capability (e.g. `sm_86` for RTX 3060, `sm_89` for RTX 4090).
+For GPU rendering, set `--target-accelerator` (`MOJO_BUILD_FLAGS` in the
+Makefile) to match your GPU's compute capability (e.g. `sm_86` for RTX 3060,
+`sm_89` for RTX 4090). On a machine with an Intel Arc GPU and no NVIDIA driver
+the Makefile selects `intel:xe2`; this needs a Mojo built from source with the
+Level Zero plugin (`HAL_ROOT`), as released Mojo has no Intel target.
 
 ## Installation
 

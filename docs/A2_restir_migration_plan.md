@@ -12,6 +12,17 @@ disabled); Phase 8.1's MIS-weight recovery derived and machine-checked
 (`restir_bdpt.mojo`, `Tests/unit/integrators/vcm/test_restir_bdpt_mis.mojo`) with the rest
 of Phase 8 not started; Phases 9-10 open research.**
 
+**Update 2026-12-15:** the files have been reorganised since this plan was
+written. `bdpt.mojo` is now `integrators/vcm/`, `paths/vcm/`, `cpu/vcm.mojo`
+and `gpu/vcm/`; `gpu.mojo` is `gpu/pt/` and `gpu/scene.mojo`; `restir_vol`,
+`restir_sms` and the path tracer's NEE and MNEE code are in `integrators/pt/`
+(`nee.mojo`, `volume_path.mojo`); the manifold walks are in
+`transport/manifold.mojo`; `restir_bdpt.mojo` is `integrators/vcm/restir.mojo`;
+`pipeline.mojo` is `app/pipeline.mojo`; `sppm.mojo` is `integrators/sppm/`,
+`cpu/sppm.mojo` and `gpu/sppm/`. All paths are under `src/gonzales/`. Line
+numbers and file names in the dated text below are those of their date. The
+measurements and gate results were not re-run for this update.
+
 **Neither SPPM nor VCM has been retired, and completing Phases 7 and 8 does
 not by itself permit it** — those are separate coverage decisions, written
 as explicit gates in §4a. Read that before concluding a phase's completion
@@ -31,6 +42,11 @@ Theory (MIS, RIS/GRIS, shift mappings, VCM's weight derivation, the
 ---
 
 ## 1. Starting point
+
+*The code as it was when the plan was written (2026-07-27). Since then: motion
+blur and a temporal denoiser exist (fact 1); deferred shadow rays are in use
+(fact 4); SMS exists (`transport/sms.mojo`, fact 5); the aux buffers have world
+position and material ID (fact 6).*
 
 | Component | File | Lines | State |
 |---|---|---|---|
@@ -676,6 +692,9 @@ works as a test case, but `disney-cloud`-class scenes cannot be used to
 exercise it until VDB lands. Consider pulling VDB earlier than its priority
 suggests if Phase 7 is to be properly validated.
 
+*Update 2026-12-15:* NanoVDB grids are supported now
+(`scene/appearance/nanovdb.mojo`), so this gate is lifted.
+
 **Implemented (2026-09-08):** the RIS candidate side is done and wired into
 the GPU wavefront medium sampler -- `restir_vol.mojo` (`VolReservoir`
 payload, `vol_target_pdf`, `VOL_RIS_CANDIDATES = 8`) and its call site in
@@ -1069,7 +1088,8 @@ candidates compete, so technique selection emerges from resampling weights.
 
 - **9.1** Derive SMS's density in **area-measure units**, the way VCM
   expresses its merge kernel as `η_vcm = π r² N` — already implemented
-  correctly at `bdpt.mojo:5352` and the working template.
+  correctly (`eta_vcm` in `cpu/vcm.mojo` and `gpu/vcm/driver.mojo`) and the
+  working template.
 - **9.2** Handle SMS's density being a **random variable**, not a fixed
   formula. Naive substitution into a balance-heuristic weight biases the
   result. **Checked 2026-07-28, neither published toolkit solves this**
@@ -1316,7 +1336,7 @@ supports this.
   new piece (the Bernoulli estimator).
 - **Phases 6-8** implement very recent papers (2025-2026); verify primary
   sources before coding.
-- **Phases 9-10 are open research.** Phase 9 is plausibly publishable.
+- **Phases 9-10 are open research.**
 - **Largest project risk:** attempting Phase 8 before Phase 4 has proven
   the reservoir infrastructure. VCM works today and is reference-verified;
   replacing it is the one step that can make the renderer worse.

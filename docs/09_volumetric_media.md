@@ -5,26 +5,26 @@ scatters and is absorbed continuously as it travels through a volume. This
 chapter covers gonzales's participating-media system: how it represents a
 medium's density, how it samples a free-flight distance through one, and a
 family of real bugs the volumetric NEE and bidirectional-connection paths
-went through before they matched a reference. All code lives in
-`gpu.mojo` (`_sample_medium_core`, shared verbatim by the CPU tile loop and
-the GPU kernel), `sppm.mojo`/`bdpt.mojo` (their own simpler
-`sample_homogeneous_free_flight`), and `nanovdb.mojo`.
+went through before they matched a reference. The media code lives in
+`scene/appearance/media.mojo` (free flight and transmittance) and
+`nanovdb.mojo`; `transport/medium.mojo` wraps a medium as `MediumView` for
+VCM and SPPM; the path tracer's volume step is `_sample_medium_core`
+(`integrators/pt/volume_path.mojo`), shared by the CPU tile loop and the GPU
+kernel.
 
 ## Three representations, plus one that compiles down to the second
 
-| Medium | Density | Path tracer | BDPT/VCM, SPPM |
-|---|---|---|---|
-| `homogeneous` | constant | closed-form transmittance | closed-form transmittance |
-| `uniformgrid` | dense `nx*ny*nz` float array | delta tracking | not supported |
-| `nanovdb` | sparse `.nvdb` grid | delta tracking, point-sampled or trilinear | not supported |
-| `cloud` | procedural Perlin noise, **baked to `uniformgrid`** | delta tracking | not supported |
+| Medium | Density | Free flight (PT, VCM, SPPM) |
+|---|---|---|
+| `homogeneous` | constant | closed form |
+| `uniformgrid` | dense `nx*ny*nz` float array | delta tracking |
+| `nanovdb` | sparse `.nvdb` grid | delta tracking, point-sampled or trilinear |
+| `cloud` | procedural Perlin noise, **baked to `uniformgrid`** | delta tracking |
 
-The asymmetry is deliberate, not an oversight: BDPT/VCM and SPPM only ever
-exercise homogeneous media (glass-of-water and volumetric-caustic scenes)
-today, so they keep their own smaller `sample_homogeneous_free_flight`
-rather than sharing the path tracer's richer, heterogeneous-capable
-`_sample_medium_core`. Extending them to `uniformgrid`/`nanovdb` is future
-work, not a known bug.
+All integrators draw their free flights through one entry point,
+`sample_free_flight`. Until autumn 2026 BDPT/VCM and SPPM handled only
+homogeneous media and rendered every density field as uniform fog. The phase
+function is Henyey-Greenstein with the medium's `g` in all three.
 
 ### `cloud`: baked, not live
 
@@ -35,9 +35,9 @@ whatever points the ray marcher happens to visit. `noise.mojo` ports that
 `Density` function line-for-line from real pbrt source (permutation table
 included, transcribed via script, not retyped), but gonzales does **not**
 evaluate it live during rendering. `handle_named_medium`'s `is_cloud`
-branch (`pbrt_parser.mojo`) instead **bakes it once, at parse time**, into
-an ordinary `uniformgrid` density array (`CLOUD_BAKE_RES`^3 = 160^3, approx.
-4.1M samples, evaluated at voxel centers over the medium's `[p0,p1]` bounds)
+branch (`scene/description/pbrt_parser.mojo`) instead **bakes it once, at parse time**, into
+an ordinary `uniformgrid` density array (`CLOUD_BAKE_RES`^3 = 320^3, approx.
+32.8M samples, evaluated at voxel centers over the medium's `[p0,p1]` bounds)
 and hands it to the exact same `elif is_grid:` code path that reads a
 scene-authored `uniformgrid`. Every downstream consumer -- delta tracking,
 local majorants, GPU upload, NEE ratio tracking -- needs zero changes,
@@ -45,8 +45,9 @@ because none of them know or care how a dense grid's values were produced.
 
 The trade: a fixed bake resolution instead of infinite-resolution live
 noise. `CLOUD_BAKE_RES` is sized against the finest octave's own spatial
-frequency (`frequency * 1.99^4`, approx. 78 cycles across the unit box at the
-scene corpus's default `frequency=5`) so it oversamples the octaves that
+frequency (`frequency * 1.99^4` cycles per world unit, approx. 156 cycles
+across `clouds.pbrt`'s bounding sphere of diameter 2 at the default
+`frequency=5`) so it oversamples the octaves that
 carry most of the noise sum's energy; the very finest octave (1/16th the
 first octave's amplitude) softens slightly rather than aliasing. Verified
 by rendering `clouds.pbrt` against a real pbrt-v4 build: the resulting
@@ -73,22 +74,24 @@ weight by `1 - sigma_t(x)/sigma_maj` instead of stochastically
 accepting/rejecting, giving a continuous, unbiased transmittance estimate
 with no need to know whether the ray actually left the medium.
 
-### Sampling one channel, weighting the rest
+### Chromatic extinction: hero lanes
 
-A medium's `sigma_a`/`sigma_s` are three authored RGB numbers, and the
-free-flight distance is drawn from a single channel's exponential — red's.
-That channel's transmittance is then already carried by the sampling
-probability itself, so what survives as a weight is only each *other*
-channel's ratio to it. Two branches, two weights:
+A medium's `sigma_a`/`sigma_s` are authored as RGB and upsampled to the 4
+hero wavelengths a path carries. The free-flight distance is drawn from the
+uniform mixture of the 4 lanes' exponentials, so every lane's weight is its
+own `f / pdf` against that mixture, bounded by the lane count
+(`sample_homogeneous_free_flight`, `spectral_free_flight_weight`). All
+weights are exactly 1 for a grey medium — which is the invariant to reach for
+when touching this code, since it means grey renders must not move at all.
+
+Earlier versions drew the distance from red's exponential alone and weighted
+the other channels by their ratio to it (still the fallback without a
+spectral table):
 
 - **pass-through** (`t >= t_surf`): `exp(-(sigma_c - sigma_r) * t_surf)`
 - **collision** (`t < t_surf`): `exp(-(sigma_c - sigma_r) * t) * sigma_c/sigma_r`,
   the second factor because the albedo applied at the vertex is already
   per-channel `sigma_s_c/sigma_t_c`
-
-Both are exactly 1 on red, and exactly 1 on *every* channel for a grey
-medium — which is the invariant to reach for when touching this code, since
-it means grey renders must not move at all.
 
 Getting either wrong is expensive and quiet. Returning the raw
 Beer-Lambert factor rather than the ratio double-counts the sampled
@@ -135,7 +138,8 @@ so a chromatic grid rendered as if each lane had red's sigma_t. On
 The remaining grid/homogeneous difference in blue is the homogeneous NEE:
 it attenuates the light's RGB by an RGB Beer-Lambert before upsampling,
 where the grid's shadow ray is spectral. Made spectral, the homogeneous
-medium reads 0.987/0.997/0.993, the grid's numbers.
+medium reads 0.987/0.997/0.993, the grid's numbers, and since 2026-11-10 the
+homogeneous volume NEE does attenuate per lane.
 
 VCM and SPPM take the same weight through `spectral_free_flight_weight`
 (VCM grid 0.988/0.995/1.000, 4^3 grid 0.984/0.997/1.038). A grey grid read
@@ -156,6 +160,14 @@ path tracer, CPU+GPU shared) — and every bug in this section (the 6.1x
 double-count, the missing collision weight, the upsample-then-exponentiate
 ordering) had to be found and fixed in some subset of the three
 independently, because there was no single function to fix once.
+
+The names and files in the rest of this section are those of 2026-09-10.
+Since then `geometry.mojo`'s medium code has moved to
+`scene/appearance/media.mojo`, `gpu.mojo`'s volume step to
+`integrators/pt/volume_path.mojo`, the free flight has become the hero-lane
+sampler above (also for density fields), the path tracer's absorption coin is
+played on the lane-mean albedo rather than red's, and `_visible_transmittance`
+(`paths/vcm/nee.mojo`) ratio-tracks grid media.
 
 Consolidating them turned out to be a **partial**, not total, unification —
 the honest outcome the three call sites' actual needs called for:
@@ -214,9 +226,7 @@ the pre-refactor binary) of every scene in the volumetric/SSS/caustic test
 corpus, all backends (`cpu-pt`/`cpu-vcm`/`cpu-sppm`/`gpu-pt`/`gpu-vcm`/
 `gpu-sppm`): every comparison came back byte-identical or within float32
 ULP noise (worst case ~1e-5 relative, from FP reassociation across the new
-function-call boundary — not a systematic shift). See
-`project_elegance_backlog_2026_09_10` memory, item 1, for the full
-before/after table.
+function-call boundary — not a systematic shift).
 
 ### Local majorants: 6.7x
 
@@ -274,7 +284,7 @@ competing NEE sample was actually taken. With an emitter close to the
 interface, the two distances imply wildly different light pdfs, and both
 the NEE and the emitter-hit strategy ended up taking a weight near 1 —
 summing instead of partitioning one unit of weight, and reading 1.80x
-pbrt. The fix (`PathState_C.mis_null_dist`, `a9ba7df1`) accumulates
+pbrt. The fix (`PathState.mis_null_dist`, `a9ba7df1`) accumulates
 distance crossed through null interfaces since the last real scatter; the
 emitter-hit weight adds it back onto `t_hit` before computing a pdf, and
 it resets to zero at every real scattering event. This is not actually a
@@ -304,6 +314,12 @@ family of bugs, all rooted in one fact: **volume vertices have no
 surface pdf that a phase function doesn't have in the same form), so any
 code path that implicitly relied on those weights to avoid double-counting
 volume vertices needed its own explicit handling instead.
+
+Status: this is the state before 2026-09-29. Volume vertices now carry the
+same `dVCM`/`dVC`/`dVM` recursion with no cosine (`paths/vcm/mis.mojo`,
+`Scenes/vcm_volume_mis_derivation.py`), and they are weighted in both
+connections and merges (merging uses a ball kernel). The history below is
+kept for the failure shapes.
 
 - **Albedo double-counted.** A stored volume light-vertex-cache (LVC)
   entry baked its own albedo into `v.beta`, but the connection code's
@@ -344,12 +360,9 @@ volume vertices needed its own explicit handling instead.
 
 Combined effect of the three fixes: a far-light control went from 2.68x to
 0.98x pbrt, a close light from 3.50x to 0.92x, a three-light scene to
-0.98x. The proper long-term fix is real MIS weights for volume vertices —
-extending `dVCM`/`dVC`/`dVM` to the isotropic phase function's own
-(trivial, constant) directional/reverse pdfs — not attempted, because the
-existing strategy set does no explicit env/distant/point NEE at volume
-vertices, and textbook VCM weights assume NEE exists everywhere; applying
-them unmodified would silently under-weight in a different way.
+0.98x. Real MIS weights for volume vertices followed on 2026-09-29 (see
+above); the "at most one unweighted pair" rule stays for vertex pairs that
+still have no weight.
 
 ## Validating without a reference renderer
 

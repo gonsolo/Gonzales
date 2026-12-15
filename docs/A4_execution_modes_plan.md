@@ -3,16 +3,18 @@
 Plan for keeping every combination of **where** a render runs, **how** rays
 are traced and **which** integrator, without duplicating feature code.
 
-**Status (2026-10-03): draft, nothing started.** Every claim about current
-behaviour below was read from the source on this date; items marked
-*verify* were not run and must be checked before a step starts.
+**Status (2026-12-15): partly done.** Steps 5 and 6 are done, the code now
+shows step 3 as done (one VCM GPU driver), step 1 is partly done, and nothing
+records work on steps 2 (beyond the measurements), 4 or 7. The plan was written
+on 2026-10-03; its measurements are from that date. Items marked *verify* were
+not run and must be checked before a step starts.
 
 ## 1. The matrix
 
 | Axis | Choices |
 |---|---|
 | Where | CPU, GPU megakernel, GPU wavefront |
-| Traversal | software BVH, hardware RT (`--rt-hardware`, RT cores via `GONZALES_RTCORE`) |
+| Traversal | software BVH, hardware RT (`--rt-hardware` / `GONZALES_RTCORE`: NVIDIA RT cores, or ray queries on Intel Xe2) |
 | Integrator | PT, SPPM, VCM |
 
 Hardware RT exists only on the GPU. The CPU always uses the software BVH.
@@ -21,8 +23,8 @@ Hardware RT exists only on the GPU. The CPU always uses the software BVH.
 
 | Integrator | CPU | GPU megakernel | GPU wavefront |
 |---|---|---|---|
-| PT | yes | no | yes (`gpu_render_wavefront`, `gpu.mojo`) |
-| VCM | `vcm_render` | `vcm_render_gpu` | `vcm_render_gpu_wavefront` (`--vcm-wavefront`, implied by `--rt-hardware`); same features and the same image as the megakernel |
+| PT | yes | no | yes (`gpu_render_wavefront`, `gpu/pt/driver.mojo`) |
+| VCM | `vcm_render` | `vcm_render_gpu` | `vcm_render_gpu(wavefront=True)` (`--vcm-wavefront`, implied by `--rt-hardware`); same features and the same image as the megakernel |
 | SPPM | yes | yes | not applicable (*verify*) |
 
 Measured 2026-10-03, pavilion night 640x340, 64 spp, seed 1, whole-image
@@ -62,8 +64,14 @@ plan and is reported, not worked around.
 
 Put closest-hit and any-hit behind one comptime-selected interface, so shading
 code asks for a hit and does not know the source. Existing entry points:
-`traverse_bvh2_core`, `any_hit_bvh2_core` (`bvh.mojo`), and
-`rtcore_shadow_rays_gpu` (`gpu_wavefront.mojo`).
+`traverse_bvh2_core`, `any_hit_bvh2_core` (`scene/accel/bvh.mojo`), and
+`rtcore_shadow_rays_compact_gpu` (`gpu/pt/wavefront.mojo`).
+
+Update 2026-12-15: `scene/accel/hw_rt.mojo` selects NVIDIA or Intel per call,
+the cubin is now found next to the executable and a failed load prints a note,
+and curves no longer fall back to the Vulkan path (OptiX curves or software
+curve clusters). The one comptime-selected hit interface is not built. The
+paragraph below is the state of 2026-10-02.
 
 Current state of the RT-core path (`docs/rtcore/NOTES.md`, 2026-10-02):
 instancing through the TLAS, spheres, alpha cutouts and VCM work; curves do not
@@ -127,6 +135,9 @@ Pass: the two modes agree on the 4-seed binned ratio against the BDPT referee
 within one standard deviation, and the staged driver's duplicated logic (if
 any) is listed and removed.
 
+Update 2026-10-26: the two drivers were merged into one (`VcmGpu` in
+`gpu/vcm/driver.mojo`), which runs a pass either as megakernel or wavefront.
+
 ### Step 4 -- Staged-driver memory
 
 The staged driver keeps per-path state for every pixel and runs out of memory
@@ -144,7 +155,7 @@ registers, conductor 212, dielectric 168, traversal 124, nee 113 (one block of
 minimum-blocks-per-SM hint as `@__llvm_metadata(`nvvm.minctasm`=N)` together
 with `MAX_THREADS_PER_BLOCK_METADATA`; N = 2 caps a 256-thread kernel at 128
 registers. Applied to the five hottest shade kernels and the traversal kernel
-(`gpu_tuning.mojo`), PT render time at 64 spp:
+(`core/gpu_tuning.mojo`), PT render time at 64 spp:
 
 | scene | N=1 (no cap) | N=2 | N=3 |
 |---|---|---|---|
@@ -172,9 +183,9 @@ Smoke matrix: `chromatic-medium.vcm` (-7.7%) and `subsurface-coated.pt`
 ### Step 6 -- Path guiding on the GPU (done 2026-10-03; result: no gain)
 
 Ported: the SD-tree lives on the host between iterations and in device memory
-during one (`gpu_guide.mojo`); `guide_record` adds atomically, so one shared shard
+during one (`gpu/pt/guide.mojo`); `guide_record` adds atomically, so one shared shard
 replaces the CPU's 16; the training schedule is one function, `train_guided`
-(`guide.mojo`), driven by a CPU and a GPU renderer. Two bugs found on the way, both
+(`transport/guide.mojo`), driven by a CPU and a GPU renderer. Two bugs found on the way, both
 in code the CPU path shares:
 
 - A guide sample below the surface fell back to a BSDF sample while keeping the
@@ -207,8 +218,10 @@ diffuse surfaces, which may be why it finds nothing to exploit in these scenes.
 
 ### Step 7 -- ReSTIR on the GPU
 
-Today ReSTIR DI and GI are CPU only. Do not start before steps 1-4 are done
-and the gain of CPU ReSTIR has been measured on the corpus.
+ReSTIR GI and SMS-ReSTIR are CPU only. ReSTIR DI and the volume reservoirs
+already run on the GPU, but through `gpu_render_sample` (one path per pixel per
+dispatch), not the wavefront batch. Do not start before steps 1-4 are done and
+the gain of CPU ReSTIR has been measured on the corpus.
 
 ## 4. Test matrix
 

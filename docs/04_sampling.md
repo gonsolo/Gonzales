@@ -2,9 +2,10 @@
 
 Monte Carlo integration is only as good as the samples that drive it.
 Poorly distributed samples produce noisy images; well-distributed ones
-converge faster. Gonzales uses two main strategies: piecewise-constant
-distributions for light selection, and Z-Sobol sequences for primary
-path samples. All sampling code lives in `sampling.mojo`.
+converge faster. Gonzales uses two main strategies: discrete distributions
+and a light tree for light selection, and Z-Sobol sequences for the path
+tracer's samples. The shared sampling routines live in `core/sampling.mojo`;
+light selection is in `scene/appearance/lights.mojo` and `light_tree.mojo`.
 
 ## Multiple Importance Sampling
 
@@ -47,10 +48,12 @@ The four-step algorithm:
 
 1. **Stretch** the outgoing direction by (αₓ, αᵧ) to transform the
    anisotropic problem into an isotropic one.
-2. **Build a local frame** around the stretched direction using
-   Duff et al. 2017 (same branchless formula as `Frame::from_z`).
-3. **Sample a disk** on the visible hemisphere, then project onto the
-   sphere.
+2. **Build a local frame** around the stretched direction, with
+   `T1 = normalize(cross(z, vh))` and `T2 = cross(vh, T1)` as in Heitz. An
+   arbitrary basis (such as `Frame.from_z`) is wrong here, because the next
+   step squashes the disk along one particular axis.
+3. **Sample a disk**, squash its lower half onto the visible hemisphere, then
+   project onto the sphere.
 4. **Unstretch** to recover the half-vector in the original frame.
 
 ## Piecewise Constant Distributions
@@ -61,12 +64,20 @@ implementation builds a CDF and binary-searches it in O(log n).  The 2D
 extension samples environment maps via one 1D distribution per row plus a
 marginal distribution over rows.
 
+The light paths of VCM and SPPM pick their light from such a CDF, weighted by
+emitted power and mixed half-and-half with uniform. The path tracer instead
+uses pbrt's light tree (Conty and Kulla 2018, `light_tree.mojo`), a BVH over
+the emitters that is sampled by importance at the shading point;
+`GONZALES_LIGHT_TREE=0` switches back to the power pick.
+
 ## Z-Sobol Sampler
 
-For primary dimensions (pixel position, lens, BSDF directions), Gonzales
-uses a Z-ordered Sobol sequence.  Sobol sequences are *low-discrepancy* —
-they fill the sample space more evenly than pseudo-random numbers,
-reducing variance without increasing sample count.
+For the path tracer's main dimensions (film position, wavelength, and eight
+per bounce for light selection, light and scatter directions and Russian
+roulette), Gonzales uses a Z-ordered Sobol sequence.  Sobol sequences are
+*low-discrepancy* — they fill the sample space more evenly than pseudo-random
+numbers, reducing variance without increasing sample count.  Auxiliary draws,
+and VCM and SPPM, use PCG32 (`rng.mojo`).  `--seed` sets both generators.
 
 ### Owen Scrambling
 
@@ -75,7 +86,7 @@ scrambling randomises the sequence while preserving its low-discrepancy
 properties via bit reversal and hash mixing:
 
 ```mojo
-fn fast_owen_scramble(value_in: UInt32, seed: UInt32) -> UInt32:
+def fast_owen_scramble(value_in: UInt32, seed: UInt32) -> UInt32:
     var v = reverse_bits32(value_in)
     v ^= v * UInt32(0x3d20adea)
     v += seed
@@ -88,6 +99,7 @@ fn fast_owen_scramble(value_in: UInt32, seed: UInt32) -> UInt32:
 ### Z-Ordering
 
 The "Z" in Z-Sobol refers to the Morton curve used to map 2D pixel
-coordinates to a 1D sample index.  Neighbouring pixels use nearby
-Sobol points, improving cache coherence and producing visually smoother
-noise patterns.
+coordinates to a 1D sample index, whose base-4 digits are then permuted by a
+hash (pbrt's `ZSobolSampler`).  Neighbouring pixels draw from nearby,
+complementary parts of the sequence, which pushes the error towards high
+frequencies and gives visually smoother noise.

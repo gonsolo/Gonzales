@@ -18,19 +18,24 @@ functions as wavefront kernels on NVIDIA and Intel GPUs, without CUDA or SYCL.
 
 ## Architecture
 
-The renderer is organized into focused Mojo modules:
+The source in `src/gonzales/` is split into layers. A module imports only from
+its own layer and the ones below it; `Tests/check_layers.py` enforces this.
 
-| Module | Lines | Responsibility |
-|--------|------:|---------------|
-| `parsing.mojo` | 1,959 | PBRT-v4 scene parser |
-| `gpu.mojo` | 1,294 | GPU kernels: wavefront path tracing, à-trous denoiser |
-| `shading.mojo` | 770 | Material shading — diffuse, coated, conductor, dielectric |
-| `bvh.mojo` | 535 | BVH construction (SAH) and traversal |
-| `pipeline.mojo` | 457 | Batch and interactive rendering pipelines |
-| `rendering.mojo` | 407 | CPU tile renderer and film accumulation |
-| `ply.mojo` | 316 | PLY mesh loader |
-| `geometry.mojo` | 191 | Ray, intersection, and path state structs |
-| `sampling.mojo` | 173 | Z-Sobol sampler with Owen scrambling |
+| Layer | Lines | Responsibility |
+|-------|------:|---------------|
+| `app` | 6,200 | Pipeline, command line, viewer |
+| `cpu`, `gpu` | 10,800 | How a render is driven: threads and tiles, kernels and buffers |
+| `integrators` | 11,200 | One path step for PT, VCM and SPPM; film, outputs, denoisers |
+| `paths/vcm` | 2,100 | Subpaths, vertices, connections, MIS and the merge grid |
+| `estimators` | 700 | Photon stores and density estimates |
+| `transport` | 9,100 | Lobes, light sampling, walks, MNEE, SMS, texturing |
+| `scene/description` | 11,000 | Parsers and scene building |
+| `scene/accel` | 7,400 | BVHs and ray-tracing backends |
+| `scene/appearance` | 5,700 | Materials, textures, media, lights |
+| `scene/shapes` | 5,700 | Primitives, curves, displacement, mesh files |
+| `core` | 4,900 | Math, spectra, sampling, random numbers |
+
+Line counts are rounded, as of 2026-12-15.
 
 External C/C++ libraries (OpenImageIO, Ptex, Vulkan) are called via Mojo's
 C FFI — not reimplemented.
@@ -50,10 +55,12 @@ Monte Carlo estimator that ties everything together.
 ## What This Book Covers
 
 1. **Geometry** — the vector, ray, and bounding box types
-2. **Spectra** — how color is represented and manipulated
+2. **Spectra** — how color is represented and manipulated, followed by the
+   basics of Monte Carlo integration
 3. **Shapes and Acceleration** — scene intersection via BVH
 4. **Sampling** — low-discrepancy sequences for variance reduction
-5. **Reflection Models** — the BSDF framework
+5. **Reflection Models** — the BSDF framework, and manifold caustics
 6. **Lights and Materials** — light sources and surface descriptions
 7. **Path Tracing** — the integrator: MIS, Russian roulette, volumes
 8. **Rendering Pipeline** — GPU wavefront and CPU tile-based rendering
+9. **Volumetric Media** — tracking and bidirectional volume connections

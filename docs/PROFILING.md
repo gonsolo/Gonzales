@@ -3,11 +3,16 @@
 Tooling and the data-backed conclusions from profiling the GPU path
 (NVIDIA RTX 3060, Nsight Compute 2026.2, CUDA 13.3).
 
+These are findings from mid-2026. Since then the single shading kernel was
+split into one kernel per material kind, the software traversal got wide
+(BVH4) nodes (2026-10-14), and hardware ray tracing on the RT cores was added.
+The numbers below describe the old code.
+
 ## How to profile
 
 ```
 make profile            # full: hot kernels on cornell-box -> build/gonzales.ncu-rep
-make profile-shade      # just shade_nee_gpu: regs/occupancy/duration
+make profile-shade      # kernels matching shade_nee (today: shade_nee_preamble_gpu)
 ```
 
 Nsight Compute needs admin access to GPU performance counters
@@ -20,7 +25,10 @@ wins (bathroom GPU varies ~7.5–9.8 s run to run from clock/thermal/scheduler
 noise). Use Nsight Compute's deterministic per-kernel metrics (registers,
 occupancy, duration, memory throughput) to evaluate changes, not wall time.
 
-## Baseline (cornell-box, one wavefront batch)
+## Baseline (cornell-box, one wavefront batch, mid-2026)
+
+Kernel names are the old ones (`gen_primary_ray` is now
+`gen_primary_rays_wavefront_gpu`, `traverse_paths` is `traverse_paths_gpu`).
 
 | Kernel | Duration | DRAM % | Compute % | Regs | Occupancy |
 |---|---|---|---|---|---|
@@ -62,6 +70,9 @@ invasive refactor touching every shade function — would mostly help
 Low priority until the bigger items are done.
 
 ### #2 — BVH node bandwidth: the real lever (large rewrite)
+Status: tried as below; wide nodes were adopted later (2026-10-14, a
+different BVH4 layout, see `BVH4Node` in `scene/accel/bvh.mojo`).
+
 `traverse_paths` is genuinely bandwidth-bound (DRAM 72–92%), and the shade
 kernel's inline shadow rays add more of the same traffic. `BVH2Node` is already
 a tight 32 B (no padding to trim), so reducing bandwidth needs either:
@@ -108,9 +119,10 @@ build env) — and cuts node count ~4× (bathroom 1.03M→0.25M). But it is
 variants tried (gather+sort 10.2 s, scalar nearest-first 9.3 s, full SIMD-4
 13 s — lane extraction spills to local memory). The per-node 8-bit
 dequantization ALU outweighs the saved node-fetch bandwidth on this software
-GPU traverser. Preserved on branch `bvh4-compressed-experiment` (NOT merged).
+GPU traverser. It was kept on a `bvh4-compressed-experiment` branch (not
+merged), which is no longer in the repository.
 
-### Overall conclusion
+### Overall conclusion (mid-2026, superseded)
 Every software lever tried — register cap (#1), SoA (#3, weak premise), narrow
 node compression, and compressed BVH4 (#2) — yields **no speedup**; combined
 with the project's prior failures (material sorting, separate shadow kernel,
@@ -119,3 +131,6 @@ The remaining gap to pbrt is pbrt's use of **hardware RT cores (OptiX)**, which
 Mojo/CUDA cannot access (see project memory). Without hardware RT, the
 realistic wins left are algorithmic (fewer rays/samples, better sampling) or
 quality-vs-time trade-offs — not traversal micro-optimization.
+
+Superseded: the RT cores are reachable from CUDA after all
+(`scene/accel/rtcore.mojo`), and the software traversal gained wide nodes.

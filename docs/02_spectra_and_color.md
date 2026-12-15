@@ -4,8 +4,8 @@ Physically based rendering requires an accurate model of light color. In the
 real world, light is a continuous spectrum of wavelengths, and a real
 material's or light's spectral response can do things no 3-value color space
 can represent exactly — a spike in a fluorescent tube's emission, a metal's
-reflectance sitting outside the sRGB gamut. All three of gonzales's
-integrators (path tracer, VCM, SPPM) transport genuine spectral radiance —
+reflectance sitting outside the sRGB gamut. Gonzales's integrators (path
+tracer with ReSTIR, BDPT/VCM, SPPM) transport genuine spectral radiance —
 `SpectralSample`, four hero-sampled wavelengths per path — converting to and
 from RGB only at the two boundaries that need it: reading a material's
 albedo from an image texture, and turning a finished pixel's radiance into a
@@ -23,8 +23,8 @@ struct RGB(TrivialRegisterPassable):
     var g: Float32
     var b: Float32
 
-    fn luma(self) -> Float32:
-        return Float32(0.2126)*self.r + Float32(0.7152)*self.g + Float32(0.0722)*self.b
+    def luma(self) -> Float32:
+        return Float32(0.2126) * self.r + Float32(0.7152) * self.g + Float32(0.0722) * self.b
 ```
 
 `TrivialRegisterPassable` ensures values land in registers and in
@@ -37,11 +37,14 @@ for black, `RGB(1,1,1)` for white) appear throughout the shading code.
 Tracing a full continuous spectrum per path is intractable — instead,
 gonzales follows Wilkie et al. 2014's *hero-wavelength* scheme, stratified
 sampling of just four wavelengths per path (`SampledWavelengths`,
-`spectrum.mojo`). One "hero" wavelength λ₀ is drawn uniformly over the
-visible range (360–830 nm); the other three are placed at fixed strides of
-one quarter of that range from it, wrapping around at the top end. All four
-share one sampling pdf (`1/range`), since they're really one stratified draw,
-not four independent ones. `SpectralSample` then carries a value at each of
+`spectrum.mojo`). One random number `u` gives the "hero" wavelength λ₀; the
+other three come from `u + 1/4`, `u + 1/2` and `u + 3/4`, wrapped. Each is
+mapped through the inverse CDF of pbrt's visible-wavelength density over
+360–830 nm (a sech² lobe centred on 538 nm, `visible_wavelength_pdf`), so each
+lane has its own pdf. Drawing uniformly over the range, as gonzales did before
+2026-09-26, is also unbiased, but its large single-sample excursions were cut
+by the film's `maxcomponentvalue` clamp, which lost energy and saturation
+against pbrt. `SpectralSample` then carries a value at each of
 the four — radiance, reflectance, or transmittance, depending on context —
 and ordinary path-tracing arithmetic (`throughput *= f`, `estimate += c`)
 runs identically to the RGB code it replaced, just widened to four lanes.
@@ -62,7 +65,7 @@ and pinning one shared wavelength set collapsed that to 0.3% residual
 
 **A second subtlety: how the pass-to-wavelength schedule is generated
 matters more than it looks.** Hero sampling is already a lattice: four
-wavelengths at fixed span/4 offsets, so a sample `u` and `u + 1/4` produce
+wavelengths at fixed 1/4 offsets in `u`, so a sample `u` and `u + 1/4` produce
 the same set. A low-discrepancy sequence placed directly on `u` stacks a
 second regular lattice on top of the first. A base-2 radical inverse, for
 example, repeats each wavelength set for four passes. Measured chroma error
@@ -75,8 +78,8 @@ O(1/√N) error is the same for every `--seed` and scales the whole image. At
 the same error on every seed. The fix is to put the sequence where the
 lattice can't alias: `frac(4u)` picks the set and gets a radical inverse of
 the pass index, and the remaining quarter only rotates which lane is the
-hero. The furnace then reads within 0.1% per channel at every spp from 32
-to 512. The schedule is still the same across seeds, which is fine: it no
+hero. The furnace then read within 0.1% per channel at every spp from 32
+to 512 (2026-09-25, with the uniform wavelength density of that time). The schedule is still the same across seeds, which is fine: it no
 longer carries an error that seeds would need to average out.
 
 ## RGB ↔ Spectrum Conversion
@@ -97,8 +100,7 @@ different kinds of quantity, and pbrt's convention — which gonzales
 follows — upsamples them differently:
 
 - **Reflectance** (`spec_refl`) is bounded to [0, 1] and clamped there,
-  since the table's domain is a physical reflectance and nothing legitimate
-  exceeds it.
+  since the table's domain is a physical reflectance.
 - **Illuminant/emission** (`spec_illum`) is *not* bounded — light intensity
   can be arbitrarily large — and instead tints the shape of the D65
   illuminant rather than standing alone as a bare reflectance curve.
@@ -110,10 +112,10 @@ weight is reflectance-*shaped* (it multiplies onto a path's throughput the
 same way an albedo does) but is legitimately allowed to exceed 1 — clamping
 it the way ordinary reflectance is clamped silently destroys energy, and
 does so per-channel, so it shifts color as well as brightness. gonzales
-handles this (`spec_refl_unbounded`) by splitting off the largest RGB
-component as a scalar multiplier and upsampling only the normalized,
-in-range remainder, keeping chromaticity in the table's valid domain while
-preserving the exact magnitude.
+handles this (`spec_refl_unbounded`, pbrt's `RGBUnboundedSpectrum`) by
+splitting off twice the largest RGB component as a scalar multiplier and
+upsampling only the normalized remainder, which keeps the fit in the
+well-conditioned middle of the table while preserving the exact magnitude.
 
 **A coefficient is not a color.** A participating medium's per-channel
 extinction σₜ is a plain multiplier, not a reflectance or an emission, and
@@ -122,7 +124,7 @@ feeding one through the *illuminant* upsampler is genuinely meaningless —
 a spurious daylight-shaped colour that compounds once per scattering event.
 Measured on a validation harness, a grey homogeneous medium read 3.5× its
 known-correct analytic answer, and a heterogeneous (NanoVDB) one 10.7×.
-The fix in place today is `rgb_bands_to_spectral_sample`, which picks
+The first fix was `rgb_bands_to_spectral_sample`, which picks
 whichever of R, G, or B "owns" each hero wavelength by the usual sRGB-primary
 crossover (blue below 490 nm, green to 580 nm, red above).
 
@@ -145,7 +147,7 @@ choice, but it is a **3-band step function**: it carries no more chromatic
 information than the original RGB had, and it is not the same spectral model
 pbrt uses. See "Where this still falls short" below.
 
-Band-picking is now used consistently for every medium *coefficient*: the
+Band-picking was then used consistently for every medium *coefficient*: the
 free-flight weights, and the single-scattering albedo at each of the three
 places that consume it. Three of those used to push the albedo through the
 reflectance upsampler instead, so a grey medium acquired a D65-shaped tint
@@ -183,7 +185,14 @@ pbrt) and area lights exponentiated the RGB `sigma_t` and upsampled the
 product (blue +2.5% on `Scenes/media-chromatic-scatter.pbrt`). Both now take
 `exp(-sigma_t(lambda) d)` per lane and match pbrt to 0.1%.
 
-### Where this still falls short, measured
+### Where this still fell short (2026-09-10)
+
+**Status.** The measurements and causes in this section are history. The gap
+against pbrt was closed on 2026-09-16: `spec_refl_unbounded` normalised by the
+largest component (and not at all below 1) where pbrt normalises by twice the
+largest. Measured then on the absorber scene below (8×8 centre, against
+pbrt-v4), the ratios went from R 0.941, G 1.157, B 0.406 to R 1.000, G 0.974,
+B 1.034. Function and file names below are those of the time.
 
 It is tempting to grade chromatic media against the obvious closed form:
 for a pure absorber of depth *d*, each channel should read `exp(-σ_c·d)`.
@@ -263,37 +272,48 @@ no exponential involved, so there is no ordering question for it at all)
 stays band-picked everywhere, deliberately, matching the single-scattering
 albedo elsewhere in this file.
 
-A second, still-blocked piece: hero-wavelength free-flight *sampling* with
-MIS across wavelengths (as opposed to always drawing the free-flight
-distance from the red channel and reweighting) remains undone. `Medium_C`
-stores RGB, and SPPM's `VisiblePoint` carries a deliberately RGB throughput
-(its `tau` accumulates across passes whose hero wavelengths differ, so it
-*cannot* be spectral) — both real architectural commitments, not
-oversights, and neither was touched by the ordering fix.
+A second piece, hero-wavelength free-flight *sampling* with MIS across
+wavelengths (as opposed to always drawing the free-flight distance from the
+red channel and reweighting), was added on 2026-09-16: a homogeneous medium
+now draws the distance from the mixture of the four lanes' exponentials
+(`free_flight_mixture_pdf`), and density fields track every lane since
+2026-11-05. `Medium` still stores RGB, and SPPM's `SPPMPixel` carries a
+deliberately RGB throughput and `tau` (`tau` accumulates across passes whose
+hero wavelengths differ, so it *cannot* be spectral).
 
 **Converting back:** a finished pixel's spectral radiance sample is turned
 back into a displayable color by a direct Monte Carlo estimate of the CIE
-XYZ integral — `sum_i radiance_i * cie_xyz(lambda_i) / pdf_i`, using the
-same tabulated CIE curves the upsampling table was fit against — followed by
-the ordinary XYZ→linear-sRGB matrix.
+XYZ integral — `sum_i radiance_i * cie_xyz(lambda_i) / pdf_i`, divided by the
+lane count and the integral of the CIE Y curve, using the same tabulated CIE
+curves the upsampling table was fit against — followed by the ordinary
+XYZ→linear-sRGB matrix. For a scene that names a camera sensor (`nikon_d850`,
+`canon_eos_100d`, `canon_eos_5d_mkiv`), `sensors.mojo` supplies that sensor's
+response and matrix instead.
 
 ## Metal Optical Constants
 
 Metals like silver, aluminium, copper, and gold have wavelength-dependent
-refractive indices and extinction coefficients. These are stored as arrays of
-(wavelength, value) pairs sampled from measured data and looked up at render
-time in `shading.mojo`.
+refractive indices and extinction coefficients. Gonzales does not keep the
+full curves: pbrt's named `metal-*` spectra and `.spd` files are evaluated at
+630, 530 and 450 nm (`core/spd.mojo`) and stored as RGB `eta` and `k`. These
+give the RGB normal-incidence reflectance, which is upsampled to the path's
+wavelengths and used with Schlick's Fresnel approximation.
 
 ## Black-Body Radiation
 
 Light sources like incandescent bulbs emit radiation whose color depends on
-temperature. The renderer approximates black-body color using a polynomial fit
-that maps temperatures from candlelight (~1800 K, warm orange) through daylight
-(~6500 K, neutral white) to overcast sky (~10000 K, bluish white).
+temperature, from candlelight (~1800 K, warm orange) through daylight
+(~6500 K, neutral white) to overcast sky (~10000 K, bluish white). For a
+`blackbody` light the parser integrates Planck's law against a fit of the CIE
+curves and converts to linear sRGB with a luminance of 1 (`blackbody_rgb`).
+Emissive volumes evaluate Planck's law directly at the four hero wavelengths
+(`blackbody_spectral_sample`).
 
 ## Gamma Correction
 
-Linear-to-sRGB and sRGB-to-linear conversions are applied at texture load time
-and image output time respectively. Getting this wrong is one of the most common
-sources of washed-out or overly dark renders — all rendering happens in linear
-light, displays expect sRGB.
+sRGB textures are decoded to linear light when read. EXR output stays linear;
+8-bit output (PNG, JPEG) is tone mapped (Reinhard) and sRGB encoded
+(`src/oiio/oiio.cc`), and the interactive viewer encodes in its fragment
+shader. Getting this wrong is one of the most common sources of washed-out or
+overly dark renders — all rendering happens in linear light, displays expect
+sRGB.

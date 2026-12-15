@@ -4,19 +4,21 @@ Path tracing is the algorithm at the heart of gonzales. It estimates the
 rendering equation by tracing random paths of light through the scene,
 accumulating contributions from light sources at each surface interaction.
 
-The implementation lives in `shading.mojo` (material shaders) and
-`rendering.mojo` / `gpu.mojo` (the bounce loop).
+The implementation lives in `integrators/pt/` (`shading.mojo`,
+`materials.mojo`, `nee.mojo`, `volume_path.mojo`), with the bounce loop in
+`cpu/pt.mojo` and `gpu/pt/`.
 
 ## The Bounce Loop
 
 Each pixel's color is estimated by tracing one or more paths. A path starts
 at the camera, bounces off surfaces, and accumulates light. The main loop
-iterates over bounces until the path terminates. In `PathState_C`:
+iterates over bounces until the path terminates. In `PathState`
+(`transport/render_state.mojo`):
 
 ```mojo
-# Per-path state carried across all bounces:
-var throughput: RGB   # product of BSDF weights so far
-var estimate: RGB     # accumulated radiance
+# Per-path state carried across all bounces (excerpt):
+var throughput: SpectralSample   # product of BSDF weights so far
+var estimate: SpectralSample     # accumulated radiance
 var bounce: Int32     # current depth
 var active: Int8      # 0 = terminated
 ```
@@ -24,7 +26,8 @@ var active: Int8      # 0 = terminated
 At each bounce, the integrator:
 
 1. Finds the nearest surface intersection via the BVH
-2. Adds direct emission if this is the first bounce or a specular bounce
+2. Adds emission the ray hit: in full from the camera or after a specular
+   bounce, MIS-weighted after any other
 3. Samples one light for direct illumination (NEE)
 4. Samples the BSDF to choose the next bounce direction
 5. Updates throughput and applies Russian roulette
@@ -52,25 +55,31 @@ material roughnesses.
 ## Russian Roulette
 
 Without termination, paths would bounce forever. Russian roulette provides
-an unbiased way to stop paths probabilistically. When the throughput weight
-drops below 1.0, the path is terminated with probability `1 - luma(throughput)`.
-Surviving paths are boosted to compensate:
+an unbiased way to stop paths probabilistically. The path survives with a
+probability given by the luminance of its throughput (at most 0.95), and
+surviving paths are boosted to compensate. From
+`integrators/pt/common.mojo`, shortened:
 
 ```mojo
 if path_ptr[].bounce > 1:
-    var q = max(Float32(0.05), Float32(1) - path_ptr[].throughput.luma())
-    if pcg_next_float(state, inc) < q:
-        path_ptr[].active = Int8(0)
-        return
-    path_ptr[].throughput *= Float32(1) / (Float32(1) - q)
+    var rr_lum = path_ptr[].throughput.luma() * path_ptr[].eta_scale
+    var q = Float32(1.0) - min(rr_lum, Float32(0.95))
+    if u_rr < q:
+        path_ptr[].active = 0
+    else:
+        path_ptr[].throughput *= Float32(1.0) / (Float32(1.0) - q)
 ```
 
-The `bounce > 1` guard ensures at least two bounces are always computed,
-preserving direct and first-indirect illumination quality.
+`eta_scale` undoes the temporary η² compression of a path inside glass, as in
+pbrt, so it is not mistaken for attenuation. The `bounce > 1` guard ensures at
+least two bounces are always computed, preserving direct and first-indirect
+illumination quality. Sessions that emulate Cycles use Cycles' rule instead.
 
 ## CPU vs GPU Path
 
-The same shading functions (`shade_nee_core[use_gpu: Bool]`) run on both CPU
-and GPU. The `use_gpu` compile-time parameter selects GPU texture sampling vs
-CPU OpenImageIO texture lookup inside the same function body. On the GPU, the
-entire bounce loop is unrolled at compile time across a fixed `maxDepth`.
+The same shading functions (`shade_nee_core[use_gpu, enqueue_shadow]` and the
+per-material shaders) run on both CPU and GPU. The `use_gpu` compile-time
+parameter selects the backend-specific parts inside the same function body. On
+the GPU the path tracer is a wavefront: for each bounce round the host enqueues
+a traversal kernel and then the shading kernels, one per material kind, up to
+`maxDepth` rounds plus a few extra (`gpu/pt/driver.mojo`).

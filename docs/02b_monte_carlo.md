@@ -51,8 +51,8 @@ Variance is minimized when `p(x) ∝ |f(x)|`. Choosing a distribution that
 matches the integrand reduces the noise per sample — effectively doing more
 with fewer rays.
 
-In practice, exact proportionality is impossible. Gonzales uses two
-approximations:
+In practice, exact proportionality is impossible. Two of the approximations
+Gonzales uses:
 
 - **Cosine-weighted hemisphere** for diffuse surfaces: `p(ωᵢ) = cos θᵢ / π`,
   matching the `|cos θᵢ|` term in the rendering equation.
@@ -88,9 +88,14 @@ multiply throughput by `1/(1-q)`:
 E[f / (1-q) · 𝟏(survive)] = f/(1-q) · (1-q) = f  ✓
 ```
 
-Gonzales chooses `q = max(0.05, 1 - luma(throughput))` — paths that have
-already lost most of their energy are most likely to be terminated, which
-is where truncation would have caused the least visible error anyway.
+The path tracer chooses `q = max(0.05, 1 - luma(throughput) * eta_scale)`,
+from the second bounce on — paths that have already lost most of their energy
+are most likely to be terminated, which is where truncation would have caused
+the least visible error anyway. `luma` of a spectral throughput is the mean of
+its four wavelength lanes, and `eta_scale` undoes the temporary `η²`
+compression of a path inside a denser medium (pbrt's `etaScale`). A survivor
+whose throughput mean still exceeds 32 is scaled back to 32, which trades a
+little bias for fewer fireflies.
 
 ## Convergence in Practice
 

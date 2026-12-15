@@ -3,7 +3,7 @@
 Plan for splitting `src/gonzales` into layered subpackages with shared transport interfaces, so that new integrators
 (UPBP, photon planes, guiding, Metropolis) are thin modules and a feature cannot exist in one integrator only.
 
-**Status (2026-10-31): steps 1 to 6b done on branch `library`, not merged yet.** `src/gonzales/README.md` has the layer order, and `Tests/check_layers.py` enforces it with no exceptions. The interfaces below are in progress.
+**Status (2026-12-15):** the split is merged into `main`. `src/gonzales/README.md` has the layer order, and `Tests/check_layers.py` enforces it with no exceptions. Of the order below, step 1 is done and steps 2 to 4 are done as far as they say (shared structs and functions, no traits yet); step 5 has not started.
 
 ## Why
 

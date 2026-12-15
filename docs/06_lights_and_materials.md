@@ -6,20 +6,22 @@ in the previous chapter. Together they define what a scene looks like.
 
 ## Light Types
 
-Gonzales supports four categories of light:
+Gonzales supports four categories of light (`scene/appearance/lights.mojo`,
+plus emissive spheres):
 
 ### Area Lights
 
 Any shape can emit light. Area lights are the most physically accurate model
 — they have finite size, produce soft shadows, and their emitted radiance
-is defined per unit area. Triangle meshes tagged as emissive in the PBRT
-scene file automatically become area lights.
+is defined per unit area. Triangle meshes, analytic spheres and curves tagged
+as emissive in the PBRT scene file become area lights.
 
 ### Point Lights
 
 An idealized point source that emits light equally in all directions.
 Point lights are delta distributions (zero area), so they cannot be hit
 by random rays — they are always sampled explicitly during direct lighting.
+A spot light is a point light with a cone falloff (pbrt's `SpotLight`).
 
 ### Distant Lights
 
@@ -33,36 +35,44 @@ An infinite area light wraps a high-dynamic-range image around the scene
 as if projected onto an infinitely large sphere. This is the standard
 technique for image-based lighting. The environment map is importance-sampled
 using a 2D piecewise constant distribution (Chapter 4) so that bright
-regions of the map receive proportionally more samples.
+regions of the map receive proportionally more samples. The map is stored in
+pbrt's equal-area (octahedral) layout.
 
 ## Light Sampling
 
-Choosing which light to sample is itself a sampling problem. The
-`PowerLightSampler` selects lights with probability proportional to their
-total emitted power, ensuring that bright lights get more attention.
+Choosing which light to sample is itself a sampling problem. At each shading
+point the path tracer samples every delta light, emissive sphere and
+environment map, and picks one mesh or curve area light. The pick uses a port
+of pbrt's light tree (`light_tree.mojo`, Conty and Kulla's light BVH over every
+emissive triangle and curve light), which weighs lights by their importance
+for that point. `GONZALES_LIGHT_TREE=0` falls back to picking by power alone.
+The light paths of VCM and SPPM pick among all lights by a mix of emitted power
+and a uniform choice.
 
-For each selected light, the integrator draws a sample point on the light's
-surface, computes the incident direction and radiance, and checks visibility
-with a shadow ray.
+For each selected light, the integrator draws a sample point on the light,
+computes the incident direction and radiance, and checks visibility with a
+shadow ray.
 
 ## Materials
 
-Materials are the bridge between the parser and the BSDF system. Each
-material type (diffuse, conductor, dielectric, coated conductor, mix, etc.)
-reads its parameters — reflectance colors, roughness values, refractive
-indices — and constructs the appropriate `FramedBsdf` at each surface
-interaction point.
+Materials are the bridge between the parser and the BSDF system.
+`material_builder.mojo` turns each scene-file material (diffuse, conductor,
+dielectric, coated diffuse, coated conductor, hair, measured, mix, etc.) into
+a flat `Material` record: a `MatKind` type, reflectance colors, roughness
+values, refractive indices and texture indices. At each surface interaction the
+shader builds a `BSDF` value from it (`transport/bxdf.mojo`).
 
-Gonzales uses a `BsdfVariant` enum for type-erased BSDF dispatch, avoiding
-existential overhead while keeping the material system extensible.
+Both are plain structs dispatched on an integer kind, which avoids existential
+overhead and works the same on CPU and GPU.
 
 ## Textures
 
 Surface parameters like color and roughness can vary across a surface.
-Gonzales supports two texture types:
+Gonzales supports three texture types:
 
 - **Image textures** — loaded from PNG, EXR, or other image formats via
-  OpenImageIO, with bilinear filtering and UV mapping
+  OpenImageIO into mip pyramids, with bilinear/trilinear filtering and UV
+  mapping
 - **Ptex textures** — Disney's per-face texture format, accessed via the
   Ptex C++ library through Mojo's C FFI. Ptex eliminates UV mapping
   entirely — each mesh face stores its own texture data directly.

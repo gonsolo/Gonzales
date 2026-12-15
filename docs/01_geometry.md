@@ -31,8 +31,8 @@ Point plus vector yields a new point (`__add__`).
 `Vec3f` carries the full arithmetic set needed by shaders: addition,
 subtraction, scalar multiply/divide, `length()`, `normalize()`, and a
 member `dot()`. Using named structs instead of `SIMD[f32, 3]` avoids
-the hidden power-of-2 lane padding that would bloat BVH nodes from 32
-to 40 bytes, breaking the one-node-per-cache-line layout.
+the fourth padding lane of a SIMD vector, which would grow a BVH node past
+32 bytes and break the two-nodes-per-cache-line layout.
 
 ## Color and Spectra
 
@@ -55,19 +55,17 @@ type should not claim to be spectral while being RGB.
 
 ## Rays
 
-<!-- <<listing: Ray_C>> -->
-
-The `_C` suffix marks C-ABI-compatible structs that cross the Mojo↔C FFI
-boundary and can live in GPU-visible flat buffers.
+<!-- <<listing: Ray>> -->
 
 ## Path State
 
-Each in-flight path carries its full state in a flat `PathState_C` struct.
+Each in-flight path carries its full state in a flat `PathState` struct
+(`transport/render_state.mojo`).
 This layout allows arrays of paths to be stored in contiguous GPU buffers,
 enabling wavefront processing where a single GPU kernel handles all active
 paths at the same bounce depth in parallel.
 
-<!-- <<listing: PathState_C>> -->
+<!-- <<listing: PathState>> -->
 
 ## Local Shading Frame
 
@@ -113,7 +111,8 @@ Returns `(False, _)` on total internal reflection (when `sin²θₜ ≥ 1`).
 
 `BVH2Node` stores its axis-aligned bounding box as two `Point3f` corners.
 At 32 bytes per node (12 + 12 + 4 + 4), two nodes fit in one 64-byte cache
-line — the traversal hot-loop fetches both children in a single cache miss.
+line. An interior node's left child is the next node in the array, and its
+`offset` names the right child.
 See [03_shapes_and_acceleration.md](03_shapes_and_acceleration.md) for details.
 
 ## Transforms
