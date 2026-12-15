@@ -6,7 +6,7 @@
 
 # Gonzales — Physically Based Renderer
 
-A production-capable spectral Monte Carlo renderer written in **Mojo**, designed
+A spectral Monte Carlo renderer written in **Mojo**, designed
 for high-end light transport simulation. Gonzales renders complex scenes —
 including Disney's Moana Island, all 32 Bitterli benchmark scenes and a 65-scene
 pbrt/Bitterli corpus — with path tracing, SPPM, BDPT and VCM on the CPU and on
