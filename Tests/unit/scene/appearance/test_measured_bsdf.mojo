@@ -1,6 +1,7 @@
 from std.math import abs
 from std.testing import assert_true, assert_equal, TestSuite
 from std.memory.alloc import unsafe_alloc
+from std.memory import bitcast
 from gonzales.scene.appearance.measured_bsdf import (
     load_measured_brdf_full, _pl2d_strides2, _pl2d_strides3,
     _pl2d_build_cdf, _pl2d_build_scaled_verbatim,
@@ -108,20 +109,16 @@ def test_build_cdf_handles_multiple_slices_independently() raises:
 # tests' docstrings for the real-world numbers this mirrors).
 
 def _put_u16(mut buf: List[UInt8], v: UInt16):
-    var p = Pointer(to=v).unsafe_bitcast[UInt8]()
-    buf.append(p[unsafe_offset=0]); buf.append(p[unsafe_offset=1])
+    for i in range(2): buf.append(UInt8((v >> UInt16(8 * i)) & UInt16(0xFF)))
 
 def _put_u32(mut buf: List[UInt8], v: UInt32):
-    var p = Pointer(to=v).unsafe_bitcast[UInt8]()
-    for i in range(4): buf.append(p[unsafe_offset=i])
+    for i in range(4): buf.append(UInt8((v >> UInt32(8 * i)) & UInt32(0xFF)))
 
 def _put_u64(mut buf: List[UInt8], v: UInt64):
-    var p = Pointer(to=v).unsafe_bitcast[UInt8]()
-    for i in range(8): buf.append(p[unsafe_offset=i])
+    for i in range(8): buf.append(UInt8((v >> UInt64(8 * i)) & UInt64(0xFF)))
 
 def _put_f32(mut buf: List[UInt8], v: Float32):
-    var p = Pointer(to=v).unsafe_bitcast[UInt8]()
-    for i in range(4): buf.append(p[unsafe_offset=i])
+    _put_u32(buf, bitcast[DType.uint32, 1](SIMD[DType.float32, 1](v))[0])
 
 def _lit_len(s: StringLiteral) -> Int:
     var p = s.ptr()
