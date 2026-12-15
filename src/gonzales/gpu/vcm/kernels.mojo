@@ -4,6 +4,7 @@
 from std.collections import Array
 from max.gpu import block_idx, thread_idx, block_dim, MAX_THREADS_PER_BLOCK_METADATA
 from std.utils import StaticTuple
+from gonzales.core.camera import Camera
 from gonzales.scene.shapes.motion import MotionTable
 from gonzales.core.gpu_tuning import (
     MINCTA_VCM_EMIT, MINCTA_VCM_SPLAT, MINCTA_VCM_CONNECT, MINCTA_VCM_LBOUNCE, MINCTA_VCM_CBOUNCE,
@@ -141,8 +142,8 @@ def _bdpt_splat_light_paths_gpu(
     var n_verts = Int(lvc_path_len[unsafe_offset=k])
     for local in range(min(n_verts, _BDPT_MAX_VERTS)):
         var r = _bdpt_connect_to_camera(
-            lvc[unsafe_offset=base + local], sd, scratch, c2w,
-            w2c, c2r, Int32(Int(fw_dp)), Int32(Int(fh_dp)), px_scale,
+            lvc[unsafe_offset=base + local], sd, scratch, Camera.for_projection(c2w, w2c, c2r),
+            Resolution(Int(fw_dp), Int(fh_dp)), px_scale,
             Float32(n_light_paths), mis_vm_weight_factor,
             lvc, base + local)
         if r[0]:
@@ -207,7 +208,7 @@ def _bdpt_camera_connect_gpu(
     var scratch = inter_scratch.unsafe_offset(pix)
     var pass_wl = pass_wavelengths(pass_idx)
     var (contrib, contrib_merge, alb, visit_naive, visit_footprint, visit_thin) = _bdpt_trace_camera_and_connect[True](
-        r2c, c2w, Point2i.from_index(pix, fw), sd, pcg, has_med, scratch, lvc, pix, Int(lvc_path_len[unsafe_offset=pix]),
+        Camera(r2c, c2w), Point2i.from_index(pix, fw), sd, pcg, has_med, scratch, lvc, pix, Int(lvc_path_len[unsafe_offset=pix]),
         merge_next, merge_heads, merge_inv_cell, merge_r2, merge_norm,
         px_scale, mis_vc_weight_factor, mis_vm_weight_factor, n_light_paths_f, pass_wl, film_filter, sd.lens.pass_time(pass_idx))
     # Benchmark instrumentation only -- see
@@ -371,8 +372,8 @@ def _bdpt_camera_path_init_gpu(
                      UInt64(pass_idx * 2654435761 + 1))
     var pass_wl = pass_wavelengths(pass_idx)
     var lens = ThinLens(lens_radius, focal_distance, SIMD[DType.float32, 2](shutter_open, shutter_close), timed != Int32(0), camera_medium)
-    states[unsafe_offset=pix] = _bdpt_camera_path_init[True](r2c, c2w, Point2i.from_index(pix, fw), pcg, px_scale, n_light_paths_f, pass_wl, film_filter,
-                                                             lens.pass_time(pass_idx), motion, lens=lens)
+    states[unsafe_offset=pix] = _bdpt_camera_path_init[True](Camera(r2c, c2w, lens), Point2i.from_index(pix, fw), pcg, px_scale, n_light_paths_f, pass_wl, film_filter,
+                                                             lens.pass_time(pass_idx), motion)
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this

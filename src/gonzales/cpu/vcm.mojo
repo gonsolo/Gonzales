@@ -1,15 +1,15 @@
 """VCM on the CPU."""
 from std.sys.info import size_of
 from max.algorithm import parallelize
-from std.math import tan, max, abs
+from std.math import max, abs
 from std.memory.alloc import unsafe_alloc
+from gonzales.core.camera import camera_pixel_scale
 from gonzales.transport.medium_interface import default_emit_medium
 from gonzales.core.geometry import RGB, PI
 from gonzales.scene.shapes.primitives import Intersection
 from gonzales.scene.accel.bvh import SceneView, _scene_bounding_sphere
 from gonzales.core.sampling import film_filter_of
 from gonzales.core.rng import PCG32
-from gonzales.core.transform import matrix_invert
 from gonzales.scene.description.pbrt_parser import ParsedScene_Mojo
 from gonzales.core.progress import Progress
 from gonzales.integrators.outputs import finish_render
@@ -38,7 +38,7 @@ def _bdpt_render_core(
     var iso_scale = psc[unsafe_offset=0].film_iso / Float32(100)
     # VCM Stage 2b: world-space size of one pixel at unit distance along the
     # camera forward axis -- same quantity the plain path tracer's mip LOD
-    var px_scale = Float32(2.0) * tan(psc[unsafe_offset=0].camera_fov * Float32(3.14159265 / 360.0)) / Float32(fh)
+    var px_scale = camera_pixel_scale(psc[unsafe_offset=0].camera_fov, Int(fh))
 
     var n_light_paths_merge = max(n_photons_req, n_pix)
     print("VCM: " + String(fw) + "x" + String(fh) + "  " + String(n_spp) + " spp  "
@@ -59,28 +59,14 @@ def _bdpt_render_core(
         buf_merge[unsafe_offset=i] = RGB(Float32(0))
         albedo_buf[unsafe_offset=i] = RGB(Float32(0))
 
-    var r2c = psc[unsafe_offset=0].raster_to_camera
-    var c2w = psc[unsafe_offset=0].camera_to_world
+    var camera = psc[unsafe_offset=0].camera()
     var base_seed = psc[unsafe_offset=0].rng_seed
 
     # ── t=1 light tracing: camera-projection matrices ────────────────────
-    # w2c = inverse(cameraToWorld). c2r inverts the 3x3 that
-    # gen_primary_ray_state uses to turn (filmX, filmY, 1) into a
-    # camera-space direction -- rasterToCamera's columns 0, 1 and 3.
     var w2c = unsafe_alloc[Float32](16)
-    _ = matrix_invert(c2w, w2c)
-    var a0 = r2c[unsafe_offset=0]; var a1 = r2c[unsafe_offset=4]; var a2 = r2c[unsafe_offset=12]
-    var b0 = r2c[unsafe_offset=1]; var b1 = r2c[unsafe_offset=5]; var b2 = r2c[unsafe_offset=13]
-    var g0 = r2c[unsafe_offset=2]; var g1 = r2c[unsafe_offset=6]; var g2 = r2c[unsafe_offset=14]
-    var d0 = b1*g2 - b2*g1
-    var d1 = b0*g2 - b2*g0
-    var d2 = b0*g1 - b1*g0
-    var det = a0*d0 - a1*d1 + a2*d2
-    var idet = Float32(1) / det if abs(det) > Float32(1e-20) else Float32(0)
     var c2r = unsafe_alloc[Float32](9)
-    c2r[unsafe_offset=0] =  d0*idet;                 c2r[unsafe_offset=1] = -(a1*g2 - a2*g1)*idet; c2r[unsafe_offset=2] =  (a1*b2 - a2*b1)*idet
-    c2r[unsafe_offset=3] = -d1*idet;                 c2r[unsafe_offset=4] =  (a0*g2 - a2*g0)*idet; c2r[unsafe_offset=5] = -(a0*b2 - a2*b0)*idet
-    c2r[unsafe_offset=6] =  d2*idet;                 c2r[unsafe_offset=7] = -(a0*g1 - a1*g0)*idet; c2r[unsafe_offset=8] =  (a0*b1 - a1*b0)*idet
+    camera.write_inverses(w2c, c2r)
+    var projector = camera.with_inverses(w2c, c2r)
 
 
     # The first n_pix light paths are DETERMINISTICALLY paired with that
@@ -146,8 +132,8 @@ def _bdpt_render_core(
             var base = lp_idx * _BDPT_MAX_VERTS
             for local in range(Int(lvc_path_len[unsafe_offset=lp_idx])):
                 var r = _bdpt_connect_to_camera(
-                    lvc[unsafe_offset=base + local], sd, scratch_light.unsafe_offset(lp_idx), c2w,
-                    w2c, c2r, Int32(fw), Int32(fh), px_scale,
+                    lvc[unsafe_offset=base + local], sd, scratch_light.unsafe_offset(lp_idx), projector,
+                    res, px_scale,
                     Float32(n_light_paths_merge), mis_vm_weight_factor,
                     lvc, base + local)
                 splat_fx[unsafe_offset=base + local] = r[1] if r[0] else Float32(-1)
@@ -176,7 +162,7 @@ def _bdpt_render_core(
             var cpcg = PCG32(base_seed ^ UInt64(pix * 6364136223846793005 + 1442695040888963407),
                               UInt64(si * 2654435761 + 1))
             var (contrib, contrib_merge, alb, _cpu_vn, _cpu_vf, _cpu_vt) = _bdpt_trace_camera_and_connect[False](
-                r2c, c2w, res.pixel(pix), sd, cpcg, has_med, scratch_cam.unsafe_offset(pix), lvc, pix, Int(lvc_path_len[unsafe_offset=pix]),
+                camera, res.pixel(pix), sd, cpcg, has_med, scratch_cam.unsafe_offset(pix), lvc, pix, Int(lvc_path_len[unsafe_offset=pix]),
                 merge_next, merge_heads, merge_inv_cell, merge_r2, merge_norm,
                 px_scale, mis_vc_weight_factor, mis_vm_weight_factor, Float32(n_light_paths_merge), pass_wl,
                 film_filter_of(psc[unsafe_offset=0].filter_type, psc[unsafe_offset=0].filter_sigma,

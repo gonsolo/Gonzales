@@ -11,6 +11,7 @@ from std.bit import count_trailing_zeros
 from gonzales.core.transform import Mat4
 from gonzales.core.geometry import dot, cross, Point3f, Point2f, Vec3f, Frame, RGB, PI, TWO_PI, INV_PI, safe_sqrt, _is_real_ptr, store_vec3, _atan2f, point3f, fast_sincos, Resolution
 from gonzales.core.sampling import ThinLens
+from gonzales.core.camera import Camera
 from gonzales.core.env import DebugSwitches
 from gonzales.scene.appearance.materials import Material, fr_dielectric, MeasuredBRDF
 from gonzales.scene.appearance.materials import GpuTexture, NormalSlopeMap
@@ -3431,9 +3432,8 @@ def build_bvh2_split(
 # regardless of the cycle -- rendering.mojo re-exposes it via its own import
 # so pipeline.mojo's existing `from .rendering import render_aux_buffers`
 # still resolves.
-def render_aux_buffers[Osc: Origin[mut=True], Onm: Origin[mut=True], Oc2w: Origin[mut=True], Odp: Origin[mut=True], Owp: Origin[mut=True] = MutUntrackedOrigin, Omi: Origin[mut=True] = MutUntrackedOrigin](
-    rasterToCamera: Pointer[Float32, MutUntrackedOrigin],
-    cameraToWorld:  Pointer[Float32, Oc2w],
+def render_aux_buffers[Osc: Origin[mut=True], Onm: Origin[mut=True], Odp: Origin[mut=True], Owp: Origin[mut=True] = MutUntrackedOrigin, Omi: Origin[mut=True] = MutUntrackedOrigin](
+    camera: Camera,
     res: Resolution,
     scene: Pointer[SceneView, Osc],
     normals_out: Pointer[Float32, Onm],
@@ -3447,34 +3447,14 @@ def render_aux_buffers[Osc: Origin[mut=True], Onm: Origin[mut=True], Oc2w: Origi
 ):
     var n_pixels = res.pixel_count()
     var sd = scene[unsafe_offset=0]
-    var org = Point3f(cameraToWorld[unsafe_offset=12], cameraToWorld[unsafe_offset=13], cameraToWorld[unsafe_offset=14])
     var isects = unsafe_alloc[Intersection](n_pixels)
 
     def trace_pixel(i: Int) {imm}:
-        var film = res.pixel(i).center()
-        var filmX = film.x
-        var filmY = film.y
+        var center = camera.center_ray(res.pixel(i).center())
+        var org = center.origin
+        var dir = center.direction
 
-        # rasterToCamera (column-major 4×4), no filter offset
-        var cx = rasterToCamera[unsafe_offset=0]*filmX + rasterToCamera[unsafe_offset=4]*filmY + rasterToCamera[unsafe_offset=12]
-        var cy = rasterToCamera[unsafe_offset=1]*filmX + rasterToCamera[unsafe_offset=5]*filmY + rasterToCamera[unsafe_offset=13]
-        var cz = rasterToCamera[unsafe_offset=2]*filmX + rasterToCamera[unsafe_offset=6]*filmY + rasterToCamera[unsafe_offset=14]
-        var cw = rasterToCamera[unsafe_offset=3]*filmX + rasterToCamera[unsafe_offset=7]*filmY + rasterToCamera[unsafe_offset=15]
-        if cw != Float32(0.0) and cw != Float32(1.0):
-            cx /= cw; cy /= cw; cz /= cw
-        var cl = sqrt(cx*cx + cy*cy + cz*cz)
-        if cl > Float32(0): cx /= cl; cy /= cl; cz /= cl
-
-        # cameraToWorld rotation (upper-left 3×3)
-        var dir = Vec3f(
-            cameraToWorld[unsafe_offset=0]*cx + cameraToWorld[unsafe_offset=4]*cy + cameraToWorld[unsafe_offset=8]*cz,
-            cameraToWorld[unsafe_offset=1]*cx + cameraToWorld[unsafe_offset=5]*cy + cameraToWorld[unsafe_offset=9]*cz,
-            cameraToWorld[unsafe_offset=2]*cx + cameraToWorld[unsafe_offset=6]*cy + cameraToWorld[unsafe_offset=10]*cz,
-        )
-        var dl = dir.length()
-        if dl > Float32(0): dir = dir / dl
-
-        var ray = sd.motion.at(sd.lens.mid_time()).camera_ray(Ray(org, dir))
+        var ray = sd.motion.at(sd.lens.mid_time()).camera_ray(center)
         # A scene with literally zero mesh/curve/instance primitives (e.g.
         # clouds.pbrt -- one analytic sphere plus a heterogeneous medium, no
         # mesh Shape at all) still has *some* bvh2Nodes/primIds allocation,

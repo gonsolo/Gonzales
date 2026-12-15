@@ -8,7 +8,8 @@ from std.memory import bitcast
 from gonzales.core.geometry import Point3f, Vec3f, dot, PI, INV_FOUR_PI, Point2i, Resolution
 from gonzales.scene.shapes.primitives import Intersection
 from gonzales.scene.accel.bvh import SceneView
-from gonzales.core.sampling import power_heuristic, FilmFilter, filter_eval_2d, filter_integral_2d, sample_disk_concentric
+from gonzales.core.sampling import power_heuristic, FilmFilter, filter_eval_2d, filter_integral_2d
+from gonzales.core.camera import Camera, camera_image_to_solid_angle
 from gonzales.core.rng import PCG32
 from gonzales.core.spectrum import SpectralSample, spec_illum
 from gonzales.paths.vcm.vertex import _BDPT_MAX_VERTS, BDPTVertex, vcm_light_dvcm
@@ -38,45 +39,6 @@ def _bdpt_store_lvc_vertex(
     lvc[unsafe_offset=lp_idx * _BDPT_MAX_VERTS + local_idx] = v
 
 # ── LVC connection scale factor ──────────────────────────────────────────────
-
-@always_inline
-def _bdpt_world_to_raster(
-    p_world: Vec3f,
-    w2c: Pointer[Float32, MutUntrackedOrigin],     # inverse(cameraToWorld), col-major
-    c2r: Pointer[Float32, MutUntrackedOrigin],     # inverse of the 3x3 raster->camera map, row-major
-    fw: Int32, fh: Int32,
-    lx: Float32 = Float32(0), ly: Float32 = Float32(0),   # a point on a thin lens (camera space)
-    focal_distance: Float32 = Float32(0),
-) -> Tuple[Bool, Float32, Float32, Float32]:
-    """Project a world point onto the film. Returns (ok, filmX, filmY,
-    cos_theta), where cos_theta is the angle between the camera's forward"""
-    # world -> camera
-    var px = p_world[0]; var py = p_world[1]; var pz = p_world[2]
-    var cx = w2c[unsafe_offset=0]*px + w2c[unsafe_offset=4]*py + w2c[unsafe_offset=8]*pz  + w2c[unsafe_offset=12]
-    var cy = w2c[unsafe_offset=1]*px + w2c[unsafe_offset=5]*py + w2c[unsafe_offset=9]*pz  + w2c[unsafe_offset=13]
-    var cz = w2c[unsafe_offset=2]*px + w2c[unsafe_offset=6]*py + w2c[unsafe_offset=10]*pz + w2c[unsafe_offset=14]
-    cx -= lx; cy -= ly
-    if cz <= Float32(1e-6):
-        return (False, Float32(0), Float32(0), Float32(0))   # behind the lens
-    var clen = sqrt(cx*cx + cy*cy + cz*cz)
-    if clen <= Float32(1e-12):
-        return (False, Float32(0), Float32(0), Float32(0))
-    var cos_theta = cz / clen                                # forward axis is +z
-    if focal_distance > Float32(0):
-        # Through the lens point to the focus plane; the pinhole projects that point to the same film position.
-        var ft = focal_distance / cz
-        cx = lx + cx * ft; cy = ly + cy * ft; cz = focal_distance
-    # camera-space direction -> (filmX, filmY): q = C2R . c, then divide
-    var q0 = c2r[unsafe_offset=0]*cx + c2r[unsafe_offset=1]*cy + c2r[unsafe_offset=2]*cz
-    var q1 = c2r[unsafe_offset=3]*cx + c2r[unsafe_offset=4]*cy + c2r[unsafe_offset=5]*cz
-    var q2 = c2r[unsafe_offset=6]*cx + c2r[unsafe_offset=7]*cy + c2r[unsafe_offset=8]*cz
-    if abs(q2) <= Float32(1e-12):
-        return (False, Float32(0), Float32(0), Float32(0))
-    var fx = q0 / q2
-    var fy = q1 / q2
-    if fx < Float32(0) or fy < Float32(0) or fx >= Float32(fw) or fy >= Float32(fh):
-        return (False, Float32(0), Float32(0), Float32(0))
-    return (True, fx, fy, cos_theta)
 
 @always_inline
 def _bdpt_splat_filtered[use_atomics: Bool](
@@ -118,10 +80,8 @@ def _bdpt_connect_to_camera(
     lv: BDPTVertex,
     ref sd: SceneView,
     scratch: Pointer[Intersection, MutUntrackedOrigin],
-    c2w: Pointer[Float32, MutUntrackedOrigin],
-    w2c: Pointer[Float32, MutUntrackedOrigin],
-    c2r: Pointer[Float32, MutUntrackedOrigin],
-    fw: Int32, fh: Int32,
+    projector: Camera,   # with its inverses
+    res: Resolution,
     px_scale: Float32,
     n_light_paths_f: Float32,
     mis_vm_weight_factor: Float32,
@@ -138,18 +98,17 @@ def _bdpt_connect_to_camera(
         return (False, Float32(-1), Float32(-1), SpectralSample(Float32(0)))
 
     var motion = sd.motion.at(lv.time)
+    var camera = projector.with_lens(sd.lens)
     var lp = lv.pos.to_simd()
     var lx = Float32(0); var ly = Float32(0)
     if sd.lens.radius > Float32(0):
         # The vertex position is itself random, so a hash of it serves as the lens sample.
         var pb = bitcast[DType.uint32, 4](SIMD[DType.float32, 4](lp[0], lp[1], lp[2], Float32(0)))
         var pcg = PCG32(UInt64(pb[0]) | (UInt64(pb[1]) << 32), UInt64(pb[2]) << 1 | UInt64(k) << 33 | UInt64(1))
-        var d = sample_disk_concentric(pcg.next_2d())
-        lx = sd.lens.radius * d.x; ly = sd.lens.radius * d.y
-    var cam_pos = Vec3f(c2w[unsafe_offset=0]*lx + c2w[unsafe_offset=4]*ly + c2w[unsafe_offset=12],
-                        c2w[unsafe_offset=1]*lx + c2w[unsafe_offset=5]*ly + c2w[unsafe_offset=13],
-                        c2w[unsafe_offset=2]*lx + c2w[unsafe_offset=6]*ly + c2w[unsafe_offset=14])
-    cam_pos = motion.camera_point(cam_pos)
+        var d = camera.lens_sample(pcg.next_2d())
+        lx = d.x; ly = d.y
+    var lens_pos = camera.lens_point(lx, ly)
+    var cam_pos = motion.camera_point(Vec3f(lens_pos.x, lens_pos.y, lens_pos.z))
     var d3 = cam_pos - lp
     var dist2 = dot(d3, d3)
     if dist2 < Float32(1e-8):
@@ -157,7 +116,7 @@ def _bdpt_connect_to_camera(
     var dist = sqrt(dist2)
     var dir_to_cam = d3 * (Float32(1) / dist)
 
-    var pr = _bdpt_world_to_raster(motion.camera_point(lp, back=True), w2c, c2r, fw, fh, lx, ly, sd.lens.focal_distance if sd.lens.radius > Float32(0) else Float32(0))
+    var pr = camera.project(motion.camera_point(lp, back=True), res, lx, ly)
     if not pr[0]:
         return (False, Float32(-1), Float32(-1), SpectralSample(Float32(0)))
     var cos_at_camera = pr[3]
@@ -177,9 +136,7 @@ def _bdpt_connect_to_camera(
     if Tr.is_black():
         return (False, Float32(-1), Float32(-1), SpectralSample(Float32(0)))
 
-    var image_plane_dist = Float32(1) / max(px_scale, Float32(1e-12))
-    var ipcd = image_plane_dist / cos_at_camera
-    var image_to_solid_angle = (ipcd * ipcd) / cos_at_camera
+    var image_to_solid_angle = camera_image_to_solid_angle(px_scale, cos_at_camera)
     # `_eval_vertex` already carries |cos| at the light vertex, so it is
     # deliberately NOT reapplied here (see the docstring).
     var geom = image_to_solid_angle / dist2

@@ -215,7 +215,7 @@ def finish_render[Op: Origin[mut=True], Oa: Origin[mut=True]](
     var normals = unsafe_alloc[Float32](n_pix * 3)
     var depth = unsafe_alloc[Float32](n_pix)
     var sd_local = sd
-    render_aux_buffers(psc[unsafe_offset=0].raster_to_camera, psc[unsafe_offset=0].camera_to_world,
+    render_aux_buffers(psc[unsafe_offset=0].camera(),
                        res, Pointer(to=sd_local), normals, depth)
     var out = unsafe_alloc[Float32](n_pix * 3)
     if no_denoise:

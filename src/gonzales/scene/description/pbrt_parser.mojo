@@ -1,5 +1,6 @@
 from std.collections import Array
 from std.ffi import external_call
+from gonzales.core.camera import Camera
 from gonzales.core.env import env_str, env_int, env_on, DebugSwitches
 from std.time import perf_counter_ns
 from std.memory.alloc import unsafe_alloc
@@ -188,6 +189,10 @@ struct ParsedScene_Mojo:
     # the dedup+load loop near the materials array build below.
     var measured_brdfs:  Pointer[MeasuredBRDF, MutUntrackedOrigin]
     var measured_count:  Int32
+
+    def camera(self) -> Camera:
+        """A pinhole view of the matrices."""
+        return Camera(self.raster_to_camera, self.camera_to_world)
 
     def camera_lens(self) -> ThinLens:
         return ThinLens(self.camera_lens_radius, self.camera_focal_distance, self.shutter, self.motion_count > Int32(0), self.camera_medium)
@@ -4927,8 +4932,7 @@ def mojo_parsed_scene_descriptor(
     sd[unsafe_offset=0].vcmCamX = Float32(0); sd[unsafe_offset=0].vcmCamY = Float32(0); sd[unsafe_offset=0].vcmCamZ = Float32(0)
     sd[unsafe_offset=0].vcmFootprint     = Float32(0)   # CPU VCM: one global radius
     sd[unsafe_offset=0].vcmMergeR        = Float32(0)
-    sd[unsafe_offset=0].camFp            = camera_footprint(psc[unsafe_offset=0].raster_to_camera,
-        psc[unsafe_offset=0].camera_to_world, psc[unsafe_offset=0].resolution(),
+    sd[unsafe_offset=0].camFp            = camera_footprint(psc[unsafe_offset=0].camera(), psc[unsafe_offset=0].resolution(),
         Int(psc[unsafe_offset=0].samples_per_pixel))
     sd[unsafe_offset=0].distantLights    = psc[unsafe_offset=0].distant_lights
     sd[unsafe_offset=0].distantLightCount = Int64(psc[unsafe_offset=0].distant_count)

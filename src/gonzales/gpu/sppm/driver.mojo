@@ -163,8 +163,7 @@ def sppm_render_gpu(
             var c2w_ptr = c2w_buf.unsafe_ptr().unsafe_bitcast[Float32]().unsafe_origin_cast[MutUntrackedOrigin]()
 
             var (spectral_coeffs, spectral_res, spectral_cie_x, spectral_cie_y, spectral_cie_z, spectral_d65) = handle[].spectral.unsafe_ptrs()
-            handle[].cam_fp = camera_footprint(psc[unsafe_offset=0].raster_to_camera,
-                psc[unsafe_offset=0].camera_to_world,
+            handle[].cam_fp = camera_footprint(psc[unsafe_offset=0].camera(),
                 res, _VP_SAMPLES)
             var gsd = handle[].scene_descriptor()
 

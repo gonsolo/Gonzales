@@ -1,6 +1,7 @@
 from std.ffi import external_call
 from std.memory.alloc import unsafe_alloc
 from std.math import sqrt
+from gonzales.core.camera import Camera
 from gonzales.core.geometry import Point3f, Vec3f, Resolution
 
 # Mirror of C struct CameraState from viewer.h (40 bytes, pointer-passed).
@@ -50,8 +51,8 @@ def viewer_take_key(v: ViewerHandle) -> Int32:
 def viewer_destroy(v: ViewerHandle):
     external_call["viewer_destroy", NoneType, ViewerHandle](v)
 
-# Build a column-major camera-to-world matrix from position/direction/up.
-def build_camera_to_world[Ocs: Origin[mut=True], Oc2w: Origin[mut=True]](cs: Pointer[CameraState, Ocs], c2w: Pointer[Float32, Oc2w]):
+# Set the camera pose from position/direction/up.
+def build_camera_to_world[Ocs: Origin[mut=True]](cs: Pointer[CameraState, Ocs], camera: Camera):
     var dx = cs[unsafe_offset=0].direction.x; var dy = cs[unsafe_offset=0].direction.y; var dz = cs[unsafe_offset=0].direction.z
     var ux = cs[unsafe_offset=0].up.x;        var uy = cs[unsafe_offset=0].up.y;        var uz = cs[unsafe_offset=0].up.z
 
@@ -68,15 +69,7 @@ def build_camera_to_world[Ocs: Origin[mut=True], Oc2w: Origin[mut=True]](cs: Poi
     var tuy = rz * dx - rx * dz
     var tuz = rx * dy - ry * dx
 
-    # Column 0: right
-    c2w[unsafe_offset=0] = rx;  c2w[unsafe_offset=1] = ry;  c2w[unsafe_offset=2] = rz;  c2w[unsafe_offset=3] = Float32(0)
-    # Column 1: true_up
-    c2w[unsafe_offset=4] = tux; c2w[unsafe_offset=5] = tuy; c2w[unsafe_offset=6] = tuz; c2w[unsafe_offset=7] = Float32(0)
-    # Column 2: dir (forward = camera +Z)
-    c2w[unsafe_offset=8] = dx;  c2w[unsafe_offset=9] = dy;  c2w[unsafe_offset=10] = dz; c2w[unsafe_offset=11] = Float32(0)
-    # Column 3: position
-    c2w[unsafe_offset=12] = cs[unsafe_offset=0].position.x; c2w[unsafe_offset=13] = cs[unsafe_offset=0].position.y
-    c2w[unsafe_offset=14] = cs[unsafe_offset=0].position.z; c2w[unsafe_offset=15] = Float32(1)
+    camera.set_pose(Vec3f(rx, ry, rz), Vec3f(tux, tuy, tuz), Vec3f(dx, dy, dz), cs[unsafe_offset=0].position)
 
 
 def viewer_denoise_enabled(v: ViewerHandle) -> Int32:

@@ -17,7 +17,8 @@ from gonzales.scene.shapes.primitives import mesh_pos, mesh_point, mesh_material
 from gonzales.transport.render_state import PathState, MIN_RAY_PDF_NONE, SssWalk, ShadowTask, SHADOW_SLOTS
 from gonzales.transport.restir_di import DIReservoir, di_reservoir_init
 from gonzales.integrators.pt.restir_vol import VolReservoir, vol_reservoir_init
-from gonzales.core.sampling import gen_primary_ray_state, ThinLens, camera_sample_time
+from gonzales.core.camera import Camera, gen_primary_ray_state
+from gonzales.core.sampling import ThinLens, camera_sample_time
 from gonzales.core.spectrum import SpectralSample, spectral_sample_to_rgb
 from gonzales.core.transform import transform_normal, Mat4
 from gonzales.scene.accel.vulkaninterop import VulkanInteropRtSceneHandle, vulkaninterop_rt_trace
@@ -297,11 +298,10 @@ def gen_primary_rays_wavefront_gpu(
     var lens = ThinLens(lens_radius, focal_distance, SIMD[DType.float32, 2](shutter_open, shutter_close), timed != Int32(0), camera_medium)
     var (ray, pcg_state, pcg_inc, sobol_idx, wavelengths, sobol_seed) = gen_primary_ray_state(
         Point2i.from_index(px_flat, fw), si, Int(log2spp), Int(n_base4),
-        rng_seed, sobol_matrices, r2c, c2w,
+        rng_seed, sobol_matrices, Camera(r2c, c2w, lens),
         filter_norm_x, filter_sigma, filter_support_x,
         filter_norm_y, filter_support_y,
         filter_type, filter_lut,
-        lens=lens,
     )
     var time = camera_sample_time(lens, sobol_idx, sobol_seed, sobol_matrices)
     ray = motion.at(time).camera_ray(ray)
@@ -2088,11 +2088,10 @@ def gen_primary_rays_gpu(
     var lens = ThinLens(lens_radius, focal_distance, SIMD[DType.float32, 2](shutter_open, shutter_close), timed != Int32(0), camera_medium)
     var (ray, pcg_state, pcg_inc, sobol_idx, wavelengths, sobol_seed) = gen_primary_ray_state(
         Point2i.from_index(tid, fw), si, Int(log2spp), Int(n_base4),
-        rng_seed, sobol_matrices, r2c, c2w,
+        rng_seed, sobol_matrices, Camera(r2c, c2w, lens),
         filter_norm_x, filter_sigma, filter_support_x,
         filter_norm_y, filter_support_y,
         filter_type,
-        lens=lens,
     )
     var time = camera_sample_time(lens, sobol_idx, sobol_seed, sobol_matrices)
     ray = motion.at(time).camera_ray(ray)
@@ -2138,25 +2137,7 @@ def pack_center_rays_gpu(
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
     if tid >= res.pixel_count():
         return
-    var film = res.pixel(tid).center()
-    var filmX = film.x
-    var filmY = film.y
-    var cx = r2c[unsafe_offset=0]*filmX + r2c[unsafe_offset=4]*filmY + r2c[unsafe_offset=12]
-    var cy = r2c[unsafe_offset=1]*filmX + r2c[unsafe_offset=5]*filmY + r2c[unsafe_offset=13]
-    var cz = r2c[unsafe_offset=2]*filmX + r2c[unsafe_offset=6]*filmY + r2c[unsafe_offset=14]
-    var cw = r2c[unsafe_offset=3]*filmX + r2c[unsafe_offset=7]*filmY + r2c[unsafe_offset=15]
-    if cw != Float32(0.0) and cw != Float32(1.0):
-        cx /= cw; cy /= cw; cz /= cw
-    var cl = sqrt(cx*cx + cy*cy + cz*cz)
-    if cl > Float32(0): cx /= cl; cy /= cl; cz /= cl
-    var dir = Vec3f(
-        c2w[unsafe_offset=0]*cx + c2w[unsafe_offset=4]*cy + c2w[unsafe_offset=8]*cz,
-        c2w[unsafe_offset=1]*cx + c2w[unsafe_offset=5]*cy + c2w[unsafe_offset=9]*cz,
-        c2w[unsafe_offset=2]*cx + c2w[unsafe_offset=6]*cy + c2w[unsafe_offset=10]*cz,
-    )
-    var dl = dir.length()
-    if dl > Float32(0): dir = dir / dl
-    var ray = motion.camera_ray(Ray(Point3f(c2w[unsafe_offset=12], c2w[unsafe_offset=13], c2w[unsafe_offset=14]), dir))
+    var ray = motion.camera_ray(Camera(r2c, c2w).center_ray(res.pixel(tid).center()))
     var idx = tid * 8
     rays[unsafe_offset=idx + 0] = ray.origin.x
     rays[unsafe_offset=idx + 1] = ray.origin.y
@@ -2199,31 +2180,11 @@ def gen_aux_buffers_gpu(
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
     if tid >= res.pixel_count():
         return
-    var film = res.pixel(tid).center()
-    var filmX = film.x
-    var filmY = film.y
+    var center = Camera(r2c, c2w).center_ray(res.pixel(tid).center())
+    var org = center.origin
+    var dir = center.direction
 
-    # Raster → camera
-    var cx = r2c[unsafe_offset=0]*filmX + r2c[unsafe_offset=4]*filmY + r2c[unsafe_offset=12]
-    var cy = r2c[unsafe_offset=1]*filmX + r2c[unsafe_offset=5]*filmY + r2c[unsafe_offset=13]
-    var cz = r2c[unsafe_offset=2]*filmX + r2c[unsafe_offset=6]*filmY + r2c[unsafe_offset=14]
-    var cw = r2c[unsafe_offset=3]*filmX + r2c[unsafe_offset=7]*filmY + r2c[unsafe_offset=15]
-    if cw != Float32(0.0) and cw != Float32(1.0):
-        cx /= cw; cy /= cw; cz /= cw
-    var cl = sqrt(cx*cx + cy*cy + cz*cz)
-    if cl > Float32(0): cx /= cl; cy /= cl; cz /= cl
-
-    # Camera → world
-    var dir = Vec3f(
-        c2w[unsafe_offset=0]*cx + c2w[unsafe_offset=4]*cy + c2w[unsafe_offset=8]*cz,
-        c2w[unsafe_offset=1]*cx + c2w[unsafe_offset=5]*cy + c2w[unsafe_offset=9]*cz,
-        c2w[unsafe_offset=2]*cx + c2w[unsafe_offset=6]*cy + c2w[unsafe_offset=10]*cz,
-    )
-    var dl = dir.length()
-    if dl > Float32(0): dir = dir / dl
-    var org = Point3f(c2w[unsafe_offset=12], c2w[unsafe_offset=13], c2w[unsafe_offset=14])
-
-    var ray = motion.camera_ray(Ray(org, dir))
+    var ray = motion.camera_ray(center)
     if hits_traced == Int32(0):
         var dummy_id = PrimId(Int64(-1), Int64(-1), Int64(0), Int32(-1), PrimKind.triangle, Int8(0), Int8(0), Int8(0))
         isects_tmp[unsafe_offset=tid] = Intersection(dummy_id, Float32(1e38), Float32(0), Float32(0), Int8(0), Int8(0), Int8(0), Int8(0))
@@ -2285,9 +2246,9 @@ def gen_aux_buffers_gpu(
     material_id_out[unsafe_offset=tid] = Int32(isects_tmp[unsafe_offset=tid].primId.materialIndex) if isects_tmp[unsafe_offset=tid].hit != Int8(0) else Int32(-1)
 
 
-def gpu_gen_aux_buffers[Oc: Origin[mut=True]](
+def gpu_gen_aux_buffers(
     handlePtr: Pointer[GpuSceneHandle, MutUntrackedOrigin],
-    c2w: Pointer[Float32, Oc],
+    camera: Camera,
     n: Int64,
     # --rt-hardware: the center rays are traced on the RT cores, the CUDA BVH does not hold the scene.
     rt_rays: Optional[DeviceBuffer[DType.float32]] = None,
@@ -2304,7 +2265,7 @@ def gpu_gen_aux_buffers[Oc: Origin[mut=True]](
     comptime if has_accelerator():
         try:
             var handle = handlePtr
-            handle[].ctx.enqueue_copy(handle[].c2w_buf, c2w.unsafe_bitcast[UInt8]())
+            handle[].ctx.enqueue_copy(handle[].c2w_buf, camera.pose_data().unsafe_bitcast[UInt8]())
             comptime block_size = 256
             var grid_n = ceildiv(n_pix, block_size)
             var rt_hits = Int32(0)

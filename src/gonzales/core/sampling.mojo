@@ -1,8 +1,7 @@
 from std.math import sqrt, log, exp, cos, sin
 from std.bit import count_trailing_zeros
 from gonzales.core.rng import mix_bits_u64
-from gonzales.core.geometry import Vec3f, Point3f, dot, cross, Frame, PI, TWO_PI, _is_real_ptr, fast_sincos, Ray, Point2f, Vec2f, Point2i
-from gonzales.core.spectrum import SampledWavelengths, sample_wavelengths
+from gonzales.core.geometry import Vec3f, dot, cross, Frame, PI, TWO_PI, _is_real_ptr, fast_sincos, Point2f, Vec2f, Point2i
 
 # ── Multiple-importance sampling ───────────────────────────────────────────────
 # See: docs/04_sampling.md — Multiple Importance Sampling
@@ -549,13 +548,7 @@ def triangle_sample_1d(u: Float32, radius: Float32) -> Float32:
     else:
         return radius * (Float32(1.0) - sqrt(Float32(2.0) * (Float32(1.0) - u)))
 
-# ── Shared primary-ray generation ─────────────────────────────────────────────
-# Encapsulates the duplicated Sobol + Gaussian-filter + rasterToCamera +
-# cameraToWorld math used by both the CPU tile renderer and the two GPU
-# gen_primary_rays kernels.
-#
-# Returns the world-space Ray and the PCG seed pair for the path.
-# `pixel` is the integer pixel coordinate; si is the sample index (Int32).
+# ── Lens and shutter ──────────────────────────────────────────────────────────
 struct ThinLens(TrivialRegisterPassable):
     """pbrt's PerspectiveCamera lens and shutter: radius 0 is a pinhole; timed: a camera sample also draws a time."""
     var radius: Float32
@@ -618,135 +611,10 @@ def sample_disk_concentric(u: Point2f) -> Vec2f:
 
 
 @always_inline
-def camera_ray_from_film_xy[Oc2w: Origin[mut=True] = MutUntrackedOrigin](
-    filmX: Float32, filmY: Float32,
-    r2c: Pointer[Float32, MutUntrackedOrigin],   # rasterToCamera  (16 Float32, col-major)
-    c2w: Pointer[Float32, Oc2w],                 # cameraToWorld   (16 Float32, col-major)
-    lens: ThinLens = ThinLens.pinhole(), u_lens: Point2f = Point2f(0.5),
-) -> Tuple[Vec3f, Point3f, Float32]:
-    """The raster->camera->world transform alone: film-space (filmX, filmY)
-    to a normalized world-space ray direction, the camera's world origin, and
-    the PRE-normalize camera-space direction length (camLen below) -- a
-    texture-footprint cone needs that to turn r2c's own per-pixel derivative
-    into a pixel angle (|r2c[0..2]| / camLen; camLen is preserved by c2w's
-    rotation, so the camera-space and world-space lengths are the same
-    scalar). Callers that only want the ray discard it.
-
-    Deliberately just the matrix math, not primary-ray generation as a whole
-    -- gen_primary_ray_state below wraps this with Sobol sampling, the scene's
-    reconstruction filter and hero-wavelength selection, which SPPM/VCM/the
-    --pixel and Vulkan-RT debug paths each want done differently (uniform PCG
-    jitter, a bare pixel centre, or none at all). Pulling in the whole thing
-    would force gen_primary_ray_state's Sobol+filter+wavelength conventions
-    onto callers that deliberately use different ones.
-    
-    Was this same ~12-line block copy-pasted at four sites (sppm.mojo,
-    bdpt_*.mojo, and twice in pipeline.mojo -- one of which said so in its own
-    comment: "same raster_to_camera/camera_to_world math as debug_trace_pixel
-    above") with no shared function, despite one existing one call away."""
-    var cx = r2c[unsafe_offset=0]*filmX + r2c[unsafe_offset=4]*filmY + r2c[unsafe_offset=12]
-    var cy = r2c[unsafe_offset=1]*filmX + r2c[unsafe_offset=5]*filmY + r2c[unsafe_offset=13]
-    var cz = r2c[unsafe_offset=2]*filmX + r2c[unsafe_offset=6]*filmY + r2c[unsafe_offset=14]
-    var cw = r2c[unsafe_offset=3]*filmX + r2c[unsafe_offset=7]*filmY + r2c[unsafe_offset=15]
-    var w_div = Float32(1.0)
-    if cw != Float32(0.0) and cw != Float32(1.0):
-        cx /= cw; cy /= cw; cz /= cw
-        w_div = abs(cw)
-    var camLen = sqrt(cx*cx + cy*cy + cz*cz)
-    if camLen > Float32(0.0):
-        cx /= camLen; cy /= camLen; cz /= camLen
-    # The length returned is the PRE-divide one. r2c is projective (pbrt's
-    # rasterToCamera lands on the near plane, z = 0.01), and its first column
-    # is the per-pixel derivative BEFORE the divide by w, so a pixel's angle
-    # is |r2c[0..2]| / (camLen * w). Returning the post-divide camLen made
-    # that ratio 1/near = 100x too large: SPPM's bump footprint (its only
-    # consumer) spanned whole texture tiles, and barcelona's displaced deck
-    # rendered as smooth blobs instead of gravel.
-    var camLenPre = camLen * w_div
-    var lx = Float32(0); var ly = Float32(0)
-    if lens.radius > Float32(0) and cz > Float32(0):
-        var d = sample_disk_concentric(u_lens)
-        lx = lens.radius * d.x; ly = lens.radius * d.y
-        var ft = lens.focal_distance / cz
-        cx = cx * ft - lx; cy = cy * ft - ly; cz = cz * ft
-        var fl = sqrt(cx*cx + cy*cy + cz*cz)
-        cx /= fl; cy /= fl; cz /= fl
-
-    var dx = c2w[unsafe_offset=0]*cx + c2w[unsafe_offset=4]*cy + c2w[unsafe_offset=8]*cz
-    var dy = c2w[unsafe_offset=1]*cx + c2w[unsafe_offset=5]*cy + c2w[unsafe_offset=9]*cz
-    var dz = c2w[unsafe_offset=2]*cx + c2w[unsafe_offset=6]*cy + c2w[unsafe_offset=10]*cz
-    var dirLen = sqrt(dx*dx + dy*dy + dz*dz)
-    if dirLen > Float32(0.0):
-        dx /= dirLen; dy /= dirLen; dz /= dirLen
-
-    var org = Point3f(c2w[unsafe_offset=0]*lx + c2w[unsafe_offset=4]*ly + c2w[unsafe_offset=12],
-                      c2w[unsafe_offset=1]*lx + c2w[unsafe_offset=5]*ly + c2w[unsafe_offset=13],
-                      c2w[unsafe_offset=2]*lx + c2w[unsafe_offset=6]*ly + c2w[unsafe_offset=14])
-    return (Vec3f(dx, dy, dz), org, camLenPre)
-
-
-@always_inline
 def sobol_dim_seed(seed: UInt32, dim: Int) -> UInt32:
     """The Owen scramble of a Sobol dimension: one per render and dimension, as pbrt's ZSobolSampler. A seed per sample
     made each pixel's points no better spread than PCG's (a 4% reflection read as a sparkle at 128 spp)."""
     return mix_bits_u64((UInt64(seed) << 32) ^ (UInt64(dim) * UInt64(0x9E3779B97F4A7C15)))
-
-
-def gen_primary_ray_state[Oc2w: Origin[mut=True] = MutUntrackedOrigin](
-    pixel: Point2i, si: Int32,
-    log2spp: Int, n_base4: Int,
-    rng_seed: UInt64,   # the one render seed: PCG and the Sobol scramble both come from it
-    sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
-    r2c: Pointer[Float32, MutUntrackedOrigin],   # rasterToCamera  (16 Float32, col-major)
-    c2w: Pointer[Float32, Oc2w],   # cameraToWorld   (16 Float32, col-major)
-    filter_norm_x: Float32, filter_sigma: Float32, filter_support_x: Float32,
-    filter_norm_y: Float32, filter_support_y: Float32,
-    filter_type: Int32 = Int32(0),
-    filter_lut: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-    sobol_pixel_part: Int64 = Int64(-1),   # sobol_index_pixel_part for this pixel, when the caller loops samples; -1 = compute
-    lens: ThinLens = ThinLens.pinhole(),
-) -> Tuple[Ray, UInt64, UInt64, UInt64, SampledWavelengths, UInt32]:
-    """Shared Sobol + filter + camera-transform primary ray generator.
-    Returns (ray, pcg_state, pcg_inc, sobol_idx, wavelengths, sobol_seed).
-    """
-    var morton_base = encode_morton2(UInt32(pixel.x), UInt32(pixel.y)) << UInt64(log2spp)
-    var morton_idx  = morton_base | UInt64(si)
-    var sobol_idx: UInt64
-    if sobol_pixel_part >= 0 and Int(si) < (1 << log2spp):
-        sobol_idx = UInt64(sobol_pixel_part) | sobol_index_sample_part(morton_idx, 0, log2spp, n_base4)
-    else:
-        sobol_idx = sobol_get_sample_index(morton_idx, 0, log2spp, n_base4)
-    var (pcg_state, pcg_inc) = derive_pcg_seeds(pixel, si, rng_seed)
-    # Dimensions 0 and 1 place the sample on the film, dimension 2 picks the hero wavelength (scrambled like the
-    # per-bounce dimensions, sobol_dim_seed); dimension 3 is only there to make the width a power of two.
-    var seed_dim0 = mix_bits_u64(rng_seed * 2)
-    var seed_dim1 = mix_bits_u64(rng_seed * 2 + 1)
-    var sobol_seed = mix_bits_u64((UInt64(seed_dim0) << 32) | UInt64(seed_dim1))
-    var u3 = sobol_sample_n[4](Int(sobol_idx), 0, SIMD[DType.uint32, 4](seed_dim0, seed_dim1, sobol_dim_seed(sobol_seed, 2), UInt32(0)), sobol_matrices)
-    # filter_norm_x/_y are no longer read: they normalised the old truncated
-    # Gaussian, and filter_sample_2d computes pbrt's kernel from sigma and the
-    # radii directly. Left in the signature so the GPU kernels that forward
-    # them keep their argument layout.
-    var delta = filter_sample_2d(Point2f(u3[0], u3[1]), filter_type, filter_sigma,
-                                            filter_support_x, filter_support_y, filter_lut)
-    var center = pixel.center()
-    var filmX = center.x + delta.x
-    var filmY = center.y + delta.y
-
-    var ul = SIMD[DType.float32, 2](Float32(0.5))
-    if lens.radius > Float32(0):
-        ul = sobol_sample_n[2](Int(sobol_idx), 3, SIMD[DType.uint32, 2](sobol_dim_seed(sobol_seed, 3), sobol_dim_seed(sobol_seed, 4)), sobol_matrices)
-    var (dir, org, _camLen) = camera_ray_from_film_xy(filmX, filmY, r2c, c2w, lens, Point2f(ul[0], ul[1]))
-    var dx = dir.x; var dy = dir.y; var dz = dir.z
-    var orgX = org.x; var orgY = org.y; var orgZ = org.z
-
-    # Hero-wavelength sample — its own Sobol dimension (2), reserved once per
-    # path at primary-ray generation (never resampled per bounce, so hero-
-    # wavelength coherence holds across the whole path).
-    var u_wave = u3[2]
-    var wavelengths = sample_wavelengths(u_wave)
-
-    return (Ray(Point3f(orgX, orgY, orgZ), Vec3f(dx, dy, dz)), pcg_state, pcg_inc, sobol_idx, wavelengths, sobol_seed)
 
 
 @always_inline

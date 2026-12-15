@@ -1,13 +1,13 @@
 """VCM's merge grid over the light vertex cache, and the pass radius."""
 from max.algorithm import parallelize
 from std.atomic import Atomic
-from std.math import sqrt, floor, max, pow
+from std.math import floor, max, pow
 from std.memory.alloc import unsafe_alloc
+from gonzales.core.camera import Camera
 from gonzales.scene.shapes.motion import MotionTable
-from gonzales.core.geometry import Point3f, Vec3f, Resolution
+from gonzales.core.geometry import Resolution, Point2f
 from gonzales.scene.appearance.materials import LobeKind
 from gonzales.scene.shapes.primitives import Intersection, PrimId
-from gonzales.core.geometry import Ray
 from gonzales.scene.accel.bvh import traverse_dispatch
 from gonzales.scene.accel.bvh import SceneView, test_spheres
 from gonzales.estimators.photon_grid import _HSIZE, _hash_cell, grid_reset_cell, grid_count, grid_keep, grid_coin_bits, grid_push
@@ -207,15 +207,13 @@ comptime _VCM_RADIUS_ALPHA = Float32(2.0) / Float32(3.0)  # Georgiev 2012's typi
 
 
 def _camera_typical_distance(
-    rasterToCamera: Pointer[Float32, MutUntrackedOrigin],
-    cameraToWorld: Pointer[Float32, MutUntrackedOrigin],
+    camera: Camera,
     res: Resolution,
     ref sd: SceneView,
     percentile: Float32 = Float32(0.5),
 ) -> Float32:
     """--vcm-radius-from-camera (EXPERIMENTAL, opt-in only): median
     primary-ray hit distance across a coarse 16x16 grid of the film, as an"""
-    var org = Point3f(cameraToWorld[unsafe_offset=12], cameraToWorld[unsafe_offset=13], cameraToWorld[unsafe_offset=14])
     comptime GRID = 16
     var hits = List[Float32]()
     var isects = unsafe_alloc[Intersection](1)
@@ -223,24 +221,7 @@ def _camera_typical_distance(
         for gx in range(GRID):
             var filmX = (Float32(gx) + Float32(0.5)) / Float32(GRID) * Float32(res.width)
             var filmY = (Float32(gy) + Float32(0.5)) / Float32(GRID) * Float32(res.height)
-            # rasterToCamera (column-major 4x4), no filter offset -- same
-            # transform as render_aux_buffers' trace_pixel (bvh.mojo).
-            var cx = rasterToCamera[unsafe_offset=0]*filmX + rasterToCamera[unsafe_offset=4]*filmY + rasterToCamera[unsafe_offset=12]
-            var cy = rasterToCamera[unsafe_offset=1]*filmX + rasterToCamera[unsafe_offset=5]*filmY + rasterToCamera[unsafe_offset=13]
-            var cz = rasterToCamera[unsafe_offset=2]*filmX + rasterToCamera[unsafe_offset=6]*filmY + rasterToCamera[unsafe_offset=14]
-            var cw = rasterToCamera[unsafe_offset=3]*filmX + rasterToCamera[unsafe_offset=7]*filmY + rasterToCamera[unsafe_offset=15]
-            if cw != Float32(0.0) and cw != Float32(1.0):
-                cx /= cw; cy /= cw; cz /= cw
-            var cl = sqrt(cx*cx + cy*cy + cz*cz)
-            if cl > Float32(0): cx /= cl; cy /= cl; cz /= cl
-            var dir = Vec3f(
-                cameraToWorld[unsafe_offset=0]*cx + cameraToWorld[unsafe_offset=4]*cy + cameraToWorld[unsafe_offset=8]*cz,
-                cameraToWorld[unsafe_offset=1]*cx + cameraToWorld[unsafe_offset=5]*cy + cameraToWorld[unsafe_offset=9]*cz,
-                cameraToWorld[unsafe_offset=2]*cx + cameraToWorld[unsafe_offset=6]*cy + cameraToWorld[unsafe_offset=10]*cz,
-            )
-            var dl = dir.length()
-            if dl > Float32(0): dir = dir / dl
-            var ray = Ray(org, dir)
+            var ray = camera.center_ray(Point2f(filmX, filmY))
             isects[unsafe_offset=0] = Intersection(PrimId(-1, -1, 0, -1, 0, 0, 0, 0), Float32(1e38), 0.0, 0.0, Int8(0), 0, 0, 0)
             if Int(sd.meshCount) > 0 or Int(sd.curveCount) > 0 or Int(sd.instanceCount) > 0:
                 traverse_dispatch(sd.bvh4, sd.bvh2Nodes, sd.primIds, sd.meshes, sd.curves, ray, Float32(1e38), isects.unsafe_offset(0),

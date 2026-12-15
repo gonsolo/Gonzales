@@ -2,6 +2,7 @@
 # Part of the BDPT/VCM machinery that used to be one file (bdpt_*.mojo).
 
 from std.sys import has_accelerator
+from gonzales.core.camera import camera_pixel_scale
 from gonzales.core.env import env_str, env_on
 from gonzales.transport.render_state import PathState
 from gonzales.gpu.pt.wavefront import read_counter
@@ -10,7 +11,7 @@ from std.time import perf_counter_ns
 from std.sys.info import size_of
 from max.gpu import block_dim
 from max.gpu.host import DeviceBuffer
-from std.math import tan, max, abs, ceildiv
+from std.math import max, abs, ceildiv
 from std.memory.alloc import unsafe_alloc
 from gonzales.transport.medium_interface import default_emit_medium
 from gonzales.core.geometry import RGB, PI, Point2i
@@ -18,7 +19,6 @@ from gonzales.scene.shapes.primitives import Intersection
 from gonzales.scene.accel.bvh import SceneView, _scene_bounding_sphere
 from gonzales.core.sampling import film_filter_of, FilmFilter
 from gonzales.scene.appearance.footprint import camera_footprint
-from gonzales.core.transform import matrix_invert
 from gonzales.scene.description.pbrt_parser import ParsedScene_Mojo
 from gonzales.estimators.photon_grid import _HSIZE
 from gonzales.gpu.scene import GpuSceneHandle
@@ -142,7 +142,7 @@ struct VcmGpu(Movable):
         self.scene_radius = radius_bbox
         if radius_from_camera:
             # EXPERIMENTAL: see _camera_typical_distance; the bounding sphere when the camera hits nothing.
-            var cam_dist = _camera_typical_distance(psc[unsafe_offset=0].raster_to_camera, psc[unsafe_offset=0].camera_to_world,
+            var cam_dist = _camera_typical_distance(psc[unsafe_offset=0].camera(),
                                                     psc[unsafe_offset=0].resolution(), sd, cam_percentile)
             if cam_dist > Float32(0):
                 self.scene_radius = cam_dist * cam_fraction_mult
@@ -206,31 +206,19 @@ struct VcmGpu(Movable):
 
     def upload_camera(mut self, psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]) raises:
         """The camera's matrices: raster to camera and camera to world for camera paths, their inverses for t=1."""
-        var r2c = psc[unsafe_offset=0].raster_to_camera
-        var c2w = psc[unsafe_offset=0].camera_to_world
-        _vcm_write(self.r2c, r2c, 16)
-        _vcm_write(self.c2w, c2w, 16)
+        var camera = psc[unsafe_offset=0].camera()
+        _vcm_write(self.r2c, camera.raster_data(), 16)
+        _vcm_write(self.c2w, camera.pose_data(), 16)
         var w2c = unsafe_alloc[Float32](16)
-        _ = matrix_invert(c2w, w2c)
-        _vcm_write(self.w2c, w2c, 16)
-        w2c.unsafe_free()
-        # The inverse of raster_to_camera's projective 3x3 (rows 0, 1, 3).
-        var a0 = r2c[unsafe_offset=0]; var a1 = r2c[unsafe_offset=4]; var a2 = r2c[unsafe_offset=12]
-        var b0 = r2c[unsafe_offset=1]; var b1 = r2c[unsafe_offset=5]; var b2 = r2c[unsafe_offset=13]
-        var g0 = r2c[unsafe_offset=2]; var g1 = r2c[unsafe_offset=6]; var g2 = r2c[unsafe_offset=14]
-        var d0 = b1*g2 - b2*g1
-        var d1 = b0*g2 - b2*g0
-        var d2 = b0*g1 - b1*g0
-        var det = a0*d0 - a1*d1 + a2*d2
-        var idet = Float32(1) / det if abs(det) > Float32(1e-20) else Float32(0)
         var c2r = unsafe_alloc[Float32](9)
-        c2r[unsafe_offset=0] =  d0*idet; c2r[unsafe_offset=1] = -(a1*g2 - a2*g1)*idet; c2r[unsafe_offset=2] =  (a1*b2 - a2*b1)*idet
-        c2r[unsafe_offset=3] = -d1*idet; c2r[unsafe_offset=4] =  (a0*g2 - a2*g0)*idet; c2r[unsafe_offset=5] = -(a0*b2 - a2*b0)*idet
-        c2r[unsafe_offset=6] =  d2*idet; c2r[unsafe_offset=7] = -(a0*g1 - a1*g0)*idet; c2r[unsafe_offset=8] =  (a0*b1 - a1*b0)*idet
+        camera.write_inverses(w2c, c2r)
+        _vcm_write(self.w2c, w2c, 16)
         _vcm_write(self.c2r, c2r, 9)
+        w2c.unsafe_free()
         c2r.unsafe_free()
-        self.px_scale = Float32(2.0) * tan(psc[unsafe_offset=0].camera_fov * Float32(3.14159265 / 360.0)) / Float32(self.fh)
-        self.cam = SIMD[DType.float32, 4](c2w[unsafe_offset=12], c2w[unsafe_offset=13], c2w[unsafe_offset=14], Float32(0))
+        self.px_scale = camera_pixel_scale(psc[unsafe_offset=0].camera_fov, Int(self.fh))
+        var pos = camera.position()
+        self.cam = SIMD[DType.float32, 4](pos.x, pos.y, pos.z, Float32(0))
 
     def clear(mut self) raises:
         """Starts the accumulation over."""
@@ -584,7 +572,7 @@ def vcm_render_gpu(
             var v = VcmGpu(handlePtr, psc, sd, n_photons_req, True, vcm_budget, vcm_cap, vcm_no_keep_mis,
                            vcm_radius_from_camera, vcm_radius_cam_percentile, vcm_radius_cam_fraction_mult,
                            vcm_no_footprint, vcm_radius_scale, verbose, wavefront)
-            handlePtr[].cam_fp = camera_footprint(psc[unsafe_offset=0].raster_to_camera, psc[unsafe_offset=0].camera_to_world,
+            handlePtr[].cam_fp = camera_footprint(psc[unsafe_offset=0].camera(),
                                                   res, n_spp)
             var ck = Checkpoint(ckpt, psc, "vcm-wavefront" if wavefront else "vcm")
             ck.add("passes", String(n_spp)); ck.add("light_paths", String(v.n_light_paths))

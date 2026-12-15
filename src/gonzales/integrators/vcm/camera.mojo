@@ -26,7 +26,8 @@ from gonzales.paths.vcm.mis import (
 )
 from gonzales.scene.accel.bvh import traverse_dispatch
 from gonzales.scene.accel.bvh import SceneView, test_spheres, _scene_bounding_sphere, _eval_infinite_light_and_pdf, sphere_light_cone_pdf, _sample_infinite_light_nee, light_path_pick_pdf
-from gonzales.core.sampling import power_heuristic, camera_ray_from_film_xy, FilmFilter, film_filter_offset, ThinLens
+from gonzales.core.camera import Camera
+from gonzales.core.sampling import power_heuristic, FilmFilter, film_filter_offset
 from gonzales.core.rng import PCG32
 from gonzales.scene.shapes.geom_normal import _geom_normal, _shading_normal_at
 from gonzales.integrators.sppm.sppm import _dielectric_bounce, _cosine_hemisphere_sample
@@ -51,8 +52,7 @@ from gonzales.transport.surface import surface_hit
 from gonzales.scene.shapes.primitives import PrimKind
 
 def _bdpt_trace_camera_and_connect[use_gpu: Bool](
-    r2c:     Pointer[Float32, MutUntrackedOrigin],
-    c2w:     Pointer[Float32, MutUntrackedOrigin],
+    camera:  Camera,
     pixel:   Point2i,
     ref sd:      SceneView,
     mut pcg: PCG32,
@@ -81,7 +81,7 @@ def _bdpt_trace_camera_and_connect[use_gpu: Bool](
     # SHARED WITH THE WAVEFRONT GPU DRIVER -- see _bdpt_trace_light_path's
     # matching comment. This body was a byte-for-byte copy of
     var st = _bdpt_camera_path_init[use_gpu](
-        r2c, c2w, pixel, pcg, px_scale, n_light_paths_f, pass_wl, film_filter, time, sd.motion, sd.lens)
+        camera.with_lens(sd.lens), pixel, pcg, px_scale, n_light_paths_f, pass_wl, film_filter, time, sd.motion)
     var visit_naive = Int32(0)
     var visit_footprint = Int32(0)
     var visit_thin = Int32(0)
@@ -173,8 +173,7 @@ struct VCMCameraPathState(TrivialRegisterPassable):
         return self.n_verts + self.n_vol + self.n_arrivals
 
 def _bdpt_camera_path_init[use_gpu: Bool](
-    r2c:     Pointer[Float32, MutUntrackedOrigin],
-    c2w:     Pointer[Float32, MutUntrackedOrigin],
+    camera:  Camera,
     pixel:   Point2i,
     mut pcg: PCG32,
     px_scale: Float32,
@@ -183,7 +182,6 @@ def _bdpt_camera_path_init[use_gpu: Bool](
     film_filter: FilmFilter,
     time: Float32,
     motion: MotionTable,
-    lens: ThinLens = ThinLens.pinhole(),
 ) -> VCMCameraPathState:
     """A camera subpath's start: the primary ray and its MIS carries."""
     # JITTER. This was `px + 0.5` -- the pixel CENTRE, identically for every
@@ -193,27 +191,22 @@ def _bdpt_camera_path_init[use_gpu: Bool](
     var fX = center.x + df.x
     var fY = center.y + df.y
     var ul = Point2f(0.5)
-    if lens.radius > Float32(0):
+    if camera.lens().radius > Float32(0):
         ul = pcg.next_2d()
-    var (rd0, ro0, _cl) = camera_ray_from_film_xy(fX, fY, r2c, c2w, lens, ul)
-    var cam_ray = motion.at(time).camera_ray(Ray(ro0, rd0))
+    var cam_ray = motion.at(time).camera_ray(camera.ray(Point2f(fX, fY), ul))
     var rd = cam_ray.direction
     var ro = cam_ray.origin
 
     # VCM Stage 2b: real per-vertex MIS state for the eye subpath (see
     # project_vcm_stage2_mis_derivation memory). cameraPdfW derived by
-    var cos_theta_at_camera = abs(
-        rd.x * c2w[unsafe_offset=8] + rd.y * c2w[unsafe_offset=9] + rd.z * c2w[unsafe_offset=10])
-    var camera_pdf_w = Float32(1) / max(
-        px_scale * px_scale * cos_theta_at_camera * cos_theta_at_camera * cos_theta_at_camera,
-        Float32(1e-12))
+    var camera_pdf_w = camera.pdf_w(rd, px_scale)
     var dvcm_carry = n_light_paths_f / camera_pdf_w
     var dvc_carry = Float32(0)
     var dvm_carry = Float32(0)
 
     var n_verts = 0
     var beta = SpectralSample(Float32(1))
-    var cur_med_idx = lens.medium
+    var cur_med_idx = camera.lens().medium
     var total = SpectralSample(Float32(0))
     var total_merge = SpectralSample(Float32(0))
     var first_alb = RGB(Float32(0))  # denoiser albedo AOV -- set at the first stored vertex, below

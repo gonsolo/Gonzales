@@ -36,6 +36,7 @@ from gonzales.transport.manifold import _mnee_chain_transmittance, _mnee_pass
 from gonzales.transport.shade_context import _shade_context
 from gonzales.paths.vcm.eval import _vcm_mnee_light_point
 from gonzales.transport.mis_policy import mis_policy_power, mis_policy_sole
+from gonzales.core.camera import Camera
 from gonzales.core.sampling import power_heuristic
 from gonzales.transport.bxdf import ggx_lambda, dielectric_interface, bxdf_sample_dielectric, bxdf_sample_thin_dielectric, BxDFFlags, GeomContext, bxdf_sample_conductor, BSDF, LobeTables
 from gonzales.transport.surface import surface_hit
@@ -47,7 +48,7 @@ from gonzales.estimators.photon_grid import (
     gather_disk_contains, gather_disk_coverage, gather_ball_reach, disk_measure, ball_measure, ribbon_measure,
 )
 from gonzales.transport.shadow_media import shadow_transmittance
-from gonzales.core.sampling import sample_ggx_vndf, camera_ray_from_film_xy, FilmFilter, film_filter_of, film_filter_offset
+from gonzales.core.sampling import sample_ggx_vndf, FilmFilter, film_filter_of, film_filter_offset
 from gonzales.core.transform import transform_normal, Mat4
 from gonzales.core.rng import PCG32
 from gonzales.scene.description.pbrt_parser import ParsedScene_Mojo
@@ -659,8 +660,7 @@ def _film_rgb(c: RGB, wl: SampledWavelengths, ref sd: SceneView) -> RGB:
 def _sppm_trace_visible_point[use_gpu: Bool](
     ref sd:       SceneView,
     mut pcg:  PCG32,
-    r2c:      Pointer[Float32, MutUntrackedOrigin],
-    c2w:      Pointer[Float32, MutUntrackedOrigin],
+    camera:   Camera,
     pixel: Point2i,
     pidx:     Int32,
     init_r2:  Float32,
@@ -740,10 +740,10 @@ def _sppm_trace_visible_point[use_gpu: Bool](
     var ul = Point2f(0.5)
     if sd.lens.radius > Float32(0):
         ul = pcg.next_2d()
-    var (rd0, ro0, _) = camera_ray_from_film_xy(fX, fY, r2c, c2w, sd.lens, ul)
+    var primary = camera.with_lens(sd.lens).ray(Point2f(fX, fY), ul)
     vp.time = time
     var motion = sd.motion.at(vp.time)
-    var cam_ray = motion.camera_ray(Ray(ro0, rd0))
+    var cam_ray = motion.camera_ray(primary)
     var rd = cam_ray.direction
     var ro = cam_ray.origin
 

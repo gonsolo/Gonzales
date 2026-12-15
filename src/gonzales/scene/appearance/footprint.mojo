@@ -16,6 +16,7 @@ from gonzales.core.geometry import Vec3f, Point3f, dot, cross, _is_real_ptr, Res
 from gonzales.scene.shapes.primitives import TriangleMesh, Instance, mesh_uv, mesh_has_uvs, mesh_normal
 from gonzales.scene.shapes.motion import MotionTable
 from gonzales.scene.shapes.primitives import mesh_pos
+from gonzales.core.camera import Camera
 from gonzales.core.transform import Mat4, transform_normal
 
 
@@ -267,16 +268,6 @@ def _coordinate_system_local(v: Vec3f, d: Vec3f) -> Vec3f:
     return Vec3f(dot(v, x), dot(v, y), dot(v, d))
 
 
-def _raster_to_camera(r2c: Pointer[Float32, MutUntrackedOrigin], x: Float32, y: Float32) -> Vec3f:
-    var cx = r2c[unsafe_offset=0]*x + r2c[unsafe_offset=4]*y + r2c[unsafe_offset=12]
-    var cy = r2c[unsafe_offset=1]*x + r2c[unsafe_offset=5]*y + r2c[unsafe_offset=13]
-    var cz = r2c[unsafe_offset=2]*x + r2c[unsafe_offset=6]*y + r2c[unsafe_offset=14]
-    var cw = r2c[unsafe_offset=3]*x + r2c[unsafe_offset=7]*y + r2c[unsafe_offset=15]
-    if cw != Float32(0) and cw != Float32(1):
-        cx /= cw; cy /= cw; cz /= cw
-    return Vec3f(cx, cy, cz)
-
-
 @always_inline
 def _normalized(v: Vec3f) -> Vec3f:
     var l = sqrt(dot(v, v))
@@ -284,8 +275,7 @@ def _normalized(v: Vec3f) -> Vec3f:
 
 
 def camera_footprint(
-    r2c: Pointer[Float32, MutUntrackedOrigin],
-    c2w: Pointer[Float32, MutUntrackedOrigin],
+    camera: Camera,
     res: Resolution, spp: Int,
 ) -> CameraFootprint:
     """Host-side: pbrt's CameraBase::FindMinimumDifferentials (512 samples down
@@ -297,9 +287,9 @@ def camera_footprint(
     for i in range(n):
         var fx = Float32(i) / Float32(n - 1) * Float32(res.width)
         var fy = Float32(i) / Float32(n - 1) * Float32(res.height)
-        var pc = _raster_to_camera(r2c, fx, fy)
-        var dxc = _raster_to_camera(r2c, fx + Float32(1), fy) - pc
-        var dyc = _raster_to_camera(r2c, fx, fy + Float32(1)) - pc
+        var pc = camera.raster_to_camera(fx, fy)
+        var dxc = camera.raster_to_camera(fx + Float32(1), fy) - pc
+        var dyc = camera.raster_to_camera(fx, fy + Float32(1)) - pc
         var d = _normalized(pc)
         var rx = _normalized(pc + dxc)
         var ry = _normalized(pc + dyc)
@@ -313,12 +303,10 @@ def camera_footprint(
     var spp_scale = max(Float32(0.125), Float32(1) / sqrt(Float32(max(spp, 1))))
     # Cone spread: the per-pixel direction differential at the film centre.
     var cx = Float32(res.width) * Float32(0.5); var cy = Float32(res.height) * Float32(0.5)
-    var pcc = _raster_to_camera(r2c, cx, cy)
-    var dcx = _normalized(_raster_to_camera(r2c, cx + Float32(1), cy)) - _normalized(pcc)
+    var pcc = camera.raster_to_camera(cx, cy)
+    var dcx = _normalized(camera.raster_to_camera(cx + Float32(1), cy)) - _normalized(pcc)
     var spread = sqrt(dot(dcx, dcx)) * spp_scale
+    var pos = camera.position()
     return CameraFootprint(
-        Vec3f(c2w[unsafe_offset=12], c2w[unsafe_offset=13], c2w[unsafe_offset=14]),
-        Vec3f(c2w[unsafe_offset=0], c2w[unsafe_offset=1], c2w[unsafe_offset=2]),
-        Vec3f(c2w[unsafe_offset=4], c2w[unsafe_offset=5], c2w[unsafe_offset=6]),
-        Vec3f(c2w[unsafe_offset=8], c2w[unsafe_offset=9], c2w[unsafe_offset=10]),
+        Vec3f(pos.x, pos.y, pos.z), camera.right(), camera.up(), camera.forward(),
         min_dx, min_dy, spp_scale, spread)

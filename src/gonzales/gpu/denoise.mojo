@@ -1,7 +1,8 @@
 from max.gpu import MAX_THREADS_PER_BLOCK_METADATA
 from std.utils import StaticTuple
-from gonzales.core.geometry import RGB, Vec3f, dot, cross, Point2i, Resolution
-from std.math import sqrt, floor
+from gonzales.core.camera import Camera
+from gonzales.core.geometry import RGB, Vec3f, Point2i, Resolution
+from std.math import floor
 from gonzales.integrators.postprocess import _atrous_spatial_weight, _atrous_tap_weight, _firefly_clamp_pixel
 from max.gpu import block_dim, block_idx, thread_idx
 from std.math import ceildiv
@@ -159,25 +160,10 @@ def temporal_accumulate_gpu(
     len_out[unsafe_offset=tid] = Float32(1)
     if depth[unsafe_offset=tid] > Float32(1e30):
         return
-    var wx = world_pos[unsafe_offset=tid*3] - prev_c2w[unsafe_offset=12]
-    var wy = world_pos[unsafe_offset=tid*3+1] - prev_c2w[unsafe_offset=13]
-    var wz = world_pos[unsafe_offset=tid*3+2] - prev_c2w[unsafe_offset=14]
-    var dist = sqrt(wx*wx + wy*wy + wz*wz)
-    var P = Vec3f(wx*prev_c2w[unsafe_offset=0] + wy*prev_c2w[unsafe_offset=1] + wz*prev_c2w[unsafe_offset=2],
-                  wx*prev_c2w[unsafe_offset=4] + wy*prev_c2w[unsafe_offset=5] + wz*prev_c2w[unsafe_offset=6],
-                  wx*prev_c2w[unsafe_offset=8] + wy*prev_c2w[unsafe_offset=9] + wz*prev_c2w[unsafe_offset=10])
-    if P.z <= Float32(0):
+    var (seen, rx, ry, dist) = Camera(r2c, prev_c2w).reproject(
+        Vec3f(world_pos[unsafe_offset=tid*3], world_pos[unsafe_offset=tid*3+1], world_pos[unsafe_offset=tid*3+2]))
+    if not seen:
         return
-    # Raster -> camera is linear in (x, y, 1) up to a positive scale; invert it for P.
-    var c0 = Vec3f(r2c[unsafe_offset=0], r2c[unsafe_offset=1], r2c[unsafe_offset=2])
-    var c1 = Vec3f(r2c[unsafe_offset=4], r2c[unsafe_offset=5], r2c[unsafe_offset=6])
-    var c2 = Vec3f(r2c[unsafe_offset=12], r2c[unsafe_offset=13], r2c[unsafe_offset=14])
-    var det = dot(c0, cross(c1, c2))
-    var u2 = dot(c0, cross(c1, P)) / det
-    if abs(u2) < Float32(1e-20):
-        return
-    var rx = dot(P, cross(c1, c2)) / det / u2 - Float32(0.5)
-    var ry = dot(c0, cross(P, c2)) / det / u2 - Float32(0.5)
     var x0 = Int(floor(rx)); var y0 = Int(floor(ry))
     var fx = rx - Float32(x0); var fy = ry - Float32(y0)
     # Grazing surfaces change depth fast from pixel to pixel: widen the tolerance by the local slope.

@@ -14,7 +14,8 @@ from gonzales.scene.accel.bvh import SceneView, traverse_dispatch, test_spheres
 from gonzales.integrators.pt.shading import cpu_shade_context, shade_core_cpu_nee_ctx
 from gonzales.integrators.pt.common import gi_pending_x1_init
 from gonzales.transport.shade_context import GIPendingX1
-from gonzales.core.sampling import TileSamplerParams, encode_morton2, sobol_index_pixel_part, gen_primary_ray_state, camera_sample_time
+from gonzales.core.camera import Camera, gen_primary_ray_state
+from gonzales.core.sampling import TileSamplerParams, encode_morton2, sobol_index_pixel_part, camera_sample_time
 from gonzales.core.rng import mix_bits_u64
 from gonzales.transport.guide import GuideGrid, guide_merge, null_guide
 from gonzales.core.spectrum import SpectralSample, spectral_sample_to_rgb
@@ -58,9 +59,8 @@ def _prefetch_hit_vertices(inter: Intersection, meshes: Pointer[TriangleMesh, Mu
                 prefetch(m.normals.unsafe_offset(v))
 
 
-def render_tile[Osp: Origin[mut=True], Oc2w: Origin[mut=True]](
-    rasterToCamera: Pointer[Float32, MutUntrackedOrigin],
-    cameraToWorld: Pointer[Float32, Oc2w],
+def render_tile[Osp: Origin[mut=True]](
+    camera: Camera,
     tileMinX: Int32, tileMinY: Int32, tileMaxX: Int32, tileMaxY: Int32,
     samplerParamsPtr: Pointer[TileSamplerParams, Osp],
     scenePtr: Pointer[SceneView, MutUntrackedOrigin],
@@ -191,12 +191,11 @@ def render_tile[Osp: Origin[mut=True], Oc2w: Origin[mut=True]](
                     pixel, Int32(si) + sp.sampleIndexOffset,
                     log2spp, n_base4,
                     rng_seed, matrices,
-                    rasterToCamera, cameraToWorld,
+                    camera.with_lens(sp.lens),
                     sp.filterNormX, sp.filterSigma, sp.filterSupportX,
                     sp.filterNormY, sp.filterSupportY,
                     sp.filterType,
                     sobol_pixel_part=pixel_sobol,
-                    lens=sp.lens,
                 )
                 var time = camera_sample_time(sp.lens, sobol_idx, sobol_seed, matrices)
                 ray = scene.motion.at(time).camera_ray(ray)
@@ -374,9 +373,8 @@ def render_tile[Osp: Origin[mut=True], Oc2w: Origin[mut=True]](
         gi_pending_buf.unsafe_free()
 
 
-def render_all_tiles[Osp: Origin[mut=True], Oc2w: Origin[mut=True], Ores: Origin[mut=True]](
-    raster_to_camera: Pointer[Float32, MutUntrackedOrigin],
-    camera_to_world: Pointer[Float32, Oc2w],
+def render_all_tiles[Osp: Origin[mut=True], Ores: Origin[mut=True]](
+    camera: Camera,
     min_x: Int32, min_y: Int32, max_x: Int32, max_y: Int32,
     tile_w: Int32, tile_h: Int32,
     sampler_params: Pointer[TileSamplerParams, Osp],
@@ -434,7 +432,7 @@ def render_all_tiles[Osp: Origin[mut=True], Oc2w: Origin[mut=True], Ores: Origin
             var shard_idx = min(tile_idx // stride, n_write_guides - 1)
             gw = write_guides[unsafe_offset=shard_idx]
         render_tile(
-            raster_to_camera, camera_to_world,
+            camera,
             Int32(tx), Int32(ty), tx_max, ty_max,
             sampler_params, scene, tile_buf, max_depth, guide_read, gw, use_restir,
             frame_w, restir_io, use_gi, gi_io, use_sms_restir, sms_io, vol_io)

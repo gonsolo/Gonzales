@@ -35,6 +35,7 @@ from gonzales.scene.appearance.light_tree import light_tree_empty
 from gonzales.core.env import DebugSwitches
 from gonzales.scene.shapes.curves import CurveBvh
 from gonzales.core.sampling import ThinLens
+from gonzales.core.camera import Camera
 from gonzales.scene.appearance.footprint import CameraFootprint
 from gonzales.core.geometry import RGB, Point3f, Point2i
 from gonzales.scene.appearance.materials import MeasuredBRDF, Material, MatKind
@@ -190,7 +191,7 @@ def test_wavefront_split_matches_original_camera_path_closely() raises:
     var pcg_old = PCG32(UInt64(999), UInt64(3))
     var scratch_old = unsafe_alloc[Intersection](1)
     var (total_old, total_merge_old, alb_old, _old_vn, _old_vf, _old_vt) = _bdpt_trace_camera_and_connect[False](
-        r2c, c2w, Point2i(0, 0), sd, pcg_old, False, scratch_old,
+        Camera(r2c, c2w), Point2i(0, 0), sd, pcg_old, False, scratch_old,
         Pointer[BDPTVertex, MutUntrackedOrigin].unsafe_dangling(), 0, 0,
         Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
         Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
@@ -200,7 +201,7 @@ def test_wavefront_split_matches_original_camera_path_closely() raises:
 
     var pcg_new = PCG32(UInt64(999), UInt64(3))
     var scratch_new = unsafe_alloc[Intersection](1)
-    var state = _bdpt_camera_path_init[False](r2c, c2w, Point2i(0, 0), pcg_new, px_scale, n_light_paths_f, _TEST_PASS_WL, _TEST_FILTER, Float32(0), MotionTable.none())
+    var state = _bdpt_camera_path_init[False](Camera(r2c, c2w), Point2i(0, 0), pcg_new, px_scale, n_light_paths_f, _TEST_PASS_WL, _TEST_FILTER, Float32(0), MotionTable.none())
 
     var pcg_bounce = PCG32(UInt64(0), UInt64(0))
     pcg_bounce.state = state.pcg_state

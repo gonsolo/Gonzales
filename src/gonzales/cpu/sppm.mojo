@@ -2,6 +2,7 @@
 from max.algorithm import parallelize
 from std.math import max, min, pow
 from std.memory.alloc import unsafe_alloc
+from gonzales.core.camera import Camera
 from gonzales.core.geometry import Point2i
 from gonzales.transport.medium_interface import default_emit_medium
 from gonzales.scene.shapes.primitives import Intersection
@@ -24,8 +25,7 @@ def _sppm_camera_pass(
     n_pix:      Int,
     vp_samples: Int,
     fw:       Int32,
-    r2c:      Pointer[Float32, MutUntrackedOrigin],
-    c2w:      Pointer[Float32, MutUntrackedOrigin],
+    camera:   Camera,
     ref sd:       SceneView,
     init_r2:  Float32,
     seed:     UInt64,
@@ -54,7 +54,7 @@ def _sppm_camera_pass(
         var pix = combined // vp_samples
         var pcg = PCG32(seed ^ UInt64(combined * 6364136223846793005 + 1), UInt64(1))
         var vp_time = sd.lens.sample_time(pcg.next_float()) if sd.lens.timed else Float32(0)   # only the camera can move here
-        vps[unsafe_offset=combined] = _sppm_trace_visible_point[False](sd, pcg, r2c, c2w, Point2i.from_index(pix, Int(fw)), Int32(pix), init_r2, scratch.unsafe_offset(combined), maxdepth, film_filter, combined % vp_samples, vp_time, dipole=jb)
+        vps[unsafe_offset=combined] = _sppm_trace_visible_point[False](sd, pcg, camera, Point2i.from_index(pix, Int(fw)), Int32(pix), init_r2, scratch.unsafe_offset(combined), maxdepth, film_filter, combined % vp_samples, vp_time, dipole=jb)
 
     parallelize(trace_one, n_pix * vp_samples)
 
@@ -67,7 +67,7 @@ def _sppm_camera_pass(
 @always_inline
 def _sppm_retrace_pass(
     vps: Pointer[SPPMPixel, MutUntrackedOrigin], n_pix: Int, fw: Int32,
-    r2c: Pointer[Float32, MutUntrackedOrigin], c2w: Pointer[Float32, MutUntrackedOrigin],
+    camera: Camera,
     ref sd: SceneView, init_r2: Float32, seed: UInt64, maxdepth: Int, film_filter: FilmFilter, pass_idx: Int,
 ):
     """pbrt's SPPM, as sppm_retrace_vp_gpu: a fresh visible point per pixel; the pixel keeps r2, N_acc, tau, gsum."""
@@ -80,7 +80,7 @@ def _sppm_retrace_pass(
             vp_time = sd.lens.pass_time(pass_idx)
         elif sd.lens.timed:
             vp_time = sd.lens.sample_time(pcg.next_float())
-        var nv = _sppm_trace_visible_point[False](sd, pcg, r2c, c2w, Point2i.from_index(pix, Int(fw)), Int32(pix), init_r2,
+        var nv = _sppm_trace_visible_point[False](sd, pcg, camera, Point2i.from_index(pix, Int(fw)), Int32(pix), init_r2,
                                                   scratch.unsafe_offset(pix), maxdepth, film_filter, pass_idx,
                                                   vp_time, pass_idx)
         if pass_idx > 0:
@@ -341,7 +341,7 @@ def _sppm_render_core(
     if not retrace:
         _sppm_camera_pass(
             vps, n_pix, _VP_SAMPLES, psc[unsafe_offset=0].film_w,
-            psc[unsafe_offset=0].raster_to_camera, psc[unsafe_offset=0].camera_to_world,
+            psc[unsafe_offset=0].camera(),
             sd, init_r2, cam_seed, Int(psc[unsafe_offset=0].max_depth), film_filter, jb,
         )
     # Jensen-Buhler: irradiance points on the translucent surfaces; photons then share each pass's wavelengths.
@@ -361,8 +361,7 @@ def _sppm_render_core(
     for pass_idx in range(n_passes):
         var pass_seed = psc[unsafe_offset=0].rng_seed ^ UInt64(pass_idx * 2654435761 + 1)
         if retrace:
-            _sppm_retrace_pass(vps, n_pix, psc[unsafe_offset=0].film_w, psc[unsafe_offset=0].raster_to_camera,
-                               psc[unsafe_offset=0].camera_to_world, sd, init_r2,
+            _sppm_retrace_pass(vps, n_pix, psc[unsafe_offset=0].film_w, psc[unsafe_offset=0].camera(), sd, init_r2,
                                cam_seed ^ UInt64(pass_idx * 0x94D049BB133111EB + 5),
                                Int(psc[unsafe_offset=0].max_depth), film_filter, pass_idx)
         var n_stored = _sppm_photon_pass(photons, n_photons_per_pass, max_photons, sd, pass_seed, pass_idx, Int(psc[unsafe_offset=0].max_depth), jb)

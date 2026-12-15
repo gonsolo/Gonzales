@@ -1,3 +1,4 @@
+from gonzales.core.camera import Camera
 from gonzales.scene.accel.bvh import SceneView
 from gonzales.scene.accel.xert import xert_active, xert_alpha, xert_scene
 from gonzales.core.geometry import TERMINAL_SEGMENT_GRACE_ROUNDS
@@ -729,9 +730,9 @@ def _gpu_bounce_kernels(
 
 # Render one sample pass into the persistent film buffer.
 # Ray generation runs on GPU — no CPU-side path buffer or PCIe upload needed.
-def gpu_render_sample[Oc: Origin[mut=True]](
+def gpu_render_sample(
     handlePtr: Pointer[GpuSceneHandle, MutUntrackedOrigin],
-    c2w: Pointer[Float32, Oc],
+    camera: Camera,
     si: Int32, log2spp: Int32, n_base4: Int32,
     rng_seed_lo: UInt32, rng_seed_hi: UInt32,
     n: Int64,
@@ -748,7 +749,7 @@ def gpu_render_sample[Oc: Origin[mut=True]](
         try:
             var handle = handlePtr
             # Update c2w for this frame
-            handle[].ctx.enqueue_copy(handle[].c2w_buf, c2w.unsafe_bitcast[UInt8]())
+            handle[].ctx.enqueue_copy(handle[].c2w_buf, camera.pose_data().unsafe_bitcast[UInt8]())
             comptime block_size = 256
             var grid_dim = ceildiv(n_int, block_size)
             # Generate primary rays on GPU
@@ -881,7 +882,7 @@ def gpu_render_sample[Oc: Origin[mut=True]](
 # Caller loops over spp in steps of WAVEFRONT_BATCH; progress reporting is up to the caller.
 def gpu_render_wavefront(
     handlePtr: Pointer[GpuSceneHandle, MutUntrackedOrigin],
-    c2w: Pointer[Float32, MutUntrackedOrigin],
+    camera: Camera,
     si_start: Int32, actual_batch: Int32,
     log2spp: Int32, n_base4: Int32,
     rng_seed_lo: UInt32, rng_seed_hi: UInt32,
@@ -928,7 +929,7 @@ def gpu_render_wavefront(
             var handle = handlePtr
             # Adaptive sampling: converged pixels take no paths (gpu_adaptive_update).
             var px_active = handle[].px_active_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]() if handle[].adaptive_threshold > Float32(0) else Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling()
-            handle[].ctx.enqueue_copy(handle[].c2w_buf, c2w.unsafe_bitcast[UInt8]())
+            handle[].ctx.enqueue_copy(handle[].c2w_buf, camera.pose_data().unsafe_bitcast[UInt8]())
             comptime block_size = 256
             var grid_total = ceildiv(n_total, block_size)
             var grid_pix   = ceildiv(n_pix, block_size)
