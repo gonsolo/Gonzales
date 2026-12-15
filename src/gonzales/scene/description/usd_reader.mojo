@@ -133,7 +133,7 @@ def _usd_fill(s: Pointer[SceneParseState, MutUntrackedOrigin], d: PythonObject) 
         if t >= 0:
             s[unsafe_offset=0].pending_object_name = String("usd_t") + String(t)
             s[unsafe_offset=0].pending_object_start = Int32(len(s[unsafe_offset=0].meshes))
-            s[unsafe_offset=0].pending_object_curve_start = Int32(len(s[unsafe_offset=0].curves_mat))
+            s[unsafe_offset=0].pending_object_curve_start = Int32(s[unsafe_offset=0].curves.count())
             for k in range(16):
                 s[unsafe_offset=0].pending_object_ctm[k] = Float32(1) if k % 5 == 0 else Float32(0)
         for i in range(n_meshes):
@@ -187,14 +187,11 @@ def _usd_fill(s: Pointer[SceneParseState, MutUntrackedOrigin], d: PythonObject) 
     var cw = _f32(d["curve_w"])
     var n_curves = Int(py=len(cmat_obj))
     ref ps = s[unsafe_offset=0]
-    ps.curves_cp.reserve(len(ps.curves_cp) + 12 * n_curves)
-    for k in range(12 * n_curves):
-        ps.curves_cp.append(ccp[unsafe_offset=k])
     for i in range(n_curves):
-        ps.curves_w0.append(cw[unsafe_offset=2 * i]); ps.curves_w1.append(cw[unsafe_offset=2 * i + 1])
-        ps.curves_mat.append(cmat[unsafe_offset=i])
-        ps.curves_flat.append(Int32(0))     # round, as USD's curves without normals
-        ps.curves_al.append(False); ps.curves_al_rgb.append(RGB(Float32(0)))
+        var cp = ccp.unsafe_offset(12 * i)
+        ps.curves.add(Point3f(cp[unsafe_offset=0], cp[unsafe_offset=1], cp[unsafe_offset=2]), Point3f(cp[unsafe_offset=3], cp[unsafe_offset=4], cp[unsafe_offset=5]), Point3f(cp[unsafe_offset=6], cp[unsafe_offset=7], cp[unsafe_offset=8]), Point3f(cp[unsafe_offset=9], cp[unsafe_offset=10], cp[unsafe_offset=11]),
+                      cw[unsafe_offset=2 * i], cw[unsafe_offset=2 * i + 1], cmat[unsafe_offset=i],
+                      Int32(0), False, RGB(Float32(0)))     # round, as USD's curves without normals
 
     xf_inv.unsafe_free()
     var inst_tmpl_obj = d["inst_tmpl"]

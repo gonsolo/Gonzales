@@ -304,6 +304,64 @@ struct ParsedSpheres(Movable):
         self._motion[i] = motion
 
 
+struct ParsedCurves(Movable):
+    """The native curve primitives of a scene being parsed (one B-spline segment each, no tessellation), kept in step by add()."""
+    var _cp:       List[Float32]   # 12 floats per curve: 4 control points x 3
+    var _w0:       List[Float32]
+    var _w1:       List[Float32]
+    var _material: List[Int32]
+    var _flat:     List[Int32]     # 1 for pbrt's "flat" ribbon curves, 0 for round ones
+    var _emissive: List[Bool]
+    var _emission: List[RGB]
+
+    def __init__(out self):
+        self._cp = List[Float32]()
+        self._w0 = List[Float32]()
+        self._w1 = List[Float32]()
+        self._material = List[Int32]()
+        self._flat = List[Int32]()
+        self._emissive = List[Bool]()
+        self._emission = List[RGB]()
+
+    def add(mut self, p0: Point3f, p1: Point3f, p2: Point3f, p3: Point3f, w0: Float32, w1: Float32, material: Int32,
+            flat: Int32, emissive: Bool, emission: RGB):
+        self._cp.append(p0.x); self._cp.append(p0.y); self._cp.append(p0.z)
+        self._cp.append(p1.x); self._cp.append(p1.y); self._cp.append(p1.z)
+        self._cp.append(p2.x); self._cp.append(p2.y); self._cp.append(p2.z)
+        self._cp.append(p3.x); self._cp.append(p3.y); self._cp.append(p3.z)
+        self._w0.append(w0)
+        self._w1.append(w1)
+        self._material.append(material)
+        self._flat.append(flat)
+        self._emissive.append(emissive)
+        self._emission.append(emission)
+
+    def count(self) -> Int:
+        return len(self._material)
+
+    def control_point(self, i: Int, k: Int) -> Point3f:
+        var b = 12 * i + 3 * k
+        return Point3f(self._cp[b], self._cp[b + 1], self._cp[b + 2])
+
+    def width0(self, i: Int) -> Float32:
+        return self._w0[i]
+
+    def width1(self, i: Int) -> Float32:
+        return self._w1[i]
+
+    def material(self, i: Int) -> Int32:
+        return self._material[i]
+
+    def flat(self, i: Int) -> Int32:
+        return self._flat[i]
+
+    def is_emissive(self, i: Int) -> Bool:
+        return self._emissive[i]
+
+    def emission(self, i: Int) -> RGB:
+        return self._emission[i]
+
+
 struct SceneParseState(Movable):
     # Current transform matrix and stack
     var ctm:       Array[Float32, 16]
@@ -325,19 +383,7 @@ struct SceneParseState(Movable):
     # Mesh accumulation
     var meshes: List[MeshAccum]
 
-    # Native curve primitives (Shape "curve" — one entry per local B-spline
-    # segment, no tessellation). 3 floats per control point, 4 control points
-    # per curve: cp[i] = (curves_cp[12*i+3*k+0..2] for k in 0..3).
-    var curves_cp:  List[Float32]
-    var curves_w0:  List[Float32]
-    var curves_w1:  List[Float32]
-    var curves_mat: List[Int32]
-    var curves_flat: List[Int32]   # 1 for pbrt's "flat" ribbon curves, 0 for round ones
-    # Per-curve area-light flag/emission — mirrors MeshAccum.is_area_light/
-    # al_rgb (triangles) and the spheres record (spheres), set from the
-    # enclosing AttributeBegin/AreaLightSource block the same way.
-    var curves_al:     List[Bool]
-    var curves_al_rgb: List[RGB]
+    var curves: ParsedCurves
 
     # Non-area lights
     var distant_dirs: List[Float32]   # 3 floats per light
@@ -536,7 +582,7 @@ struct SceneParseState(Movable):
     var object_names:      List[String]
     var object_mesh_start: List[Int32]
     var object_mesh_end:   List[Int32]
-    # Likewise the template's curves: [object_curve_start[i], object_curve_end[i]) into the curves_* lists.
+    # Likewise the template's curves: [object_curve_start[i], object_curve_end[i]) into the curves record list.
     var object_curve_start: List[Int32]
     var object_curve_end:   List[Int32]
     var object_ctm:        List[Float32]  # 16 floats per template: CTM at that ObjectBegin (Mdef)
@@ -577,13 +623,7 @@ struct SceneParseState(Movable):
 
         self.named_materials = List[NamedMaterial]()
         self.meshes          = List[MeshAccum]()
-        self.curves_cp  = List[Float32]()
-        self.curves_w0  = List[Float32]()
-        self.curves_w1  = List[Float32]()
-        self.curves_mat = List[Int32]()
-        self.curves_flat = List[Int32]()
-        self.curves_al     = List[Bool]()
-        self.curves_al_rgb = List[RGB]()
+        self.curves = ParsedCurves()
 
         self.distant_dirs = List[Float32]()
         self.distant_rgbs = List[Float32]()

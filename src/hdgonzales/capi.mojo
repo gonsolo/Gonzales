@@ -1,7 +1,6 @@
 # C API of the Gonzales shared library, called by the Hydra render delegate.
 from std.ffi import external_call
 from std.memory.alloc import unsafe_alloc
-from std.memory import unsafe_memcpy
 from std.os import setenv
 from gonzales.core.env import env_str, env_on, env_warn_unknown
 from std.time import perf_counter_ns
@@ -319,19 +318,11 @@ def gz_scene_add_curves(s: ScenePtr, control_points: F32Ptr, widths: F32Ptr, n_s
     `materials` (per segment) overrides `material` when not null."""
     ref st = s[unsafe_offset=0]
     var n = Int(n_segments)
-    var c0 = len(st.curves_w0)
-    st.curves_cp.resize(len(st.curves_cp) + n * 12, Float32(0))
-    unsafe_memcpy(dest=st.curves_cp.unsafe_ptr().unsafe_offset(c0 * 12), src=control_points, count=n * 12)
-    st.curves_w0.resize(c0 + n, Float32(0)); st.curves_w1.resize(c0 + n, Float32(0)); st.curves_mat.resize(c0 + n, material)
-    st.curves_flat.resize(c0 + n, Int32(0)); st.curves_al.resize(c0 + n, False); st.curves_al_rgb.resize(c0 + n, RGB(Float32(0)))
-    var w0 = st.curves_w0.unsafe_ptr().unsafe_offset(c0)
-    var w1 = st.curves_w1.unsafe_ptr().unsafe_offset(c0)
-    var mt = st.curves_mat.unsafe_ptr().unsafe_offset(c0)
     for i in range(n):
-        w0[unsafe_offset=i] = widths[unsafe_offset=2 * i]
-        w1[unsafe_offset=i] = widths[unsafe_offset=2 * i + 1]
-        if Int(materials) != 0:
-            mt[unsafe_offset=i] = materials[unsafe_offset=i]
+        var cp = control_points.unsafe_offset(12 * i)
+        var mat = materials[unsafe_offset=i] if Int(materials) != 0 else material
+        st.curves.add(Point3f(cp[unsafe_offset=0], cp[unsafe_offset=1], cp[unsafe_offset=2]), Point3f(cp[unsafe_offset=3], cp[unsafe_offset=4], cp[unsafe_offset=5]), Point3f(cp[unsafe_offset=6], cp[unsafe_offset=7], cp[unsafe_offset=8]), Point3f(cp[unsafe_offset=9], cp[unsafe_offset=10], cp[unsafe_offset=11]),
+                      widths[unsafe_offset=2 * i], widths[unsafe_offset=2 * i + 1], mat, Int32(0), False, RGB(Float32(0)))
 
 @export
 def gz_scene_set_shader(s: ScenePtr, material: Int32, slot: Int32, code: I32Ptr, n_words: Int32, images: CStrPtr,

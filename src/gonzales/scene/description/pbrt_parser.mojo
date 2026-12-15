@@ -707,30 +707,29 @@ def handle_curve_shape(handle: Pointer[PbrtScanner, MutUntrackedOrigin],
     for seg in range(n_seg):
         var t0 = Float32(seg) / Float32(n_seg)
         var t1 = Float32(seg + 1) / Float32(n_seg)
-        if bezier:
-            var o = 3 * seg
-            for k in range(4):
+        var cp = Array[Point3f, 4](fill=Point3f(Float32(0)))
+        for k in range(4):
+            if bezier:
+                var o = 3 * seg
+                var v = Point3f(Float32(0))
                 for c in range(3):
                     var b0 = xfm4[unsafe_offset=o*4+c]; var b1 = xfm4[unsafe_offset=(o+1)*4+c]
                     var b2 = xfm4[unsafe_offset=(o+2)*4+c]; var b3 = xfm4[unsafe_offset=(o+3)*4+c]
-                    var v = Float32(6)*b0 - Float32(7)*b1 + Float32(2)*b2
-                    if k == 1: v = Float32(2)*b1 - b2
-                    elif k == 2: v = Float32(2)*b2 - b1
-                    elif k == 3: v = Float32(2)*b1 - Float32(7)*b2 + Float32(6)*b3
-                    s[unsafe_offset=0].curves_cp.append(v)
-        else:
-            for k in range(4):
+                    var x = Float32(6)*b0 - Float32(7)*b1 + Float32(2)*b2
+                    if k == 1: x = Float32(2)*b1 - b2
+                    elif k == 2: x = Float32(2)*b2 - b1
+                    elif k == 3: x = Float32(2)*b1 - Float32(7)*b2 + Float32(6)*b3
+                    if c == 0: v.x = x
+                    elif c == 1: v.y = x
+                    else: v.z = x
+                cp[k] = v
+            else:
                 var vi = seg + k
-                s[unsafe_offset=0].curves_cp.append(xfm4[unsafe_offset=vi*4+0])
-                s[unsafe_offset=0].curves_cp.append(xfm4[unsafe_offset=vi*4+1])
-                s[unsafe_offset=0].curves_cp.append(xfm4[unsafe_offset=vi*4+2])
-        s[unsafe_offset=0].curves_w0.append(width0 + (width1 - width0) * t0)
-        s[unsafe_offset=0].curves_w1.append(width0 + (width1 - width0) * t1)
-        s[unsafe_offset=0].curves_mat.append(mat_idx)
-        s[unsafe_offset=0].curves_flat.append(curve_flat)
+                cp[k] = Point3f(xfm4[unsafe_offset=vi*4+0], xfm4[unsafe_offset=vi*4+1], xfm4[unsafe_offset=vi*4+2])
         # An emitter inside an object template is not supported (as for meshes), so its curves do not emit.
-        s[unsafe_offset=0].curves_al.append(s[unsafe_offset=0].cur_attr.is_alight and s[unsafe_offset=0].object_depth == Int32(0))
-        s[unsafe_offset=0].curves_al_rgb.append(s[unsafe_offset=0].cur_attr.al_rgb)
+        var emits = s[unsafe_offset=0].cur_attr.is_alight and s[unsafe_offset=0].object_depth == Int32(0)
+        s[unsafe_offset=0].curves.add(cp[0], cp[1], cp[2], cp[3], width0 + (width1 - width0) * t0,
+                                      width0 + (width1 - width0) * t1, mat_idx, curve_flat, emits, s[unsafe_offset=0].cur_attr.al_rgb)
     xfm4.unsafe_free()
 
 # ── Medium handlers ───────────────────────────────────────────────────────────
@@ -2039,7 +2038,7 @@ def _psc_finish_object_def(s: Pointer[SceneParseState, MutUntrackedOrigin]):
     var start = Int(s[unsafe_offset=0].pending_object_start)
     var end   = len(s[unsafe_offset=0].meshes)
     var cstart = Int(s[unsafe_offset=0].pending_object_curve_start)
-    var cend   = len(s[unsafe_offset=0].curves_mat)
+    var cend   = s[unsafe_offset=0].curves.count()
     if end <= start and cend <= cstart:
         return  # empty object (e.g. only an unsupported AreaLightSource) — nothing to instance
     s[unsafe_offset=0].object_curve_start.append(Int32(cstart))
@@ -2141,7 +2140,7 @@ def _psc_make_moving(s: Pointer[SceneParseState, MutUntrackedOrigin], mesh_start
     """A shape under an animated CTM: its meshes and curves, baked with the start CTM, become a template with one
     moving instance; its spheres, at their start, move by the motion relative to the start."""
     var mesh_end = len(s[unsafe_offset=0].meshes)
-    var curve_end = len(s[unsafe_offset=0].curves_mat)
+    var curve_end = s[unsafe_offset=0].curves.count()
     var sphere_end = s[unsafe_offset=0].spheres.count()
     if sphere_end > sphere_start:
         var inv_s = unsafe_alloc[Float32](16)
@@ -2228,7 +2227,7 @@ def parse_scene_file(handle: Pointer[PbrtScanner, MutUntrackedOrigin],
             if s[unsafe_offset=0].object_depth == 0:
                 s[unsafe_offset=0].pending_object_name  = String(unsafe_from_utf8_ptr=obj_name.as_imm())
                 s[unsafe_offset=0].pending_object_start = Int32(len(s[unsafe_offset=0].meshes))
-                s[unsafe_offset=0].pending_object_curve_start = Int32(len(s[unsafe_offset=0].curves_mat))
+                s[unsafe_offset=0].pending_object_curve_start = Int32(s[unsafe_offset=0].curves.count())
                 s[unsafe_offset=0].pending_object_ctm   = s[unsafe_offset=0].ctm.copy()
             obj_name.unsafe_free()
             s[unsafe_offset=0].object_depth += 1
@@ -2249,7 +2248,7 @@ def parse_scene_file(handle: Pointer[PbrtScanner, MutUntrackedOrigin],
             # AreaLightSource/LightSource below, which stay scoped out.
             var moving = s[unsafe_offset=0].object_depth == 0 and ctm_moving(s[unsafe_offset=0])
             var mesh_start = len(s[unsafe_offset=0].meshes)
-            var curve_start = len(s[unsafe_offset=0].curves_mat)
+            var curve_start = s[unsafe_offset=0].curves.count()
             var sphere_start = s[unsafe_offset=0].spheres.count()
             handle_shape(handle, s)
             if moving:
@@ -2645,9 +2644,9 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
                 needs_default_mat = True
                 break
     if not needs_default_mat:
-        for i in range(len(s[unsafe_offset=0].curves_mat)):
-            var curve_is_al = i < len(s[unsafe_offset=0].curves_al) and s[unsafe_offset=0].curves_al[i]
-            if s[unsafe_offset=0].curves_mat[i] == Int32(-1) and not curve_is_al:
+        for i in range(s[unsafe_offset=0].curves.count()):
+            var curve_is_al = i < s[unsafe_offset=0].curves.count() and s[unsafe_offset=0].curves.is_emissive(i)
+            if s[unsafe_offset=0].curves.material(i) == Int32(-1) and not curve_is_al:
                 needs_default_mat = True
                 break
     var default_mat_idx = Int32(-1)
@@ -2667,15 +2666,15 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
         if s[unsafe_offset=0].meshes[i].is_area_light:
             n_al_mesh += 1
 
-    # Curve area lights (see curves_al/curves_al_rgb) get their own synthetic
+    # Curve area lights (see the curves record list) get their own synthetic
     # material slots too, right after the mesh area-light slots — one per
     # emissive curve *segment* (a `Shape "curve"` directive splits into
-    # several local B-spline segments, see curves_mat; they all share the
+    # several local B-spline segments, see ParsedCurves; they all share the
     # same cur_attr.al_rgb at parse time, so this is simply the simplest
     # correct granularity, not a meaningful dedup opportunity lost).
     var n_al_curve = 0
-    for i in range(len(s[unsafe_offset=0].curves_al)):
-        if s[unsafe_offset=0].curves_al[i]:
+    for i in range(s[unsafe_offset=0].curves.count()):
+        if s[unsafe_offset=0].curves.is_emissive(i):
             n_al_curve += 1
 
     var n_al = n_al_mesh + n_al_curve
@@ -3019,13 +3018,13 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
     # AreaLight/NEE entries (al_list[n_al_mesh:]) are appended further down
     # in "Native curves" once curve_buf/curve_n_pieces exist — total_area
     # needs the curve's actual piece tessellation (curve_light_tube_area).
-    var curve_al_mat_idx = unsafe_alloc[Int32](max(len(s[unsafe_offset=0].curves_al), 1))
+    var curve_al_mat_idx = unsafe_alloc[Int32](max(s[unsafe_offset=0].curves.count(), 1))
     var curve_al_running = Int32(0)
-    for ci in range(len(s[unsafe_offset=0].curves_al)):
-        if s[unsafe_offset=0].curves_al[ci]:
+    for ci in range(s[unsafe_offset=0].curves.count()):
+        if s[unsafe_offset=0].curves.is_emissive(ci):
             var slot = al_mat_base + n_al_mesh + Int(curve_al_running)
             curve_al_mat_idx[unsafe_offset=ci] = Int32(slot)
-            var em = s[unsafe_offset=0].curves_al_rgb[ci]
+            var em = s[unsafe_offset=0].curves.emission(ci)
             mats[unsafe_offset=slot].type     = MatKind.area_light
             mats[unsafe_offset=slot].albedo   = RGB(Float32(0))
             mats[unsafe_offset=slot].emission = em
@@ -3118,7 +3117,7 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
     # flat-enough pieces of each curly curve into single BVH leaves (see
     # _curve_greedy_groups) so the leaf count stays close to the number of
     # visually-distinct bends, not always CURVE_N_PIECES.
-    var n_curves = Int32(len(s[unsafe_offset=0].curves_mat))
+    var n_curves = Int32(s[unsafe_offset=0].curves.count())
     # The template a curve belongs to, -1 for one placed directly in the scene.
     var curve_tmpl = unsafe_alloc[Int32](max(Int(n_curves), 1))
     for i in range(Int(n_curves)): curve_tmpl[unsafe_offset=i] = Int32(-1)
@@ -3137,33 +3136,33 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
 
     def count_chunk(chunk: Int) {imm}:
         for i in range(chunk * CURVE_CHUNK, min(chunk * CURVE_CHUNK + CURVE_CHUNK, Int(n_curves))):
-            var cb = i * 12
-            var cx0 = s[unsafe_offset=0].curves_cp[cb+0]; var cy0 = s[unsafe_offset=0].curves_cp[cb+1]; var cz0 = s[unsafe_offset=0].curves_cp[cb+2]
-            var cx3 = s[unsafe_offset=0].curves_cp[cb+9]; var cy3 = s[unsafe_offset=0].curves_cp[cb+10]; var cz3 = s[unsafe_offset=0].curves_cp[cb+11]
-            var chord_x = cx3 - cx0; var chord_y = cy3 - cy0; var chord_z = cz3 - cz0
+            var c0 = s[unsafe_offset=0].curves.control_point(i, 0)
+            var c3 = s[unsafe_offset=0].curves.control_point(i, 3)
+            var chord_x = c3.x - c0.x; var chord_y = c3.y - c0.y; var chord_z = c3.z - c0.z
             var chord_len = sqrt(chord_x*chord_x + chord_y*chord_y + chord_z*chord_z)
             var max_dev = Float32(0.0)
             if chord_len > Float32(1e-8):
                 var dcx = chord_x / chord_len; var dcy = chord_y / chord_len; var dcz = chord_z / chord_len
                 for k in range(1, 3):
-                    var vx = s[unsafe_offset=0].curves_cp[cb+k*3+0] - cx0
-                    var vy = s[unsafe_offset=0].curves_cp[cb+k*3+1] - cy0
-                    var vz = s[unsafe_offset=0].curves_cp[cb+k*3+2] - cz0
+                    var ck = s[unsafe_offset=0].curves.control_point(i, k)
+                    var vx = ck.x - c0.x
+                    var vy = ck.y - c0.y
+                    var vz = ck.z - c0.z
                     var ccx = vy*dcz - vz*dcy
                     var ccy = vz*dcx - vx*dcz
                     var ccz = vx*dcy - vy*dcx
                     var dist = sqrt(ccx*ccx + ccy*ccy + ccz*ccz)
                     if dist > max_dev: max_dev = dist
-            var maxw = max(s[unsafe_offset=0].curves_w0[i], s[unsafe_offset=0].curves_w1[i])
+            var maxw = max(s[unsafe_offset=0].curves.width0(i), s[unsafe_offset=0].curves.width1(i))
             curve_n_pieces[unsafe_offset=i] = Int32(1) if max_dev < maxw * Float32(0.5) else Int32(CURVE_N_PIECES)
             var ngroups = 1                          # one piece is one group
             if curve_n_pieces[unsafe_offset=i] != Int32(1):
                 var curve_i = Curve(
-                    Point3f(s[unsafe_offset=0].curves_cp[cb+0], s[unsafe_offset=0].curves_cp[cb+1], s[unsafe_offset=0].curves_cp[cb+2]),
-                    Point3f(s[unsafe_offset=0].curves_cp[cb+3], s[unsafe_offset=0].curves_cp[cb+4], s[unsafe_offset=0].curves_cp[cb+5]),
-                    Point3f(s[unsafe_offset=0].curves_cp[cb+6], s[unsafe_offset=0].curves_cp[cb+7], s[unsafe_offset=0].curves_cp[cb+8]),
-                    Point3f(s[unsafe_offset=0].curves_cp[cb+9], s[unsafe_offset=0].curves_cp[cb+10], s[unsafe_offset=0].curves_cp[cb+11]),
-                    s[unsafe_offset=0].curves_w0[i], s[unsafe_offset=0].curves_w1[i], s[unsafe_offset=0].curves_mat[i], curve_n_pieces[unsafe_offset=i], s[unsafe_offset=0].curves_flat[i])
+                    s[unsafe_offset=0].curves.control_point(i, 0),
+                    s[unsafe_offset=0].curves.control_point(i, 1),
+                    s[unsafe_offset=0].curves.control_point(i, 2),
+                    s[unsafe_offset=0].curves.control_point(i, 3),
+                    s[unsafe_offset=0].curves.width0(i), s[unsafe_offset=0].curves.width1(i), s[unsafe_offset=0].curves.material(i), curve_n_pieces[unsafe_offset=i], s[unsafe_offset=0].curves.flat(i))
                 ngroups = _curve_greedy_groups(curve_i, Int(curve_n_pieces[unsafe_offset=i]), count_pass_scratch, count_pass_scratch, False)
             curve_group_base[unsafe_offset=i] = Int32(0) if curve_tmpl[unsafe_offset=i] >= Int32(0) else Int32(ngroups)   # a template's curves are in its own BVH
 
@@ -3246,13 +3245,12 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
         for ci in range(chunk * CURVE_CHUNK, min(chunk * CURVE_CHUNK + CURVE_CHUNK, Int(n_curves))):
             if curve_tmpl[unsafe_offset=ci] >= Int32(0):
                 continue
-            var base = ci * 12
             var curve_i = Curve(
-                Point3f(s[unsafe_offset=0].curves_cp[base+0], s[unsafe_offset=0].curves_cp[base+1], s[unsafe_offset=0].curves_cp[base+2]),
-                Point3f(s[unsafe_offset=0].curves_cp[base+3], s[unsafe_offset=0].curves_cp[base+4], s[unsafe_offset=0].curves_cp[base+5]),
-                Point3f(s[unsafe_offset=0].curves_cp[base+6], s[unsafe_offset=0].curves_cp[base+7], s[unsafe_offset=0].curves_cp[base+8]),
-                Point3f(s[unsafe_offset=0].curves_cp[base+9], s[unsafe_offset=0].curves_cp[base+10], s[unsafe_offset=0].curves_cp[base+11]),
-                s[unsafe_offset=0].curves_w0[ci], s[unsafe_offset=0].curves_w1[ci], s[unsafe_offset=0].curves_mat[ci], curve_n_pieces[unsafe_offset=ci], s[unsafe_offset=0].curves_flat[ci])
+                s[unsafe_offset=0].curves.control_point(ci, 0),
+                s[unsafe_offset=0].curves.control_point(ci, 1),
+                s[unsafe_offset=0].curves.control_point(ci, 2),
+                s[unsafe_offset=0].curves.control_point(ci, 3),
+                s[unsafe_offset=0].curves.width0(ci), s[unsafe_offset=0].curves.width1(ci), s[unsafe_offset=0].curves.material(ci), curve_n_pieces[unsafe_offset=ci], s[unsafe_offset=0].curves.flat(ci))
             var ngroups = 1
             if curve_n_pieces[unsafe_offset=ci] == Int32(1):
                 group_first_scratch[unsafe_offset=0] = Int32(0); group_count_scratch[unsafe_offset=0] = Int32(1)
@@ -3321,13 +3319,12 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
             var c_id2 = unsafe_alloc[Int32](cap)
             var n_groups = 0
             for ci in range(cstart, cend):
-                var cb = ci * 12
                 var curve_t = Curve(
-                    Point3f(s[unsafe_offset=0].curves_cp[cb+0], s[unsafe_offset=0].curves_cp[cb+1], s[unsafe_offset=0].curves_cp[cb+2]),
-                    Point3f(s[unsafe_offset=0].curves_cp[cb+3], s[unsafe_offset=0].curves_cp[cb+4], s[unsafe_offset=0].curves_cp[cb+5]),
-                    Point3f(s[unsafe_offset=0].curves_cp[cb+6], s[unsafe_offset=0].curves_cp[cb+7], s[unsafe_offset=0].curves_cp[cb+8]),
-                    Point3f(s[unsafe_offset=0].curves_cp[cb+9], s[unsafe_offset=0].curves_cp[cb+10], s[unsafe_offset=0].curves_cp[cb+11]),
-                    s[unsafe_offset=0].curves_w0[ci], s[unsafe_offset=0].curves_w1[ci], s[unsafe_offset=0].curves_mat[ci], curve_n_pieces[unsafe_offset=ci], s[unsafe_offset=0].curves_flat[ci])
+                    s[unsafe_offset=0].curves.control_point(ci, 0),
+                    s[unsafe_offset=0].curves.control_point(ci, 1),
+                    s[unsafe_offset=0].curves.control_point(ci, 2),
+                    s[unsafe_offset=0].curves.control_point(ci, 3),
+                    s[unsafe_offset=0].curves.width0(ci), s[unsafe_offset=0].curves.width1(ci), s[unsafe_offset=0].curves.material(ci), curve_n_pieces[unsafe_offset=ci], s[unsafe_offset=0].curves.flat(ci))
                 var ng = _curve_greedy_groups(curve_t, Int(curve_n_pieces[unsafe_offset=ci]), cg_first, cg_count, True)
                 for g in range(ng):
                     var fp = Int(cg_first[unsafe_offset=g]); var pc = Int(cg_count[unsafe_offset=g])
@@ -3347,7 +3344,7 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
             var c_prims = unsafe_alloc[PrimId](max(n_groups, 1))
             for k in range(n_groups):
                 var og = Int(c_order[unsafe_offset=k])
-                var cmat = Int(s[unsafe_offset=0].curves_mat[Int(c_curve[unsafe_offset=og])])
+                var cmat = Int(s[unsafe_offset=0].curves.material(Int(c_curve[unsafe_offset=og])))
                 c_prims[unsafe_offset=k] = PrimId(Int64(c_curve[unsafe_offset=og]), Int64(c_id2[unsafe_offset=og]),
                     Int64(cmat) if cmat >= 0 else Int64(default_mat_idx), Int32(-1), PrimKind.curve, Int8(0), Int8(0), Int8(0))
             c_bounds.unsafe_free(); c_curve.unsafe_free(); c_id2.unsafe_free(); c_order.unsafe_free()
@@ -3782,11 +3779,11 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
             else:
                 var gidx = orig - Int(total_tris)
                 var ci = Int(group_curve_idx[unsafe_offset=gidx])
-                var curve_mat_idx = Int(s[unsafe_offset=0].curves_mat[ci])
+                var curve_mat_idx = Int(s[unsafe_offset=0].curves.material(ci))
                 prim_ids_gpu[unsafe_offset=k].type          = PrimKind.curve
                 prim_ids_gpu[unsafe_offset=k].id1           = Int64(ci)
                 prim_ids_gpu[unsafe_offset=k].id2           = Int64(group_id2[unsafe_offset=gidx])
-                prim_ids_gpu[unsafe_offset=k].materialIndex = Int64(curve_al_mat_idx[unsafe_offset=ci]) if s[unsafe_offset=0].curves_al[ci] else (Int64(curve_mat_idx) if curve_mat_idx >= 0 else Int64(default_mat_idx))
+                prim_ids_gpu[unsafe_offset=k].materialIndex = Int64(curve_al_mat_idx[unsafe_offset=ci]) if s[unsafe_offset=0].curves.is_emissive(ci) else (Int64(curve_mat_idx) if curve_mat_idx >= 0 else Int64(default_mat_idx))
             prim_ids_gpu[unsafe_offset=k].instanceIdx = Int32(-1)
             prim_ids_gpu[unsafe_offset=k]._pad0 = Int8(0); prim_ids_gpu[unsafe_offset=k]._pad1 = Int8(0); prim_ids_gpu[unsafe_offset=k]._pad2 = Int8(0)
 
@@ -3812,11 +3809,11 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
         elif orig < Int(total_tris) + Int(total_curve_groups):
             var gidx = orig - Int(total_tris)
             var ci = Int(group_curve_idx[unsafe_offset=gidx])
-            var curve_mat_idx = Int(s[unsafe_offset=0].curves_mat[ci])
+            var curve_mat_idx = Int(s[unsafe_offset=0].curves.material(ci))
             prim_ids[unsafe_offset=k].type          = PrimKind.curve
             prim_ids[unsafe_offset=k].id1           = Int64(ci)
             prim_ids[unsafe_offset=k].id2           = Int64(group_id2[unsafe_offset=gidx])
-            prim_ids[unsafe_offset=k].materialIndex = Int64(curve_al_mat_idx[unsafe_offset=ci]) if s[unsafe_offset=0].curves_al[ci] else (Int64(curve_mat_idx) if curve_mat_idx >= 0 else Int64(default_mat_idx))
+            prim_ids[unsafe_offset=k].materialIndex = Int64(curve_al_mat_idx[unsafe_offset=ci]) if s[unsafe_offset=0].curves.is_emissive(ci) else (Int64(curve_mat_idx) if curve_mat_idx >= 0 else Int64(default_mat_idx))
         else:
             prim_ids[unsafe_offset=k].type          = PrimKind.instances
             prim_ids[unsafe_offset=k].id1           = Int64(n_templates)
@@ -4207,19 +4204,18 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
     # n_pieces per curve (flatness-adaptive) was already computed above for
     # the per-piece BVH leaf construction — reuse it here instead of
     # recomputing.
-    var nc = len(s[unsafe_offset=0].curves_mat)
+    var nc = s[unsafe_offset=0].curves.count()
     if nc > 0:
         var curve_buf = unsafe_alloc[Curve](nc)
 
         def curve_chunk(chunk: Int) {imm}:
             for i in range(chunk * CURVE_CHUNK, min(chunk * CURVE_CHUNK + CURVE_CHUNK, nc)):
-                var cb = i * 12
                 curve_buf[unsafe_offset=i] = Curve(
-                    Point3f(s[unsafe_offset=0].curves_cp[cb+0], s[unsafe_offset=0].curves_cp[cb+1], s[unsafe_offset=0].curves_cp[cb+2]),
-                    Point3f(s[unsafe_offset=0].curves_cp[cb+3], s[unsafe_offset=0].curves_cp[cb+4], s[unsafe_offset=0].curves_cp[cb+5]),
-                    Point3f(s[unsafe_offset=0].curves_cp[cb+6], s[unsafe_offset=0].curves_cp[cb+7], s[unsafe_offset=0].curves_cp[cb+8]),
-                    Point3f(s[unsafe_offset=0].curves_cp[cb+9], s[unsafe_offset=0].curves_cp[cb+10], s[unsafe_offset=0].curves_cp[cb+11]),
-                    s[unsafe_offset=0].curves_w0[i], s[unsafe_offset=0].curves_w1[i], s[unsafe_offset=0].curves_mat[i], curve_n_pieces[unsafe_offset=i], s[unsafe_offset=0].curves_flat[i])
+                    s[unsafe_offset=0].curves.control_point(i, 0),
+                    s[unsafe_offset=0].curves.control_point(i, 1),
+                    s[unsafe_offset=0].curves.control_point(i, 2),
+                    s[unsafe_offset=0].curves.control_point(i, 3),
+                    s[unsafe_offset=0].curves.width0(i), s[unsafe_offset=0].curves.width1(i), s[unsafe_offset=0].curves.material(i), curve_n_pieces[unsafe_offset=i], s[unsafe_offset=0].curves.flat(i))
 
         parallelize(curve_chunk, n_curve_chunks)
         psc[unsafe_offset=0].curves = curve_buf
@@ -4233,12 +4229,12 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
     # (curve_light_tube_area), which only exist from this point on.
     var cl_running = Int32(0)
     for i in range(nc):
-        if s[unsafe_offset=0].curves_al[i]:
+        if s[unsafe_offset=0].curves.is_emissive(i):
             var idx = n_al_mesh + Int(cl_running)
             al_list[unsafe_offset=idx].meshIdx    = Int32(i)
             al_list[unsafe_offset=idx].n_tris     = Int32(0)
             al_list[unsafe_offset=idx].tri_cdf    = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
-            al_list[unsafe_offset=idx].emission   = s[unsafe_offset=0].curves_al_rgb[i]
+            al_list[unsafe_offset=idx].emission   = s[unsafe_offset=0].curves.emission(i)
             al_list[unsafe_offset=idx].total_area = curve_light_tube_area(psc[unsafe_offset=0].curves[unsafe_offset=i])
             al_list[unsafe_offset=idx].kind       = Int8(1)
             var crv = psc[unsafe_offset=0].curves[unsafe_offset=i]
@@ -4249,7 +4245,7 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
                 var r = max(r0, r1)
                 cmin = Vec3f(min(cmin.x, min(q0.x, q1.x) - r), min(cmin.y, min(q0.y, q1.y) - r), min(cmin.z, min(q0.z, q1.z) - r))
                 cmax = Vec3f(max(cmax.x, max(q0.x, q1.x) + r), max(cmax.y, max(q0.y, q1.y) + r), max(cmax.z, max(q0.z, q1.z) + r))
-            var cem = s[unsafe_offset=0].curves_al_rgb[i]
+            var cem = s[unsafe_offset=0].curves.emission(i)
             lt_base.append(len(lt_bounds))
             lt_bounds.append(LightBounds(cmin, cmax, Vec3f(Float32(0), Float32(0), Float32(1)),
                                          max(cem.r, max(cem.g, cem.b)) * PI * al_list[unsafe_offset=idx].total_area,
