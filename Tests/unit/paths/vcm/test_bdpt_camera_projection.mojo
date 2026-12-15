@@ -17,7 +17,7 @@ from gonzales.core.sampling import ThinLens
 comptime FW: Int32 = 64
 comptime FH: Int32 = 48
 
-def _make_camera() -> Camera:
+def _make_camera(distorted: Bool = False) -> Camera:
     """A simple pinhole with its inverses: film spans [-1,1] x [-0.75,0.75] at
     z=1, camera at the origin looking down +z, so cameraToWorld is the identity."""
     var r2c = unsafe_alloc[Float32](16)
@@ -34,6 +34,9 @@ def _make_camera() -> Camera:
     var c2w = unsafe_alloc[Float32](16)
     for k in range(16): c2w[unsafe_offset=k] = Float32(0)
     c2w[unsafe_offset=0] = Float32(1); c2w[unsafe_offset=5] = Float32(1); c2w[unsafe_offset=10] = Float32(1); c2w[unsafe_offset=15] = Float32(1)
+    if distorted:   # scale, shear and an offset: not a rigid transform
+        c2w[unsafe_offset=0] = Float32(2); c2w[unsafe_offset=4] = Float32(0.5); c2w[unsafe_offset=10] = Float32(1.5)
+        c2w[unsafe_offset=12] = Float32(1); c2w[unsafe_offset=13] = Float32(2); c2w[unsafe_offset=14] = Float32(3)
     var w2c = unsafe_alloc[Float32](16)
     var c2r = unsafe_alloc[Float32](9)
     var camera = Camera(r2c, c2w)
@@ -75,6 +78,21 @@ def test_thin_lens_rays_project_back_to_their_film_position() raises:
                 assert_true(pr[0])
                 worst = max(worst, max(abs(pr[1] - fx0), abs(pr[2] - fy0)))
     assert_true(worst < Float32(1e-3))
+
+def test_reproject_inverts_a_scaled_and_sheared_camera() raises:
+    var camera = _make_camera(distorted=True)
+    var c2w = camera._c2w
+    var worst = Float32(0)
+    for ty in range(0, Int(FH), 5):
+        for tx in range(0, Int(FW), 5):
+            var c = camera.raster_to_camera(Float32(tx) + Float32(0.5), Float32(ty) + Float32(0.5))
+            var w = Vec3f(c2w[unsafe_offset=0]*c.x + c2w[unsafe_offset=4]*c.y + c2w[unsafe_offset=8]*c.z + c2w[unsafe_offset=12],
+                          c2w[unsafe_offset=1]*c.x + c2w[unsafe_offset=5]*c.y + c2w[unsafe_offset=9]*c.z + c2w[unsafe_offset=13],
+                          c2w[unsafe_offset=2]*c.x + c2w[unsafe_offset=6]*c.y + c2w[unsafe_offset=10]*c.z + c2w[unsafe_offset=14])
+            var r = camera.reproject(w)
+            assert_true(r[0])
+            worst = max(worst, max(abs(r[1] - Float32(tx)), abs(r[2] - Float32(ty))))
+    assert_true(worst < Float32(1e-2))
 
 def test_world_to_raster_rejects_points_behind_the_camera() raises:
     var camera = _make_camera()
