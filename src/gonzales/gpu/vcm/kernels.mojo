@@ -12,7 +12,7 @@ from gonzales.core.gpu_tuning import (
 from std.math import sqrt, min
 from std.atomic import Atomic
 from std.sys import get_defined_int
-from gonzales.core.geometry import Point3f, Vec3f, RGB
+from gonzales.core.geometry import Point3f, Vec3f, RGB, Point2i, Resolution
 from gonzales.scene.appearance.materials import MatKind
 from gonzales.scene.shapes.primitives import Intersection
 from gonzales.core.geometry import Ray
@@ -152,7 +152,7 @@ def _bdpt_splat_light_paths_gpu(
             if _finite3(cr, cg, cb):
                 var c = RGB(cr, cg, cb).sensor_clamped(splat_clamp)
                 _bdpt_splat_filtered[True](accum, r[1], r[2], c.r, c.g, c.b,
-                                       Int(fw_dp), Int(fh_dp), film_filter)
+                                       Resolution(Int(fw_dp), Int(fh_dp)), film_filter)
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(MINCTA_VCM_CONNECT))
@@ -202,14 +202,12 @@ def _bdpt_camera_connect_gpu(
     if pix >= n_pix:
         return
     var has_med = mediumCount > Int64(0)
-    var px = pix % fw
-    var py = pix // fw
     var pcg = PCG32(seed ^ UInt64(pix * 6364136223846793005 + 1442695040888963407),
                      UInt64(pass_idx * 2654435761 + 1))
     var scratch = inter_scratch.unsafe_offset(pix)
     var pass_wl = pass_wavelengths(pass_idx)
     var (contrib, contrib_merge, alb, visit_naive, visit_footprint, visit_thin) = _bdpt_trace_camera_and_connect[True](
-        r2c, c2w, px, py, sd, pcg, has_med, scratch, lvc, pix, Int(lvc_path_len[unsafe_offset=pix]),
+        r2c, c2w, Point2i.from_index(pix, fw), sd, pcg, has_med, scratch, lvc, pix, Int(lvc_path_len[unsafe_offset=pix]),
         merge_next, merge_heads, merge_inv_cell, merge_r2, merge_norm,
         px_scale, mis_vc_weight_factor, mis_vm_weight_factor, n_light_paths_f, pass_wl, film_filter, sd.lens.pass_time(pass_idx))
     # Benchmark instrumentation only -- see
@@ -369,13 +367,11 @@ def _bdpt_camera_path_init_gpu(
     var pix = Int(block_idx.x * block_dim.x + thread_idx.x)
     if pix >= n_pix:
         return
-    var px = pix % fw
-    var py = pix // fw
     var pcg = PCG32(seed ^ UInt64(pix * 6364136223846793005 + 1442695040888963407),
                      UInt64(pass_idx * 2654435761 + 1))
     var pass_wl = pass_wavelengths(pass_idx)
     var lens = ThinLens(lens_radius, focal_distance, SIMD[DType.float32, 2](shutter_open, shutter_close), timed != Int32(0), camera_medium)
-    states[unsafe_offset=pix] = _bdpt_camera_path_init[True](r2c, c2w, px, py, pcg, px_scale, n_light_paths_f, pass_wl, film_filter,
+    states[unsafe_offset=pix] = _bdpt_camera_path_init[True](r2c, c2w, Point2i.from_index(pix, fw), pcg, px_scale, n_light_paths_f, pass_wl, film_filter,
                                                              lens.pass_time(pass_idx), motion, lens=lens)
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))

@@ -1,6 +1,7 @@
 from std.math import abs
 from std.collections import List
 from std.testing import assert_true, TestSuite
+from gonzales.core.geometry import Resolution
 from gonzales.integrators.postprocess import denoise
 
 comptime EPS: Float32 = 1e-4
@@ -41,7 +42,7 @@ def test_denoise_uniform_image_is_unchanged() raises:
     var output = _zeros(n * 3)
 
     denoise(beauty.unsafe_ptr(), albedo.unsafe_ptr(), normals.unsafe_ptr(), depth.unsafe_ptr(),
-            w, h, output.unsafe_ptr(), Int32(2),
+            Resolution(w, h), output.unsafe_ptr(), Int32(2),
             Float32(3.0), Float32(0.2), Float32(0.3), Float32(0.05))
 
     for i in range(n):
@@ -83,7 +84,7 @@ def test_denoise_matches_atrous_b3_spline_kernel() raises:
     var output = _zeros(5 * 3)
 
     denoise(beauty.unsafe_ptr(), albedo.unsafe_ptr(), normals.unsafe_ptr(), depth.unsafe_ptr(),
-            w, h, output.unsafe_ptr(), Int32(1),
+            Resolution(w, h), output.unsafe_ptr(), Int32(1),
             Float32(1.0e6), Float32(0.2), Float32(0.3), Float32(0.05))
 
     var weighted_sum = Float32(0)
@@ -132,7 +133,7 @@ def test_denoise_conserves_energy_for_isolated_bright_pixel() raises:
     var output = _zeros(7 * 3)
 
     denoise(beauty.unsafe_ptr(), albedo.unsafe_ptr(), normals.unsafe_ptr(), depth.unsafe_ptr(),
-            w, h, output.unsafe_ptr(), Int32(2),
+            Resolution(w, h), output.unsafe_ptr(), Int32(2),
             Float32(4.0), Float32(0.1), Float32(0.3), Float32(0.05))
 
     var in_sum = Float32(0)
@@ -187,11 +188,11 @@ def test_denoise_more_passes_reduces_variance_more() raises:
 
     var out1 = _zeros(9 * 3)
     denoise(beauty.unsafe_ptr(), albedo.unsafe_ptr(), normals.unsafe_ptr(), depth.unsafe_ptr(),
-            w, h, out1.unsafe_ptr(), Int32(1),
+            Resolution(w, h), out1.unsafe_ptr(), Int32(1),
             Float32(4.0), Float32(0.1), Float32(0.3), Float32(0.05))
     var out5 = _zeros(9 * 3)
     denoise(beauty.unsafe_ptr(), albedo.unsafe_ptr(), normals.unsafe_ptr(), depth.unsafe_ptr(),
-            w, h, out5.unsafe_ptr(), Int32(5),
+            Resolution(w, h), out5.unsafe_ptr(), Int32(5),
             Float32(4.0), Float32(0.1), Float32(0.3), Float32(0.05))
 
     var mean1 = Float32(0)
@@ -233,7 +234,7 @@ def test_denoise_albedo_edge_preserves_flat_regions() raises:
     var output = _zeros(6 * 3)
 
     denoise(beauty.unsafe_ptr(), albedo.unsafe_ptr(), normals.unsafe_ptr(), depth.unsafe_ptr(),
-            w, h, output.unsafe_ptr(), Int32(2),
+            Resolution(w, h), output.unsafe_ptr(), Int32(2),
             Float32(5.0), Float32(0.02), Float32(1.0), Float32(1.0))
 
     # Pixel 2 sits right at the boundary; without albedo rejection its large
@@ -261,7 +262,7 @@ def test_denoise_normal_discontinuity_downweights_neighbor() raises:
     var output = _zeros(9)
 
     denoise(beauty.unsafe_ptr(), albedo.unsafe_ptr(), normals.unsafe_ptr(), depth.unsafe_ptr(),
-            w, h, output.unsafe_ptr(), Int32(1),
+            Resolution(w, h), output.unsafe_ptr(), Int32(1),
             Float32(2.0), Float32(0.5), Float32(0.05), Float32(1.0))
 
     # Pixel 1's two contributing neighbors (itself and pixel 0) are both
@@ -288,7 +289,7 @@ def test_denoise_depth_discontinuity_downweights_neighbor() raises:
     var output = _zeros(9)
 
     denoise(beauty.unsafe_ptr(), albedo.unsafe_ptr(), normals.unsafe_ptr(), depth.unsafe_ptr(),
-            w, h, output.unsafe_ptr(), Int32(1),
+            Resolution(w, h), output.unsafe_ptr(), Int32(1),
             Float32(2.0), Float32(0.5), Float32(1.0), Float32(0.1))
 
     assert_true(_close(output[1 * 3 + 0], Float32(5.0)))
@@ -307,7 +308,7 @@ def test_denoise_single_pixel_returns_input_unchanged() raises:
     var output = _zeros(3)
 
     denoise(beauty.unsafe_ptr(), albedo.unsafe_ptr(), normals.unsafe_ptr(), depth.unsafe_ptr(),
-            Int32(1), Int32(1), output.unsafe_ptr(), Int32(3),
+            Resolution(1, 1), output.unsafe_ptr(), Int32(3),
             Float32(1.0), Float32(1.0), Float32(1.0), Float32(1.0))
 
     assert_true(_close(output[0], Float32(7.0)))

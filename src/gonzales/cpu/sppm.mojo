@@ -2,6 +2,7 @@
 from max.algorithm import parallelize
 from std.math import max, min, pow
 from std.memory.alloc import unsafe_alloc
+from gonzales.core.geometry import Point2i
 from gonzales.transport.medium_interface import default_emit_medium
 from gonzales.scene.shapes.primitives import Intersection
 from gonzales.scene.appearance.media import SSS_WALK_ROUNDS
@@ -51,11 +52,9 @@ def _sppm_camera_pass(
 
     def trace_one(combined: Int) {imm}:
         var pix = combined // vp_samples
-        var px = pix % Int(fw)
-        var py = pix // Int(fw)
         var pcg = PCG32(seed ^ UInt64(combined * 6364136223846793005 + 1), UInt64(1))
         var vp_time = sd.lens.sample_time(pcg.next_float()) if sd.lens.timed else Float32(0)   # only the camera can move here
-        vps[unsafe_offset=combined] = _sppm_trace_visible_point[False](sd, pcg, r2c, c2w, px, py, Int32(pix), init_r2, scratch.unsafe_offset(combined), maxdepth, film_filter, combined % vp_samples, vp_time, dipole=jb)
+        vps[unsafe_offset=combined] = _sppm_trace_visible_point[False](sd, pcg, r2c, c2w, Point2i.from_index(pix, Int(fw)), Int32(pix), init_r2, scratch.unsafe_offset(combined), maxdepth, film_filter, combined % vp_samples, vp_time, dipole=jb)
 
     parallelize(trace_one, n_pix * vp_samples)
 
@@ -81,7 +80,7 @@ def _sppm_retrace_pass(
             vp_time = sd.lens.pass_time(pass_idx)
         elif sd.lens.timed:
             vp_time = sd.lens.sample_time(pcg.next_float())
-        var nv = _sppm_trace_visible_point[False](sd, pcg, r2c, c2w, pix % Int(fw), pix // Int(fw), Int32(pix), init_r2,
+        var nv = _sppm_trace_visible_point[False](sd, pcg, r2c, c2w, Point2i.from_index(pix, Int(fw)), Int32(pix), init_r2,
                                                   scratch.unsafe_offset(pix), maxdepth, film_filter, pass_idx,
                                                   vp_time, pass_idx)
         if pass_idx > 0:
@@ -264,9 +263,10 @@ def _sppm_render_core(
     back unsmoothed. Same buffer contract as `_bdpt_render_core`
     (bdpt_*.mojo): caller-owned `n_pix*3` Float32 arrays, iso-scaled, NOT yet
     denoised."""
-    var fw = Int(psc[unsafe_offset=0].film_w)
-    var fh = Int(psc[unsafe_offset=0].film_h)
-    var n_pix = fw * fh
+    var res = psc[unsafe_offset=0].resolution()
+    var fw = res.width
+    var fh = res.height
+    var n_pix = res.pixel_count()
     var iso_scale = psc[unsafe_offset=0].film_iso / Float32(100)
 
     if Int(sd.areaLightCount) + Int(sd.distantLightCount) + Int(sd.infiniteLightCount) + Int(sd.pointLightCount) == 0 and not (sd.sphereLightCount > 0):

@@ -6,7 +6,7 @@ from std.math import abs, sqrt, cos, sin
 from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, TestSuite
 from gonzales.scene.shapes.motion import MotionTable
-from gonzales.core.geometry import Vec3f, dot
+from gonzales.core.geometry import Vec3f, dot, Resolution
 from gonzales.scene.shapes.primitives import TriangleMesh, Instance
 from gonzales.scene.appearance.footprint import CameraFootprint, uv_footprint, dp_dxy_approx_camera, dp_dxy_cone, camera_footprint, tri_world, hit_uv_footprint, TriWorld
 
@@ -106,14 +106,14 @@ def test_camera_footprint_finds_the_corner_differential() raises:
     var c2w = unsafe_alloc[Float32](16)
     for i in range(16): c2w[unsafe_offset=i] = Float32(0)
     c2w[unsafe_offset=0] = 1; c2w[unsafe_offset=5] = 1; c2w[unsafe_offset=10] = 1; c2w[unsafe_offset=15] = 1
-    var cf = camera_footprint(r2c, c2w, w, h, 16)
+    var cf = camera_footprint(r2c, c2w, Resolution(w, h), 16)
     var xc = a * Float32(w) * 0.5; var yc = a * Float32(h) * 0.5
     var r2 = Float32(1) + xc * xc + yc * yc
     assert_true(_close(_len(cf.min_dx), a * sqrt(Float32(1) + yc * yc) / r2, 1e-2))
     assert_true(_close(_len(cf.min_dy), a * sqrt(Float32(1) + xc * xc) / r2, 1e-2))
     assert_true(_close(cf.spp_scale, 0.25))
     assert_true(_close(cf.cone_spread, a * 0.25, 1e-2))
-    assert_true(_close(camera_footprint(r2c, c2w, w, h, 4096).spp_scale, 0.125))
+    assert_true(_close(camera_footprint(r2c, c2w, Resolution(w, h), 4096).spp_scale, 0.125))
     r2c.unsafe_free(); c2w.unsafe_free()
 
 

@@ -7,7 +7,7 @@ from gonzales.core.env import env_str, env_on, env_warn_unknown
 from std.time import perf_counter_ns
 from std.runtime import initialize_runtime
 from max.gpu.host import DeviceContext
-from gonzales.core.geometry import RGB, _is_real_ptr
+from gonzales.core.geometry import RGB, _is_real_ptr, Resolution
 from gonzales.scene.appearance.materials import MatKind
 from gonzales.scene.description.parse_types import SceneParseState, NamedMaterial, set_static_ctm
 from gonzales.scene.description.pbrt_parser import ParsedScene_Mojo, finalize_scene, mojo_apply_overrides
@@ -193,7 +193,7 @@ def gz_session_new(r: RendererPtr, s: ScenePtr, spp: Int32, max_depth: Int32) ab
 def gz_session_set_camera(s: SessionPtr, world_to_camera: F32Ptr, fov_deg: Float32, width: Int32, height: Int32) abi("C") -> Int32:
     """As gz_scene_set_camera; starts the film over."""
     try:
-        session_set_camera(s, world_to_camera, fov_deg, width, height)
+        session_set_camera(s, world_to_camera, fov_deg, Resolution(width, height))
         return Int32(0)
     except e:
         print("Gonzales: camera failed:", e)

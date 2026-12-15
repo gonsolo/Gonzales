@@ -5,6 +5,7 @@ from std.memory import bitcast
 from std.testing import assert_true, TestSuite
 from std.sys import has_accelerator
 from max.gpu.host import DeviceContext
+from gonzales.core.geometry import Resolution
 from gonzales.integrators.unet import UNetWeights, unet_denoise, autoexposure, pu_forward, pu_inverse
 
 comptime C = 8
@@ -116,7 +117,7 @@ def _up_cat(a: List[Float32], ca: Int, b: List[Float32], cb: Int, w: Int, h: Int
 
 
 def _reference(t: List[List[Float32]], col: List[Float32], alb: List[Float32], nrm: List[Float32]) -> List[Float32]:
-    var e = autoexposure(col.unsafe_ptr(), W, H)
+    var e = autoexposure(col.unsafe_ptr(), Resolution(W, H))
     var norm = Float32(1) / pu_forward(Float32(65504))
     var x = List[Float32](length=9 * PW * PH, fill=0)
     for py in range(H):
@@ -174,7 +175,7 @@ def test_unet_matches_reference() raises:
     var want = _reference(t, col, alb, nrm)
     var got = List[Float32](length=W * H * 3, fill=0)
     unet_denoise(DeviceContext(), UNetWeights(PATH), col.unsafe_ptr(), alb.unsafe_ptr(), nrm.unsafe_ptr(),
-                 got.unsafe_ptr(), W, H)
+                 got.unsafe_ptr(), Resolution(W, H))
     var worst = Float32(0); var lit = 0
     for i in range(W * H * 3):
         worst = max(worst, abs(got[i] - want[i]) / (abs(want[i]) + Float32(1e-3)))

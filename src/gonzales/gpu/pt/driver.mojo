@@ -465,8 +465,8 @@ def _gpu_bounce_kernels(
             handle[].atrous_depth_buf.unsafe_ptr().unsafe_bitcast[Float32](),
             handle[].gbuf_material_id_buf.unsafe_ptr().unsafe_bitcast[Int32](),
             handle[].gbuf_worldpos_buf.unsafe_ptr().unsafe_bitcast[Float32](),
-            handle[].film.width,
-            handle[].film.height,
+            Int32(handle[].film.width),
+            Int32(handle[].film.height),
             shadow_ptr,
             handle[].shade_ctx_buf.unsafe_ptr().unsafe_bitcast[ShadeContext]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
             grid_dim=grid_dim,
@@ -491,8 +491,8 @@ def _gpu_bounce_kernels(
                 handle[].atrous_depth_buf.unsafe_ptr().unsafe_bitcast[Float32](),
                 handle[].gbuf_material_id_buf.unsafe_ptr().unsafe_bitcast[Int32](),
                 handle[].gbuf_worldpos_buf.unsafe_ptr().unsafe_bitcast[Float32](),
-                handle[].film.width,
-                handle[].film.height,
+                Int32(handle[].film.width),
+                Int32(handle[].film.height),
                 shadow_ptr,
                 handle[].shade_ctx_buf.unsafe_ptr().unsafe_bitcast[ShadeContext]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
                 grid_dim=grid_dim,
@@ -512,8 +512,8 @@ def _gpu_bounce_kernels(
                 handle[].atrous_depth_buf.unsafe_ptr().unsafe_bitcast[Float32](),
                 handle[].gbuf_material_id_buf.unsafe_ptr().unsafe_bitcast[Int32](),
                 handle[].gbuf_worldpos_buf.unsafe_ptr().unsafe_bitcast[Float32](),
-                handle[].film.width,
-                handle[].film.height,
+                Int32(handle[].film.width),
+                Int32(handle[].film.height),
                 shadow_ptr,
                 handle[].shade_ctx_buf.unsafe_ptr().unsafe_bitcast[ShadeContext]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
                 grid_dim=grid_dim,
@@ -811,8 +811,8 @@ def gpu_render_sample[Oc: Origin[mut=True]](
                 # unconditionally every frame, see gpu_gen_aux_buffers).
                 vol_gbuf_depth_ptr = handle[].atrous_depth_buf.unsafe_ptr().unsafe_bitcast[Float32]()
                 vol_gbuf_world_pos_ptr = handle[].gbuf_worldpos_buf.unsafe_ptr().unsafe_bitcast[Float32]()
-                vol_fw = handle[].film.width
-                vol_fh = handle[].film.height
+                vol_fw = Int32(handle[].film.width)
+                vol_fh = Int32(handle[].film.height)
             # See geometry.mojo's TERMINAL_SEGMENT_GRACE_ROUNDS: a maxdepth-
             # capped path still needs one more round to trace the ray from
             # its last real scatter and collect whatever it lands on or

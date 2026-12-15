@@ -12,7 +12,7 @@
 # Both are scaled by max(1/8, 1/sqrt(spp)): the filter width a sample needs is
 # the sample spacing, not the whole pixel.
 from std.math import sqrt, abs, max, min
-from gonzales.core.geometry import Vec3f, Point3f, dot, cross, _is_real_ptr
+from gonzales.core.geometry import Vec3f, Point3f, dot, cross, _is_real_ptr, Resolution
 from gonzales.scene.shapes.primitives import TriangleMesh, Instance, mesh_uv, mesh_has_uvs, mesh_normal
 from gonzales.scene.shapes.motion import MotionTable
 from gonzales.scene.shapes.primitives import mesh_pos
@@ -286,7 +286,7 @@ def _normalized(v: Vec3f) -> Vec3f:
 def camera_footprint(
     r2c: Pointer[Float32, MutUntrackedOrigin],
     c2w: Pointer[Float32, MutUntrackedOrigin],
-    film_w: Int, film_h: Int, spp: Int,
+    res: Resolution, spp: Int,
 ) -> CameraFootprint:
     """Host-side: pbrt's CameraBase::FindMinimumDifferentials (512 samples down
     the film diagonal, lens centre) plus the spp scale and the cone spread."""
@@ -295,8 +295,8 @@ def camera_footprint(
     var min_dy = Vec3f(big, big, big)
     var n = 512
     for i in range(n):
-        var fx = Float32(i) / Float32(n - 1) * Float32(film_w)
-        var fy = Float32(i) / Float32(n - 1) * Float32(film_h)
+        var fx = Float32(i) / Float32(n - 1) * Float32(res.width)
+        var fy = Float32(i) / Float32(n - 1) * Float32(res.height)
         var pc = _raster_to_camera(r2c, fx, fy)
         var dxc = _raster_to_camera(r2c, fx + Float32(1), fy) - pc
         var dyc = _raster_to_camera(r2c, fx, fy + Float32(1)) - pc
@@ -312,7 +312,7 @@ def camera_footprint(
             min_dy = dyf - df
     var spp_scale = max(Float32(0.125), Float32(1) / sqrt(Float32(max(spp, 1))))
     # Cone spread: the per-pixel direction differential at the film centre.
-    var cx = Float32(film_w) * Float32(0.5); var cy = Float32(film_h) * Float32(0.5)
+    var cx = Float32(res.width) * Float32(0.5); var cy = Float32(res.height) * Float32(0.5)
     var pcc = _raster_to_camera(r2c, cx, cy)
     var dcx = _normalized(_raster_to_camera(r2c, cx + Float32(1), cy)) - _normalized(pcc)
     var spread = sqrt(dot(dcx, dcx)) * spp_scale

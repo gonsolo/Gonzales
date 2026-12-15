@@ -13,7 +13,7 @@ from max.gpu.host import DeviceBuffer
 from std.math import tan, max, abs, ceildiv
 from std.memory.alloc import unsafe_alloc
 from gonzales.transport.medium_interface import default_emit_medium
-from gonzales.core.geometry import RGB, PI
+from gonzales.core.geometry import RGB, PI, Point2i
 from gonzales.scene.shapes.primitives import Intersection
 from gonzales.scene.accel.bvh import SceneView, _scene_bounding_sphere
 from gonzales.core.sampling import film_filter_of, FilmFilter
@@ -133,7 +133,7 @@ struct VcmGpu(Movable):
         self.handle = handle
         self.fw = Int(psc[unsafe_offset=0].film_w)
         self.fh = Int(psc[unsafe_offset=0].film_h)
-        self.n_pix = self.fw * self.fh
+        self.n_pix = psc[unsafe_offset=0].resolution().pixel_count()
         self.n_light_paths = max(n_photons_req, self.n_pix)
         self.sample_clamp = psc[unsafe_offset=0].sample_clamp()
         self.lvc_cap = self.n_light_paths * _BDPT_MAX_VERTS
@@ -143,7 +143,7 @@ struct VcmGpu(Movable):
         if radius_from_camera:
             # EXPERIMENTAL: see _camera_typical_distance; the bounding sphere when the camera hits nothing.
             var cam_dist = _camera_typical_distance(psc[unsafe_offset=0].raster_to_camera, psc[unsafe_offset=0].camera_to_world,
-                                                    self.fw, self.fh, sd, cam_percentile)
+                                                    psc[unsafe_offset=0].resolution(), sd, cam_percentile)
             if cam_dist > Float32(0):
                 self.scene_radius = cam_dist * cam_fraction_mult
             if verbose:
@@ -572,9 +572,10 @@ def vcm_render_gpu(
 ) -> Int32:
     """A batch VCM render: n_spp passes of VcmGpu, then the image written as the scene asks. `wavefront` runs the
     staged kernels, tracing through `rt` when it is active."""
-    var fw = Int(psc[unsafe_offset=0].film_w)
-    var fh = Int(psc[unsafe_offset=0].film_h)
-    var n_pix = fw * fh
+    var res = psc[unsafe_offset=0].resolution()
+    var fw = res.width
+    var fh = res.height
+    var n_pix = res.pixel_count()
     print(("VCM (GPU wavefront): " if wavefront else "VCM (GPU): ") + String(fw) + "x" + String(fh) + "  " + String(n_spp) + " spp  "
           + String(max(n_photons_req, n_pix)) + " light paths/pass")
     var ret = Int32(0)
@@ -584,7 +585,7 @@ def vcm_render_gpu(
                            vcm_radius_from_camera, vcm_radius_cam_percentile, vcm_radius_cam_fraction_mult,
                            vcm_no_footprint, vcm_radius_scale, verbose, wavefront)
             handlePtr[].cam_fp = camera_footprint(psc[unsafe_offset=0].raster_to_camera, psc[unsafe_offset=0].camera_to_world,
-                                                  fw, fh, n_spp)
+                                                  res, n_spp)
             var ck = Checkpoint(ckpt, psc, "vcm-wavefront" if wavefront else "vcm")
             ck.add("passes", String(n_spp)); ck.add("light_paths", String(v.n_light_paths))
             ck.add("merge_radius", String(v.scene_radius)); ck.add("radius_scale", String(vcm_radius_scale))
@@ -628,8 +629,8 @@ def vcm_render_gpu(
                 var visit_sidecar = _sidecar_name(psc[unsafe_offset=0].film_filename, ".mergevisits.exr")
                 with v.visit_accum.map_to_host() as vhost:
                     var vsrc = vhost.unsafe_ptr().unsafe_bitcast[Float32]()
-                    _ = _write_channels(visit_sidecar, vsrc, Int32(fw), Int32(fh), Int32(3),
-                        "naive.Y,footprint.Y,thinning.Y", Int32(fw), Int32(fh), Int32(0), Int32(0))
+                    _ = _write_channels(visit_sidecar, vsrc, res, Int32(3),
+                        "naive.Y,footprint.Y,thinning.Y", res, Point2i(0, 0))
                 visit_sidecar.unsafe_free()
             var pixels = unsafe_alloc[Float32](n_pix * 3)
             var caustic_pixels = unsafe_alloc[Float32](n_pix * 3)

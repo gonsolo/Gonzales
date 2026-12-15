@@ -5,7 +5,7 @@ from std.ffi import external_call
 from gonzales.core.diagnostics import warn_unsupported
 from gonzales.scene.description.lexer import is_whitespace
 from gonzales.scene.description.parse_types import SceneParseState, NamedMaterial, scene_path
-from gonzales.core.geometry import RGB, PI, Vec3f, Point3f
+from gonzales.core.geometry import RGB, PI, Vec3f, Point3f, Resolution
 from gonzales.scene.appearance.materials import MatKind
 from gonzales.core.transform import matrix_invert, transform_normals, Mat4
 from gonzales.scene.description.scene_builder import store_mesh
@@ -493,7 +493,7 @@ def _mit_parse_transform_block(tags: List[MitsubaTag], tf_idx: Int, tf_end: Int)
         j = child_end
     return acc^
 
-def _mit_shorter_axis_fov(fov_deg: Float32, fov_axis: String, film_w: Int32, film_h: Int32) -> Float32:
+def _mit_shorter_axis_fov(fov_deg: Float32, fov_axis: String, res: Resolution) -> Float32:
     """gonzales/pbrt's `camera_fov` is the FOV of the image's narrower axis
     (see make_perspective_matrix/finalize_scene's screen-window setup);
     Mitsuba specifies fov along a named axis ("x"/"y", or modern dialect's
@@ -503,11 +503,11 @@ def _mit_shorter_axis_fov(fov_deg: Float32, fov_axis: String, film_w: Int32, fil
     between the x/y axes for a pinhole camera."""
     if fov_axis == "smaller":
         return fov_deg
-    var aspect = Float32(film_w) / Float32(film_h)
+    var aspect = Float32(res.width) / Float32(res.height)
     if fov_axis == "larger":
         var half_rad_l = fov_deg * PI / Float32(360)
         var tan_half_l = tan(half_rad_l)
-        var narrow_l = tan_half_l / aspect if film_w >= film_h else tan_half_l * aspect
+        var narrow_l = tan_half_l / aspect if res.width >= res.height else tan_half_l * aspect
         return atan2(narrow_l, Float32(1)) * Float32(360) / PI
     var half_rad = fov_deg * PI / Float32(360)
     var tan_half = tan(half_rad)
@@ -519,7 +519,7 @@ def _mit_shorter_axis_fov(fov_deg: Float32, fov_axis: String, film_w: Int32, fil
     else:
         tan_half_x = tan_half
         tan_half_y = tan_half / aspect
-    var narrow_tan_half = tan_half_x if film_w <= film_h else tan_half_y
+    var narrow_tan_half = tan_half_x if res.width <= res.height else tan_half_y
     return atan2(narrow_tan_half, Float32(1)) * Float32(360) / PI
 
 # ── Sensor (camera/film/sampler) ─────────────────────────────────────────────
@@ -597,7 +597,7 @@ def _mit_process_sensor(tags: List[MitsubaTag], start: Int, end: Int,
             s_ptr[unsafe_offset=0].crop_y1 = (coy + ch) / Float32(film_h)
     s_ptr[unsafe_offset=0].film_w = film_w
     s_ptr[unsafe_offset=0].film_h = film_h
-    s_ptr[unsafe_offset=0].camera_fov = _mit_shorter_axis_fov(fov_val, fov_axis, film_w, film_h)
+    s_ptr[unsafe_offset=0].camera_fov = _mit_shorter_axis_fov(fov_val, fov_axis, Resolution(film_w, film_h))
     var ai = _mit_find_child_by_attr(tags, start, end, "float", "name", "aperture_radius")
     if ai < 0:
         ai = _mit_find_child_by_attr(tags, start, end, "float", "name", "apertureRadius")

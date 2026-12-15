@@ -1,7 +1,7 @@
 from std.ffi import external_call
 from std.memory.alloc import unsafe_alloc
 from std.math import sqrt
-from gonzales.core.geometry import Point3f, Vec3f
+from gonzales.core.geometry import Point3f, Vec3f, Resolution
 
 # Mirror of C struct CameraState from viewer.h (40 bytes, pointer-passed).
 # Layout: Point3f position (12) + Vec3f direction (12) + Vec3f up (12) + Int32 cameraChanged (4) = 40 B
@@ -16,18 +16,18 @@ struct CameraState(TrivialRegisterPassable):
 # the !kgen.pointer<none> representation that Mojo 1.0 rejects.
 comptime ViewerHandle = Pointer[UInt8, MutUntrackedOrigin]
 
-def viewer_create[Ot: Origin[mut=True]](width: Int32, height: Int32,
+def viewer_create[Ot: Origin[mut=True]](res: Resolution,
                  title: Pointer[UInt8, Ot],
                  fullscreen: Int32) -> ViewerHandle:
     return external_call["viewer_create", ViewerHandle,
-        Int32, Int32, Pointer[UInt8, MutUntrackedOrigin], Int32](width, height, title.unsafe_origin_cast[MutUntrackedOrigin](), fullscreen)
+        Int32, Int32, Pointer[UInt8, MutUntrackedOrigin], Int32](Int32(res.width), Int32(res.height), title.unsafe_origin_cast[MutUntrackedOrigin](), fullscreen)
 
 def viewer_update_framebuffer[Opx: Origin[mut=True]](v: ViewerHandle,
                               pixels: Pointer[Float32, Opx],
-                              width: Int32, height: Int32):
+                              res: Resolution):
     external_call["viewer_update_framebuffer", NoneType,
         ViewerHandle, Pointer[Float32, MutUntrackedOrigin], Int32, Int32](
-        v, pixels.unsafe_origin_cast[MutUntrackedOrigin](), width, height)
+        v, pixels.unsafe_origin_cast[MutUntrackedOrigin](), Int32(res.width), Int32(res.height))
 
 def viewer_should_close(v: ViewerHandle) -> Int32:
     return external_call["viewer_should_close", Int32, ViewerHandle](v)

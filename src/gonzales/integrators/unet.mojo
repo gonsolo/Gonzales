@@ -1,5 +1,6 @@
 """The denoising U-Net: OIDN's unet_large (training/model.py), run with weights we trained on our own renders (.tza).
 Inputs are the noisy HDR image, the albedo and the normal; the transfer function and autoexposure match OIDN's."""
+from gonzales.core.geometry import Resolution
 from std.math import ceildiv, log, exp, pow, log2, exp2
 from std.memory import bitcast
 from max.gpu import block_dim, block_idx, thread_idx
@@ -117,8 +118,9 @@ def _find(names: List[String], name: String) raises -> Int:
     raise Error("tza: no tensor " + name)
 
 
-def autoexposure(color: Pointer[Float32, _], w: Int, h: Int) -> Float32:
+def autoexposure(color: Pointer[Float32, _], size: Resolution) -> Float32:
     """OIDN's: 0.18 over the geometric mean luminance of 16x16-pixel bin means."""
+    var w = size.width; var h = size.height
     var nbh = ceildiv(h, 16); var nbw = ceildiv(w, 16)
     var sum = Float64(0); var cnt = 0
     for i in range(nbh):
@@ -227,12 +229,13 @@ def unet_output_gpu(
 
 def unet_denoise(
     ctx: DeviceContext, wts: UNetWeights, color: Pointer[Float32, _], albedo: Pointer[Float32, _],
-    normal: Pointer[Float32, _], res: Pointer[mut=True, Float32, _], w: Int, h: Int,
+    normal: Pointer[Float32, _], res: Pointer[mut=True, Float32, _], size: Resolution,
 ) raises:
-    """Denoises the w x h RGB `color` (HDR, linear) into `res`; albedo and normal are noise-free guides."""
+    """Denoises the RGB `color` (HDR, linear, `size` pixels) into `res`; albedo and normal are noise-free guides."""
+    var w = size.width; var h = size.height
     var pw = ceildiv(w, 16) * 16; var ph = ceildiv(h, 16) * 16
     var n = pw * ph
-    var exposure = autoexposure(color, w, h)
+    var exposure = autoexposure(color, size)
     var norm = Float32(1) / pu_forward(_HDR_MAX)
     var d_col = ctx.enqueue_create_buffer[DType.float32](w * h * 3)
     var d_alb = ctx.enqueue_create_buffer[DType.float32](w * h * 3)

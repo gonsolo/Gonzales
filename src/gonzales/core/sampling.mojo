@@ -1,7 +1,7 @@
 from std.math import sqrt, log, exp, cos, sin
 from std.bit import count_trailing_zeros
 from gonzales.core.rng import mix_bits_u64
-from gonzales.core.geometry import Vec3f, Point3f, dot, cross, Frame, PI, TWO_PI, _is_real_ptr, fast_sincos, Ray, Point2f, Vec2f
+from gonzales.core.geometry import Vec3f, Point3f, dot, cross, Frame, PI, TWO_PI, _is_real_ptr, fast_sincos, Ray, Point2f, Vec2f, Point2i
 from gonzales.core.spectrum import SampledWavelengths, sample_wavelengths
 
 # ── Multiple-importance sampling ───────────────────────────────────────────────
@@ -531,8 +531,8 @@ def gaussian_norm(support: Float32, sigma: Float32) -> Float32:
 
 # Hash pixel + sample index into a unique PCG (state, inc) pair.
 @always_inline
-def derive_pcg_seeds(px: Int32, py: Int32, si: Int32, seed: UInt64) -> Tuple[UInt64, UInt64]:
-    var h = UInt64(px) * UInt64(2654435761) ^ UInt64(py) * UInt64(1664525) ^ UInt64(si) * UInt64(22695477) ^ seed
+def derive_pcg_seeds(pixel: Point2i, si: Int32, seed: UInt64) -> Tuple[UInt64, UInt64]:
+    var h = UInt64(pixel.x) * UInt64(2654435761) ^ UInt64(pixel.y) * UInt64(1664525) ^ UInt64(si) * UInt64(22695477) ^ seed
     h ^= h >> 30; h *= UInt64(0xbf58476d1ce4e5b9)
     h ^= h >> 27; h *= UInt64(0x94d049bb133111eb)
     h ^= h >> 31
@@ -555,7 +555,7 @@ def triangle_sample_1d(u: Float32, radius: Float32) -> Float32:
 # gen_primary_rays kernels.
 #
 # Returns the world-space Ray and the PCG seed pair for the path.
-# px/py are integer pixel coords; si is the sample index (Int32).
+# `pixel` is the integer pixel coordinate; si is the sample index (Int32).
 struct ThinLens(TrivialRegisterPassable):
     """pbrt's PerspectiveCamera lens and shutter: radius 0 is a pinhole; timed: a camera sample also draws a time."""
     var radius: Float32
@@ -693,7 +693,7 @@ def sobol_dim_seed(seed: UInt32, dim: Int) -> UInt32:
 
 
 def gen_primary_ray_state[Oc2w: Origin[mut=True] = MutUntrackedOrigin](
-    px: Int32, py: Int32, si: Int32,
+    pixel: Point2i, si: Int32,
     log2spp: Int, n_base4: Int,
     rng_seed: UInt64,   # the one render seed: PCG and the Sobol scramble both come from it
     sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
@@ -709,14 +709,14 @@ def gen_primary_ray_state[Oc2w: Origin[mut=True] = MutUntrackedOrigin](
     """Shared Sobol + filter + camera-transform primary ray generator.
     Returns (ray, pcg_state, pcg_inc, sobol_idx, wavelengths, sobol_seed).
     """
-    var morton_base = encode_morton2(UInt32(px), UInt32(py)) << UInt64(log2spp)
+    var morton_base = encode_morton2(UInt32(pixel.x), UInt32(pixel.y)) << UInt64(log2spp)
     var morton_idx  = morton_base | UInt64(si)
     var sobol_idx: UInt64
     if sobol_pixel_part >= 0 and Int(si) < (1 << log2spp):
         sobol_idx = UInt64(sobol_pixel_part) | sobol_index_sample_part(morton_idx, 0, log2spp, n_base4)
     else:
         sobol_idx = sobol_get_sample_index(morton_idx, 0, log2spp, n_base4)
-    var (pcg_state, pcg_inc) = derive_pcg_seeds(px, py, si, rng_seed)
+    var (pcg_state, pcg_inc) = derive_pcg_seeds(pixel, si, rng_seed)
     # Dimensions 0 and 1 place the sample on the film, dimension 2 picks the hero wavelength (scrambled like the
     # per-bounce dimensions, sobol_dim_seed); dimension 3 is only there to make the width a power of two.
     var seed_dim0 = mix_bits_u64(rng_seed * 2)
@@ -729,8 +729,9 @@ def gen_primary_ray_state[Oc2w: Origin[mut=True] = MutUntrackedOrigin](
     # them keep their argument layout.
     var delta = filter_sample_2d(Point2f(u3[0], u3[1]), filter_type, filter_sigma,
                                             filter_support_x, filter_support_y, filter_lut)
-    var filmX = Float32(px) + Float32(0.5) + delta.x
-    var filmY = Float32(py) + Float32(0.5) + delta.y
+    var center = pixel.center()
+    var filmX = center.x + delta.x
+    var filmY = center.y + delta.y
 
     var ul = SIMD[DType.float32, 2](Float32(0.5))
     if lens.radius > Float32(0):

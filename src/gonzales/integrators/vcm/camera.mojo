@@ -6,7 +6,7 @@ from std.math import sqrt, cos, sin, log, exp, max, min, abs
 from std.sys import get_defined_int
 from gonzales.scene.shapes.motion import MotionTable
 from gonzales.transport.medium import MediumView
-from gonzales.core.geometry import face_toward
+from gonzales.core.geometry import face_toward, Point2i
 from gonzales.transport.sss_walk import (
     SssExit, sss_entered, sss_walks_below, sss_hop, sss_leave, sss_relative_eta, sss_hop_start, sss_hop_tint,
     sss_walker_begin, sss_walker_exit,
@@ -53,7 +53,7 @@ from gonzales.scene.shapes.primitives import PrimKind
 def _bdpt_trace_camera_and_connect[use_gpu: Bool](
     r2c:     Pointer[Float32, MutUntrackedOrigin],
     c2w:     Pointer[Float32, MutUntrackedOrigin],
-    px:      Int, py:      Int,
+    pixel:   Point2i,
     ref sd:      SceneView,
     mut pcg: PCG32,
     has_med: Bool,
@@ -74,14 +74,14 @@ def _bdpt_trace_camera_and_connect[use_gpu: Bool](
     film_filter: FilmFilter,
     time: Float32,
 ) -> Tuple[SpectralSample, SpectralSample, RGB, Int32, Int32, Int32]:
-    """Trace one camera subpath from pixel (px,py). At each non-delta vertex,
+    """Trace one camera subpath from `pixel`. At each non-delta vertex,
     connect inline/synchronously to the shared Light Vertex Cache via"""
     var motion = sd.motion.at(time)
 
     # SHARED WITH THE WAVEFRONT GPU DRIVER -- see _bdpt_trace_light_path's
     # matching comment. This body was a byte-for-byte copy of
     var st = _bdpt_camera_path_init[use_gpu](
-        r2c, c2w, px, py, pcg, px_scale, n_light_paths_f, pass_wl, film_filter, time, sd.motion, sd.lens)
+        r2c, c2w, pixel, pcg, px_scale, n_light_paths_f, pass_wl, film_filter, time, sd.motion, sd.lens)
     var visit_naive = Int32(0)
     var visit_footprint = Int32(0)
     var visit_thin = Int32(0)
@@ -175,7 +175,7 @@ struct VCMCameraPathState(TrivialRegisterPassable):
 def _bdpt_camera_path_init[use_gpu: Bool](
     r2c:     Pointer[Float32, MutUntrackedOrigin],
     c2w:     Pointer[Float32, MutUntrackedOrigin],
-    px:      Int, py:      Int,
+    pixel:   Point2i,
     mut pcg: PCG32,
     px_scale: Float32,
     n_light_paths_f: Float32,
@@ -189,8 +189,9 @@ def _bdpt_camera_path_init[use_gpu: Bool](
     # JITTER. This was `px + 0.5` -- the pixel CENTRE, identically for every
     # sample. VCM was the only integrator that did not jitter: the path tracer
     var df = film_filter_offset(pcg.next_2d(), film_filter)
-    var fX = Float32(px) + Float32(0.5) + df.x
-    var fY = Float32(py) + Float32(0.5) + df.y
+    var center = pixel.center()
+    var fX = center.x + df.x
+    var fY = center.y + df.y
     var ul = Point2f(0.5)
     if lens.radius > Float32(0):
         ul = pcg.next_2d()

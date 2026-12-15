@@ -2,7 +2,7 @@
 from std.collections import Array
 from std.math import sqrt, abs
 from gonzales.scene.shapes.motion import MotionTable
-from gonzales.core.geometry import RGB, Point3f, Point2i, restir_jitter_pixel, Vec3f, dot, _is_real_ptr
+from gonzales.core.geometry import RGB, Point3f, restir_jitter_pixel, Vec3f, dot, _is_real_ptr, Resolution
 from gonzales.transport.render_state import PathState
 from gonzales.core.geometry import Ray
 from gonzales.scene.appearance.lights import light_sampler_sample, light_sampler_pdf
@@ -487,19 +487,17 @@ def di_temporal_step(
         m_same_domain = res.state.m
 
         if _is_real_ptr(restir_io.gbuf_normal) and restir_io.frame_w > Int32(0) and restir_io.frame_h > Int32(0):
-            var self_px = Int32(pixel_idx) % restir_io.frame_w
-            var self_py = Int32(pixel_idx) // restir_io.frame_w
+            var frame = Resolution(restir_io.frame_w, restir_io.frame_h)
+            var self_pixel = frame.pixel(pixel_idx)
             var self_depth = restir_io.gbuf_depth[unsafe_offset=pixel_idx]
             var self_mat = restir_io.gbuf_material_id[unsafe_offset=pixel_idx]
             for _ in range(DI_SPATIAL_NEIGHBORS):
                 var ang = pcg.next_float() * Float32(6.283185307)
                 var rad = sqrt(pcg.next_float()) * DI_SPATIAL_RADIUS_PX
-                var nb_p = restir_jitter_pixel(Point2i(self_px, self_py), ang, rad)
-                var nx = nb_p.x
-                var ny = nb_p.y
-                if nx < Int32(0) or nx >= restir_io.frame_w or ny < Int32(0) or ny >= restir_io.frame_h:
+                var nb_p = restir_jitter_pixel(self_pixel, ang, rad)
+                if not frame.contains(nb_p):
                     continue
-                var n_idx = Int(ny * restir_io.frame_w + nx)
+                var n_idx = frame.index(nb_p)
                 if n_idx == pixel_idx:
                     continue
                 var n_off = n_idx * 3

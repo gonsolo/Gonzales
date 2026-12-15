@@ -87,9 +87,10 @@ def sppm_render_gpu(
         print("SPPM: no lights in scene, cannot emit photons")
         return Int32(-1)
 
-    var fw = Int(psc[unsafe_offset=0].film_w)
-    var fh = Int(psc[unsafe_offset=0].film_h)
-    var n_pix = fw * fh
+    var res = psc[unsafe_offset=0].resolution()
+    var fw = res.width
+    var fh = res.height
+    var n_pix = res.pixel_count()
     var iso_scale = psc[unsafe_offset=0].film_iso / Float32(100)
 
     print("SPPM (GPU): " + String(fw) + "x" + String(fh)
@@ -164,7 +165,7 @@ def sppm_render_gpu(
             var (spectral_coeffs, spectral_res, spectral_cie_x, spectral_cie_y, spectral_cie_z, spectral_d65) = handle[].spectral.unsafe_ptrs()
             handle[].cam_fp = camera_footprint(psc[unsafe_offset=0].raster_to_camera,
                 psc[unsafe_offset=0].camera_to_world,
-                Int(psc[unsafe_offset=0].film_w), Int(psc[unsafe_offset=0].film_h), _VP_SAMPLES)
+                res, _VP_SAMPLES)
             var gsd = handle[].scene_descriptor()
 
             var grid_vps = ceildiv(n_vps, block_size)

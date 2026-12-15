@@ -1,6 +1,6 @@
 from max.gpu import MAX_THREADS_PER_BLOCK_METADATA
 from std.utils import StaticTuple
-from gonzales.core.geometry import RGB, Vec3f, dot, cross
+from gonzales.core.geometry import RGB, Vec3f, dot, cross, Point2i, Resolution
 from std.math import sqrt, floor
 from gonzales.integrators.postprocess import _atrous_spatial_weight, _atrous_tap_weight, _firefly_clamp_pixel
 from max.gpu import block_dim, block_idx, thread_idx
@@ -53,28 +53,26 @@ def estimate_variance_gpu(
     fw_dp: Int64, fh_dp: Int64,
     inv_weight: Float32, iso_scale: Float32, n_samples: Float32,
 ):
-    var fw = Int(fw_dp)
-    var fh = Int(fh_dp)
+    var res = Resolution(Int(fw_dp), Int(fh_dp))
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if tid >= fw * fh:
+    if tid >= res.pixel_count():
         return
-    var px = tid % fw
-    var py = tid // fw
+    var p = res.pixel(tid)
     var mean = Float32(0)
     var mean_sq = Float32(0)
     var samp_var = Float32(0)
     var count = 0
     for dy in range(-1, 2):
         for dx in range(-1, 2):
-            var nx = px + dx; var ny = py + dy
-            if nx < 0 or nx >= fw or ny < 0 or ny >= fh:
+            var q = p + Point2i(dx, dy)
+            if not res.contains(q):
                 continue
-            var ni = (ny * fw + nx) * 3
+            var ni = res.index(q) * 3
             var l = Float32(0.2126)*beauty[unsafe_offset=ni] + Float32(0.7152)*beauty[unsafe_offset=ni+1] + Float32(0.0722)*beauty[unsafe_offset=ni+2]
             mean += l; mean_sq += l * l; count += 1
             # Variance of the pixel's mean from its own samples: texture is not noise.
             var sl = (Float32(0.2126)*film[unsafe_offset=ni] + Float32(0.7152)*film[unsafe_offset=ni+1] + Float32(0.0722)*film[unsafe_offset=ni+2]) * inv_weight
-            var sv = film_sq[unsafe_offset=ny * fw + nx] * inv_weight - sl * sl
+            var sv = film_sq[unsafe_offset=res.index(q)] * inv_weight - sl * sl
             samp_var += (sv if sv > Float32(0) else Float32(0)) * iso_scale * iso_scale / n_samples
     var fc = Float32(count)
     mean /= fc; mean_sq /= fc; samp_var /= fc
@@ -100,13 +98,11 @@ def firefly_clamp_gpu(
     fix existed. Same isolated-pixel test as CPU, via the SAME shared
     _firefly_clamp_pixel -- only the neighbor-gathering loop differs (one
     GPU thread per pixel vs a nested CPU loop)."""
-    var fw = Int(fw_dp)
-    var fh = Int(fh_dp)
+    var res = Resolution(Int(fw_dp), Int(fh_dp))
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if tid >= fw * fh:
+    if tid >= res.pixel_count():
         return
-    var px = tid % fw
-    var py = tid // fw
+    var p = res.pixel(tid)
     var max_n = Float32(0)
     var max_n_r = Float32(0)
     var max_n_g = Float32(0)
@@ -116,12 +112,11 @@ def firefly_clamp_gpu(
         for dx in range(-1, 2):
             if dx == 0 and dy == 0:
                 continue
-            var nx = px + dx
-            var ny = py + dy
-            if nx < 0 or nx >= fw or ny < 0 or ny >= fh:
+            var q = p + Point2i(dx, dy)
+            if not res.contains(q):
                 continue
             has_neighbor = True
-            var ni = (ny * fw + nx) * 3
+            var ni = res.index(q) * 3
             var lum_n = RGB(beauty[unsafe_offset=ni], beauty[unsafe_offset=ni + 1], beauty[unsafe_offset=ni + 2]).luma()
             if lum_n > max_n:
                 max_n = lum_n
@@ -154,11 +149,11 @@ def temporal_accumulate_gpu(
 ):
     """Blend the spatially denoised frame with last frame's output, reprojected through the
     previous camera by the first-hit world position. Taps whose previous depth disagrees are dropped."""
-    var fw = Int(fw_i32); var fh = Int(fh_i32)
+    var res = Resolution(fw_i32, fh_i32)
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if tid >= fw * fh:
+    if tid >= res.pixel_count():
         return
-    var px = tid % fw; var py = tid // fw
+    var p = res.pixel(tid)
     var c = RGB(cur[unsafe_offset=tid*3], cur[unsafe_offset=tid*3+1], cur[unsafe_offset=tid*3+2])
     result[unsafe_offset=tid*3] = c.r; result[unsafe_offset=tid*3+1] = c.g; result[unsafe_offset=tid*3+2] = c.b
     len_out[unsafe_offset=tid] = Float32(1)
@@ -188,18 +183,18 @@ def temporal_accumulate_gpu(
     # Grazing surfaces change depth fast from pixel to pixel: widen the tolerance by the local slope.
     var d0 = depth[unsafe_offset=tid]
     var slope = Float32(0)
-    if px + 1 < fw and depth[unsafe_offset=tid + 1] < Float32(1e30):
+    if Int(p.x) + 1 < res.width and depth[unsafe_offset=tid + 1] < Float32(1e30):
         slope = abs(depth[unsafe_offset=tid + 1] - d0)
-    if py + 1 < fh and depth[unsafe_offset=tid + fw] < Float32(1e30):
-        slope = max(slope, abs(depth[unsafe_offset=tid + fw] - d0))
+    if Int(p.y) + 1 < res.height and depth[unsafe_offset=tid + res.width] < Float32(1e30):
+        slope = max(slope, abs(depth[unsafe_offset=tid + res.width] - d0))
     var tol = Float32(0.03) * dist + Float32(2) * slope
     var acc = RGB(Float32(0)); var acc_len = Float32(0); var acc_w = Float32(0)
     for j in range(2):
         for i in range(2):
-            var nx = x0 + i; var ny = y0 + j
-            if nx < 0 or nx >= fw or ny < 0 or ny >= fh:
+            var q = Point2i(x0 + i, y0 + j)
+            if not res.contains(q):
                 continue
-            var ni = ny * fw + nx
+            var ni = res.index(q)
             if abs(prev_depth[unsafe_offset=ni] - dist) > tol:
                 continue
             var w = (fx if i == 1 else Float32(1) - fx) * (fy if j == 1 else Float32(1) - fy)
@@ -233,11 +228,11 @@ def atrous_filter_gpu(
     sigma_n: Float32,
     sigma_d: Float32,
 ):
-    var fw = Int(fw_i32); var fh = Int(fh_i32); var step = Int(step_i32)
+    var res = Resolution(fw_i32, fh_i32); var step = Int(step_i32)
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if tid >= fw * fh:
+    if tid >= res.pixel_count():
         return
-    var px = tid % fw; var py = tid // fw
+    var p = res.pixel(tid)
 
     var c = RGB(input[unsafe_offset=tid*3], input[unsafe_offset=tid*3+1], input[unsafe_offset=tid*3+2])
     if curve_mask[unsafe_offset=tid] > Float32(0.5):
@@ -266,11 +261,11 @@ def atrous_filter_gpu(
     # was a real, measured bug -- project_gpu_denoiser_energy_bug.md).
     for dy in range(-2, 3):
         for dx in range(-2, 3):
-            var nx = px + dx * step; var ny = py + dy * step
-            if nx < 0 or nx >= fw or ny < 0 or ny >= fh:
+            var q = p + Point2i(dx * step, dy * step)
+            if not res.contains(q):
                 continue
-            var ni = (ny * fw + nx) * 3
-            var ni1 = ny * fw + nx
+            var ni1 = res.index(q)
+            var ni = ni1 * 3
             if curve_mask[unsafe_offset=ni1] > Float32(0.5):
                 continue
             var qc = RGB(input[unsafe_offset=ni], input[unsafe_offset=ni+1], input[unsafe_offset=ni+2])
@@ -307,7 +302,7 @@ def gpu_atrous_denoise[Oo: Origin[mut=True]](
     comptime if has_accelerator():
         try:
             var handle = handlePtr
-            var fw = Int(handle[].film.width); var fh = Int(handle[].film.height)
+            var fw = handle[].film.width; var fh = handle[].film.height
             comptime block_size = 256
             var grid_n = ceildiv(n_pix, block_size)
             var inv_weight = Float32(1.0) / Float32(max(Int(frame_count), 1))

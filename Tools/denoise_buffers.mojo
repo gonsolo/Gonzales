@@ -30,6 +30,7 @@ Output blob: denoised RGB, n*3 float32, no header.
 """
 from std.sys import argv
 from std.memory import alloc
+from gonzales.core.geometry import Resolution
 from gonzales.integrators.postprocess import denoise
 
 
@@ -77,7 +78,7 @@ def main() raises:
     for i in range(n * 3):
         out[i] = Float32(0)
 
-    denoise(beauty, albedo, normals, depth, Int32(w), Int32(h), out,
+    denoise(beauty, albedo, normals, depth, Resolution(w, h), out,
             N_PASSES, SIGMA_L, SIGMA_A, SIGMA_N, SIGMA_D)
 
     var blob = List[UInt8](capacity=n * 3 * 4)

@@ -39,7 +39,7 @@
 
 from std.collections import Array
 from std.math import sqrt, abs
-from gonzales.core.geometry import RGB, dot, _is_real_ptr, Vec3f, Point2i, restir_jitter_pixel
+from gonzales.core.geometry import RGB, dot, _is_real_ptr, Vec3f, restir_jitter_pixel, Resolution
 from gonzales.scene.appearance.media import hg_phase
 from gonzales.core.reservoir import ReservoirState, reservoir_state_init, reservoir_combine, reservoir_finalize, reservoir_cap_confidence
 from gonzales.core.rng import PCG32
@@ -482,18 +482,16 @@ def vol_temporal_spatial_combine(
         m_same_domain = res.state.m
 
         if _is_real_ptr(vol_io.gbuf_depth) and vol_io.frame_w > Int32(0) and vol_io.frame_h > Int32(0):
-            var self_px = Int32(pixel_idx) % vol_io.frame_w
-            var self_py = Int32(pixel_idx) // vol_io.frame_w
+            var frame = Resolution(vol_io.frame_w, vol_io.frame_h)
+            var self_pixel = frame.pixel(pixel_idx)
             var self_depth = vol_io.gbuf_depth[unsafe_offset=pixel_idx]
             for _ in range(VOL_SPATIAL_NEIGHBORS):
                 var ang = pcg.next_float() * Float32(6.283185307)
                 var rad = sqrt(pcg.next_float()) * VOL_SPATIAL_RADIUS_PX
-                var nb_p = restir_jitter_pixel(Point2i(self_px, self_py), ang, rad)
-                var nx = nb_p.x
-                var ny = nb_p.y
-                if nx < Int32(0) or nx >= vol_io.frame_w or ny < Int32(0) or ny >= vol_io.frame_h:
+                var nb_p = restir_jitter_pixel(self_pixel, ang, rad)
+                if not frame.contains(nb_p):
                     continue
-                var n_idx = Int(ny * vol_io.frame_w + nx)
+                var n_idx = frame.index(nb_p)
                 if n_idx == pixel_idx:
                     continue
                 var n_depth = vol_io.gbuf_depth[unsafe_offset=n_idx]

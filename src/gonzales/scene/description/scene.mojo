@@ -1,5 +1,6 @@
 from std.collections import List, Array
 from std.ffi import external_call
+from gonzales.core.geometry import Resolution
 from gonzales.core.sampling import ThinLens
 from gonzales.scene.appearance.materials import Material
 from gonzales.scene.shapes.primitives import TriangleMesh, PrimId, Sphere
@@ -145,7 +146,7 @@ struct Scene(Movable):
 
     fn n_pixels(self) -> Int:
         """Convenience: total pixel count."""
-        return Int(self.film.width) * Int(self.film.height)
+        return Resolution(self.film.width, self.film.height).pixel_count()
 
     fn scene_descriptor(self) -> SceneView:
         """Build the CPU-renderer scene handle (raw pointers into our Lists).

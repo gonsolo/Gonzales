@@ -1,7 +1,7 @@
 from std.ffi import external_call
 from std.math import exp, ceil
 from std.memory.alloc import unsafe_alloc
-from gonzales.core.geometry import RGB
+from gonzales.core.geometry import RGB, Point2i, Resolution
 
 comptime _FIREFLY_CLAMP_K = Float32(4.0)  # isolated-pixel threshold multiplier, see _clamp_fireflies
 
@@ -68,14 +68,13 @@ def _firefly_clamp_pixel(
 
 def _clamp_fireflies[Ob: Origin[mut=True]](
     beauty: Pointer[Float32, Ob],
-    width: Int32, height: Int32,
+    res: Resolution,
 ) -> Pointer[Float32, MutUntrackedOrigin]:
-    var w = Int(width)
-    var h = Int(height)
-    var out = unsafe_alloc[Float32](w * h * 3)
-    for py in range(h):
-        for px in range(w):
-            var ci = (py * w + px) * 3
+    var out = unsafe_alloc[Float32](res.pixel_count() * 3)
+    for py in range(res.height):
+        for px in range(res.width):
+            var p = Point2i(px, py)
+            var ci = res.index(p) * 3
             var max_n = Float32(0)
             var max_n_r = Float32(0)
             var max_n_g = Float32(0)
@@ -85,12 +84,11 @@ def _clamp_fireflies[Ob: Origin[mut=True]](
                 for dx in range(-1, 2):
                     if dx == 0 and dy == 0:
                         continue
-                    var nx = px + dx
-                    var ny = py + dy
-                    if nx < 0 or nx >= w or ny < 0 or ny >= h:
+                    var q = p + Point2i(dx, dy)
+                    if not res.contains(q):
                         continue
                     has_neighbor = True
-                    var ni = (ny * w + nx) * 3
+                    var ni = res.index(q) * 3
                     var lum_n = RGB(beauty[unsafe_offset=ni], beauty[unsafe_offset=ni + 1], beauty[unsafe_offset=ni + 2]).luma()
                     if lum_n > max_n:
                         max_n = lum_n
@@ -180,7 +178,7 @@ def denoise[Ob: Origin[mut=True], Oa: Origin[mut=True], On: Origin[mut=True], Od
     albedo:  Pointer[Float32, Oa],
     normals: Pointer[Float32, On],
     depth:   Pointer[Float32, Od],
-    width: Int32, height: Int32,
+    res: Resolution,
     output: Pointer[Float32, Oo],
     n_passes: Int32,
     sigma_l: Float32,
@@ -188,29 +186,27 @@ def denoise[Ob: Origin[mut=True], Oa: Origin[mut=True], On: Origin[mut=True], Od
     sigma_n: Float32,
     sigma_d: Float32,
 ):
-    var w = Int(width)
-    var h = Int(height)
-    var n = w * h
+    var n = res.pixel_count()
 
-    var clamped = _clamp_fireflies(beauty, width, height)
+    var clamped = _clamp_fireflies(beauty, res)
 
     # Per-pixel luminance variance over a 3x3 neighborhood, estimated ONCE
     # (not re-estimated per pass, matching estimate_variance_gpu) and used,
     # via min(var_p,var_q), by every à-trous pass below.
     var variance = unsafe_alloc[Float32](n)
-    for py in range(h):
-        for px in range(w):
-            var pi = py * w + px
+    for py in range(res.height):
+        for px in range(res.width):
+            var p = Point2i(px, py)
+            var pi = res.index(p)
             var mean = Float32(0)
             var mean_sq = Float32(0)
             var count = 0
             for dy in range(-1, 2):
                 for dx in range(-1, 2):
-                    var nx = px + dx
-                    var ny = py + dy
-                    if nx < 0 or nx >= w or ny < 0 or ny >= h:
+                    var q = p + Point2i(dx, dy)
+                    if not res.contains(q):
                         continue
-                    var ni = (ny * w + nx) * 3
+                    var ni = res.index(q) * 3
                     var l = RGB(clamped[unsafe_offset=ni], clamped[unsafe_offset=ni + 1], clamped[unsafe_offset=ni + 2]).luma()
                     mean += l; mean_sq += l * l; count += 1
             var fc = Float32(count)
@@ -225,10 +221,11 @@ def denoise[Ob: Origin[mut=True], Oa: Origin[mut=True], On: Origin[mut=True], Od
         var step = 1 << i
         var src = ping if i % 2 == 0 else pong
         var dst = pong if i % 2 == 0 else ping
-        for py in range(h):
-            for px in range(w):
-                var ci = (py * w + px) * 3
-                var pi = py * w + px
+        for py in range(res.height):
+            for px in range(res.width):
+                var p = Point2i(px, py)
+                var pi = res.index(p)
+                var ci = pi * 3
                 var c = RGB(src[unsafe_offset=ci], src[unsafe_offset=ci + 1], src[unsafe_offset=ci + 2])
                 var cl = c.luma()
                 var var_p = variance[unsafe_offset=pi]
@@ -243,12 +240,11 @@ def denoise[Ob: Origin[mut=True], Oa: Origin[mut=True], On: Origin[mut=True], Od
                 var acc_w = Float32(0)
                 for dy in range(-2, 3):
                     for dx in range(-2, 3):
-                        var nx = px + dx * step
-                        var ny = py + dy * step
-                        if nx < 0 or nx >= w or ny < 0 or ny >= h:
+                        var q = p + Point2i(dx * step, dy * step)
+                        if not res.contains(q):
                             continue
-                        var ni = (ny * w + nx) * 3
-                        var npi = ny * w + nx
+                        var npi = res.index(q)
+                        var ni = npi * 3
                         var qc = RGB(src[unsafe_offset=ni], src[unsafe_offset=ni + 1], src[unsafe_offset=ni + 2])
                         var dl = qc.luma() - cl
                         var dalb = RGB(albedo[unsafe_offset=ni + 0], albedo[unsafe_offset=ni + 1], albedo[unsafe_offset=ni + 2]) - a0
@@ -280,7 +276,7 @@ def denoise[Ob: Origin[mut=True], Oa: Origin[mut=True], On: Origin[mut=True], Od
 # Returns 1 on success, 0 on failure.
 def write_image[Opx: Origin[mut=True]](
     pixels: Pointer[Float32, Opx],
-    width: Int32, height: Int32,
+    res: Resolution,
     filename: Pointer[UInt8, MutUntrackedOrigin],
     tile_w: Int32, tile_h: Int32,
 ) -> Int32:
@@ -288,7 +284,7 @@ def write_image[Opx: Origin[mut=True]](
         Pointer[UInt8, MutUntrackedOrigin],
         Pointer[Float32, MutUntrackedOrigin],
         Int32, Int32, Int32, Int32,
-    ](filename, pixels.unsafe_origin_cast[MutUntrackedOrigin](), width, height, tile_w, tile_h)
+    ](filename, pixels.unsafe_origin_cast[MutUntrackedOrigin](), Int32(res.width), Int32(res.height), tile_w, tile_h)
 
 # Same as write_image, but tags the output with an OpenEXR dataWindow/
 # displayWindow pair: `pixels` holds only the (width x height) data-window
@@ -300,9 +296,9 @@ def write_image[Opx: Origin[mut=True]](
 # the windowing for EXR/HDR output.
 def write_image_windowed(
     pixels: Pointer[Float32, MutUntrackedOrigin],
-    width: Int32, height: Int32,
-    full_width: Int32, full_height: Int32,
-    x: Int32, y: Int32,
+    res: Resolution,
+    full: Resolution,
+    origin: Point2i,
     filename: Pointer[UInt8, MutUntrackedOrigin],
     tile_w: Int32, tile_h: Int32,
 ) -> Int32:
@@ -310,7 +306,8 @@ def write_image_windowed(
         Pointer[UInt8, MutUntrackedOrigin],
         Pointer[Float32, MutUntrackedOrigin],
         Int32, Int32, Int32, Int32, Int32, Int32, Int32, Int32,
-    ](filename, pixels, width, height, full_width, full_height, x, y, tile_w, tile_h)
+    ](filename, pixels, Int32(res.width), Int32(res.height), Int32(full.width), Int32(full.height),
+      origin.x, origin.y, tile_w, tile_h)
 
 # Film "float cropwindow" support: writes `pixels` (a full_w×full_h RGB float
 # buffer) restricted to the [crop_x0, crop_x0+crop_w) x [crop_y0, crop_y0+
@@ -321,26 +318,25 @@ def write_image_windowed(
 # common case (scenes without a cropwindow).
 def write_image_cropped[Opx: Origin[mut=True]](
     pixels: Pointer[Float32, Opx],
-    full_w: Int32, full_h: Int32,
-    crop_x0: Int32, crop_y0: Int32, crop_w: Int32, crop_h: Int32,
+    full: Resolution,
+    origin: Point2i,
+    crop: Resolution,
     filename: Pointer[UInt8, MutUntrackedOrigin],
     tile_w: Int32, tile_h: Int32,
 ) -> Int32:
-    if crop_x0 == Int32(0) and crop_y0 == Int32(0) and crop_w == full_w and crop_h == full_h:
-        return write_image(pixels, full_w, full_h, filename, tile_w, tile_h)
-    var n = Int(crop_w) * Int(crop_h) * 3
-    var cropped = unsafe_alloc[Float32](n)
-    for row in range(Int(crop_h)):
-        var src_row_off = (Int(crop_y0) + row) * Int(full_w) + Int(crop_x0)
-        var dst_row_off = row * Int(crop_w)
-        for col in range(Int(crop_w)):
+    if origin.x == Int32(0) and origin.y == Int32(0) and crop.width == full.width and crop.height == full.height:
+        return write_image(pixels, full, filename, tile_w, tile_h)
+    var cropped = unsafe_alloc[Float32](crop.pixel_count() * 3)
+    for row in range(crop.height):
+        var src_row_off = full.index(origin + Point2i(0, row))
+        var dst_row_off = crop.index(Point2i(0, row))
+        for col in range(crop.width):
             var s = (src_row_off + col) * 3
             var d = (dst_row_off + col) * 3
             cropped[unsafe_offset=d + 0] = pixels[unsafe_offset=s + 0]
             cropped[unsafe_offset=d + 1] = pixels[unsafe_offset=s + 1]
             cropped[unsafe_offset=d + 2] = pixels[unsafe_offset=s + 2]
-    var ret = write_image_windowed(cropped, crop_w, crop_h, full_w, full_h, crop_x0, crop_y0,
-                                    filename, tile_w, tile_h)
+    var ret = write_image_windowed(cropped, crop, full, origin, filename, tile_w, tile_h)
     cropped.unsafe_free()
     return ret
 
@@ -355,16 +351,15 @@ def write_image_cropped[Opx: Origin[mut=True]](
 # under both while the path tracer and pbrt agreed).
 def write_image_cropwindow[Opx: Origin[mut=True]](
     pixels: Pointer[Float32, Opx],
-    full_w: Int32, full_h: Int32,
+    full: Resolution,
     cx0: Float32, cy0: Float32, cx1: Float32, cy1: Float32,
     filename: Pointer[UInt8, MutUntrackedOrigin],
     tile_w: Int32, tile_h: Int32,
 ) -> Int32:
-    var crop_x0px = Int32(ceil(cx0 * Float32(full_w)))
-    var crop_y0px = Int32(ceil(cy0 * Float32(full_h)))
-    var crop_x1px = Int32(ceil(cx1 * Float32(full_w)))
-    var crop_y1px = Int32(ceil(cy1 * Float32(full_h)))
-    return write_image_cropped(pixels, full_w, full_h,
-                               crop_x0px, crop_y0px,
-                               crop_x1px - crop_x0px, crop_y1px - crop_y0px,
+    var crop_x0px = Int32(ceil(cx0 * Float32(full.width)))
+    var crop_y0px = Int32(ceil(cy0 * Float32(full.height)))
+    var crop_x1px = Int32(ceil(cx1 * Float32(full.width)))
+    var crop_y1px = Int32(ceil(cy1 * Float32(full.height)))
+    return write_image_cropped(pixels, full, Point2i(crop_x0px, crop_y0px),
+                               Resolution(crop_x1px - crop_x0px, crop_y1px - crop_y0px),
                                filename, tile_w, tile_h)

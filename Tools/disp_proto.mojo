@@ -14,7 +14,7 @@ from max.gpu.host import DeviceBuffer, DeviceContext
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
 from std.math import ceildiv, log2, ceil
 from std.atomic import Atomic
-from gonzales.core.geometry import Vec3f, cross, dot
+from gonzales.core.geometry import Vec3f, cross, dot, Resolution
 from gonzales.scene.shapes.patches import BezierPatch
 from gonzales.scene.shapes.displaced_patches import sub_base_error, sub_square, patch_eval_at, height_range, _len
 from gonzales.scene.shapes.displaced_patches import DispSurface, Levels, make_levels, prim_patch, prim_total, corner_off, patch_level, LEVELS, patch_box, sub_box, sub_box_bound, patch_at, intersect_displaced, displaced_normal, displaced_point, displaced_point_n, chain_color, _bl_frame, _bl_point, corner_grid, corner_words, corner_step, weld_corner_grid, face_height
@@ -1155,7 +1155,7 @@ def run_demo(patches: Pointer[BezierPatch, MutUntrackedOrigin], sq: Pointer[Floa
         for i in range(title.byte_length()):
             tb[unsafe_offset=i] = title.unsafe_ptr()[unsafe_offset=i]
         tb[unsafe_offset=title.byte_length()] = UInt8(0)
-        viewer = viewer_create(Int32(W), Int32(H), tb, Int32(0))
+        viewer = viewer_create(Resolution(W, H), tb, Int32(0))
         if not _is_real(viewer):
             raise Error("cannot open the viewer window")
         viewer_set_camera_state(viewer, cs)
@@ -1306,7 +1306,7 @@ def run_demo(patches: Pointer[BezierPatch, MutUntrackedOrigin], sq: Pointer[Floa
                     for k in range(3 * rw * rh):
                         host[k] = hb[k]
                 else:
-                    viewer_update_framebuffer(viewer, hb.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](), Int32(rw), Int32(rh))
+                    viewer_update_framebuffer(viewer, hb.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](), Resolution(rw, rh))
         frames_since += 1
         var now = perf_counter_ns()
         if now - t_last > 2000000000:

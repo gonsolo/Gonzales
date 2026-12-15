@@ -3,6 +3,7 @@ from std.sys import argv, exit, get_defined_int
 from std.sys.info import _accelerator_arch
 from std.time import perf_counter_ns
 from std.os import setenv
+from gonzales.core.geometry import Point2i
 from gonzales.core.env import env_str, env_on, env_set, env_warn_unknown, env_list
 from std.memory.alloc import unsafe_alloc
 from gonzales.app.pipeline import _kernels_ready, _generate_sobol_matrices, parse_and_render, render_interactive, debug_trace_pixel, debug_render_vulkanrt, bake_scene
@@ -484,7 +485,7 @@ def main() raises:
         print("Warning: could not load spectral table from " + data_dir + " -- spectral rendering disabled")
 
     if pixel_x >= 0 and pixel_y >= 0:
-        debug_trace_pixel(path_cstr, pixel_x, pixel_y, override_w=override_w, override_h=override_h)
+        debug_trace_pixel(path_cstr, Point2i(pixel_x, pixel_y), override_w=override_w, override_h=override_h)
     elif use_vulkan_rt:
         debug_render_vulkanrt(path_cstr, verbose)
     elif interactive:

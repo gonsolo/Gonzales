@@ -17,7 +17,7 @@ from gonzales.scene.description.lexer import PbrtScanner, scanner_open, scanner_
 from gonzales.scene.shapes.motion import InstanceMotion, MotionTable
 from gonzales.scene.description.parse_types import (SceneParseState, MeshAccum, NamedMaterial, scene_path,
                            ctm_push, ctm_pop, ctm_moving, PSC_NAME_MAX, PSC_FILE_MAX)
-from gonzales.core.geometry import RGB, Point3f, Vec3f, dot, cross, PI, _is_real_ptr
+from gonzales.core.geometry import RGB, Point3f, Vec3f, dot, cross, PI, _is_real_ptr, Resolution
 from gonzales.scene.appearance.materials import Material, MatKind, MeasuredBRDF
 from gonzales.scene.appearance.materials import GpuTexture, NormalSlopeMap, normal_slope_map_none
 from gonzales.scene.appearance.image_sample import _srgb_to_linear
@@ -205,6 +205,9 @@ struct ParsedScene_Mojo:
         if self.film_max_comp <= Float32(0) or scale <= Float32(0):
             return Float32(0)
         return self.film_max_comp / scale
+
+    def resolution(self) -> Resolution:
+        return Resolution(self.film_w, self.film_h)
 
 # ── Matrix utilities ──────────────────────────────────────────────────────────
 
@@ -4586,7 +4589,9 @@ comptime _LIGHT_PICK_UNIFORM_SHARE = Float32(0.5)
 # ── Exported API ──────────────────────────────────────────────────────────────
 
 def resize_film(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin],
-               new_w: Int32, new_h: Int32):
+               res: Resolution):
+    var new_w = Int32(res.width)
+    var new_h = Int32(res.height)
     psc[unsafe_offset=0].film_w = new_w
     psc[unsafe_offset=0].film_h = new_h
 
@@ -4923,7 +4928,7 @@ def mojo_parsed_scene_descriptor(
     sd[unsafe_offset=0].vcmFootprint     = Float32(0)   # CPU VCM: one global radius
     sd[unsafe_offset=0].vcmMergeR        = Float32(0)
     sd[unsafe_offset=0].camFp            = camera_footprint(psc[unsafe_offset=0].raster_to_camera,
-        psc[unsafe_offset=0].camera_to_world, Int(psc[unsafe_offset=0].film_w), Int(psc[unsafe_offset=0].film_h),
+        psc[unsafe_offset=0].camera_to_world, psc[unsafe_offset=0].resolution(),
         Int(psc[unsafe_offset=0].samples_per_pixel))
     sd[unsafe_offset=0].distantLights    = psc[unsafe_offset=0].distant_lights
     sd[unsafe_offset=0].distantLightCount = Int64(psc[unsafe_offset=0].distant_count)

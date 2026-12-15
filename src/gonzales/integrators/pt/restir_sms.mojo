@@ -38,7 +38,7 @@
 from std.collections import Array
 from std.math import sqrt, abs, min
 from gonzales.scene.shapes.motion import MotionTable
-from gonzales.core.geometry import RGB, dot, INV_PI, Vec3f, _is_real_ptr, Point2i, restir_jitter_pixel
+from gonzales.core.geometry import RGB, dot, INV_PI, Vec3f, _is_real_ptr, restir_jitter_pixel, Resolution
 from gonzales.core.reservoir import ReservoirState, reservoir_state_init
 from gonzales.transport.sms import SMSVertex, MAX_SMS_VERTICES, sms_vertex_init, sms_walk, sms_refresh_solved_frames
 from gonzales.core.rng import PCG32
@@ -300,20 +300,18 @@ def sms_spatial_combine(
     var nb_m_seen = Array[Float32, SMS_SPATIAL_SLOTS](fill=Float32(0.0))
     var nb_seen = 0
 
-    var self_px = Int32(pixel_idx) % sms_io.frame_w
-    var self_py = Int32(pixel_idx) // sms_io.frame_w
+    var frame = Resolution(sms_io.frame_w, sms_io.frame_h)
+    var self_pixel = frame.pixel(pixel_idx)
     var self_depth = sms_io.gbuf_depth[unsafe_offset=pixel_idx]
     var self_mat = sms_io.gbuf_material_id[unsafe_offset=pixel_idx]
 
     for _ in range(SMS_SPATIAL_NEIGHBORS):
         var ang = pcg.next_float() * Float32(6.283185307)
         var rad = sqrt(pcg.next_float()) * SMS_SPATIAL_RADIUS_PX
-        var nb_p = restir_jitter_pixel(Point2i(self_px, self_py), ang, rad)
-        var nx = nb_p.x
-        var ny = nb_p.y
-        if nx < Int32(0) or nx >= sms_io.frame_w or ny < Int32(0) or ny >= sms_io.frame_h:
+        var nb_p = restir_jitter_pixel(self_pixel, ang, rad)
+        if not frame.contains(nb_p):
             continue
-        var n_idx = Int(ny * sms_io.frame_w + nx)
+        var n_idx = frame.index(nb_p)
         if n_idx == pixel_idx:
             continue
         var n_off = n_idx * 3

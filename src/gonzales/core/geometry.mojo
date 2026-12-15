@@ -266,14 +266,56 @@ struct Vec2f(TrivialRegisterPassable):
 
 @fieldwise_init
 struct Point2i(TrivialRegisterPassable):
-    """A 2D INTEGER point: a pixel coordinate carried as one value instead of
-    two loose Int32s. Narrow in scope today (restir_jitter_pixel below is its
-    only producer) -- the flat `px = tid % fw; py = tid // fw` GPU
-    thread-index unpacks scattered through gpu.mojo/bdpt_*.mojo/sppm.mojo stay
-    scalar deliberately (they feed direct flat-array indexing in a hot
-    kernel), so this is not meant to replace those."""
+    """A 2D integer point: a pixel or texel coordinate."""
     var x: Int32
     var y: Int32
+
+    @always_inline
+    def __init__(out self, x: Int, y: Int):
+        self.x = Int32(x); self.y = Int32(y)
+
+    @staticmethod
+    @always_inline
+    def from_index(i: Int, width: Int) -> Point2i:
+        return Point2i(i % width, i // width)
+
+    @always_inline
+    def index(self, width: Int) -> Int:
+        return Int(self.y) * width + Int(self.x)
+
+    @always_inline
+    def __add__(self, o: Point2i) -> Point2i:
+        return Point2i(self.x + o.x, self.y + o.y)
+
+    @always_inline
+    def center(self) -> Point2f:
+        return Point2f(Float32(self.x) + Float32(0.5), Float32(self.y) + Float32(0.5))
+
+@fieldwise_init
+struct Resolution(TrivialRegisterPassable):
+    """Width and height of a film or image, row-major."""
+    var width: Int
+    var height: Int
+
+    @always_inline
+    def __init__(out self, width: Int32, height: Int32):
+        self.width = Int(width); self.height = Int(height)
+
+    @always_inline
+    def pixel_count(self) -> Int:
+        return self.width * self.height
+
+    @always_inline
+    def index(self, p: Point2i) -> Int:
+        return p.index(self.width)
+
+    @always_inline
+    def pixel(self, i: Int) -> Point2i:
+        return Point2i.from_index(i, self.width)
+
+    @always_inline
+    def contains(self, p: Point2i) -> Bool:
+        return p.x >= 0 and Int(p.x) < self.width and p.y >= 0 and Int(p.y) < self.height
 
 @fieldwise_init
 struct BilinearTap(TrivialRegisterPassable):

@@ -9,7 +9,7 @@ from std.atomic import Atomic
 from std.sys.info import num_performance_cores
 from std.bit import count_trailing_zeros
 from gonzales.core.transform import Mat4
-from gonzales.core.geometry import dot, cross, Point3f, Point2f, Vec3f, Frame, RGB, PI, TWO_PI, INV_PI, safe_sqrt, _is_real_ptr, store_vec3, _atan2f, point3f, fast_sincos
+from gonzales.core.geometry import dot, cross, Point3f, Point2f, Vec3f, Frame, RGB, PI, TWO_PI, INV_PI, safe_sqrt, _is_real_ptr, store_vec3, _atan2f, point3f, fast_sincos, Resolution
 from gonzales.core.sampling import ThinLens
 from gonzales.core.env import DebugSwitches
 from gonzales.scene.appearance.materials import Material, fr_dielectric, MeasuredBRDF
@@ -3434,7 +3434,7 @@ def build_bvh2_split(
 def render_aux_buffers[Osc: Origin[mut=True], Onm: Origin[mut=True], Oc2w: Origin[mut=True], Odp: Origin[mut=True], Owp: Origin[mut=True] = MutUntrackedOrigin, Omi: Origin[mut=True] = MutUntrackedOrigin](
     rasterToCamera: Pointer[Float32, MutUntrackedOrigin],
     cameraToWorld:  Pointer[Float32, Oc2w],
-    min_x: Int32, min_y: Int32, max_x: Int32, max_y: Int32,
+    res: Resolution,
     scene: Pointer[SceneView, Osc],
     normals_out: Pointer[Float32, Onm],
     depth_out:   Pointer[Float32, Odp],
@@ -3445,18 +3445,15 @@ def render_aux_buffers[Osc: Origin[mut=True], Onm: Origin[mut=True], Oc2w: Origi
     world_pos_out: Pointer[Float32, Owp] = Pointer[Float32, Owp].unsafe_dangling(),
     material_id_out: Pointer[Int32, Omi] = Pointer[Int32, Omi].unsafe_dangling(),
 ):
-    var w  = Int(max_x - min_x)
-    var h  = Int(max_y - min_y)
-    var n_pixels = w * h
+    var n_pixels = res.pixel_count()
     var sd = scene[unsafe_offset=0]
     var org = Point3f(cameraToWorld[unsafe_offset=12], cameraToWorld[unsafe_offset=13], cameraToWorld[unsafe_offset=14])
     var isects = unsafe_alloc[Intersection](n_pixels)
 
     def trace_pixel(i: Int) {imm}:
-        var py = i // w
-        var px = i % w
-        var filmX = Float32(Int(min_x) + px) + Float32(0.5)
-        var filmY = Float32(Int(min_y) + py) + Float32(0.5)
+        var film = res.pixel(i).center()
+        var filmX = film.x
+        var filmY = film.y
 
         # rasterToCamera (column-major 4×4), no filter offset
         var cx = rasterToCamera[unsafe_offset=0]*filmX + rasterToCamera[unsafe_offset=4]*filmY + rasterToCamera[unsafe_offset=12]

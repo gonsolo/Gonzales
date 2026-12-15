@@ -13,7 +13,7 @@ from std.memory import bitcast
 from gonzales.scene.appearance.lights import point_light_at, distant_light_at
 from gonzales.scene.shapes.motion import MotionTable
 from gonzales.transport.medium import MediumView
-from gonzales.core.geometry import face_toward
+from gonzales.core.geometry import face_toward, Point2i
 from gonzales.transport.sss_walk import SssExit, sss_entered, sss_hop, sss_leave, sss_walks_below, sss_relative_eta
 from gonzales.transport.medium_interface import default_emit_medium, medium_after
 from gonzales.core.geometry import offset_eps, TERMINAL_SEGMENT_GRACE_ROUNDS, RGB, Point3f, Point2f, Vec3f, vec3f, point3f, dot, cross, PI, INV_FOUR_PI, Frame, _is_real_ptr
@@ -661,7 +661,7 @@ def _sppm_trace_visible_point[use_gpu: Bool](
     mut pcg:  PCG32,
     r2c:      Pointer[Float32, MutUntrackedOrigin],
     c2w:      Pointer[Float32, MutUntrackedOrigin],
-    px: Int, py: Int,
+    pixel: Point2i,
     pidx:     Int32,
     init_r2:  Float32,
     scratch:  Pointer[Intersection, MutUntrackedOrigin],
@@ -672,7 +672,7 @@ def _sppm_trace_visible_point[use_gpu: Bool](
     wl_pass: Int = -1,   # >=0: this pass's shared hero wavelengths (per-pass retrace)
     dipole: Bool = False,   # Jensen-Buhler: skin gets a dipole visible point at the entry instead of a walk
 ) -> SPPMPixel:
-    """Trace one primary ray for pixel (px,py), returning its visible point.
+    """Trace one primary ray for `pixel`, returning its visible point.
     Shared verbatim between the CPU driver (_sppm_camera_pass, [False]) and
     the GPU kernel (sppm_gen_vp_gpu, one slot per thread, [True]) — the
     bounce loop itself has zero CPU/GPU divergence EXCEPT `_tex_lookup`'s
@@ -734,8 +734,9 @@ def _sppm_trace_visible_point[use_gpu: Bool](
     # which point on a dielectric-obscured surface (the caustic floor seen
     # through water) each of the vp_samples independent samples lands on.
     var df = film_filter_offset(pcg.next_2d(), film_filter)
-    var fX = Float32(px) + Float32(0.5) + df.x
-    var fY = Float32(py) + Float32(0.5) + df.y
+    var center = pixel.center()
+    var fX = center.x + df.x
+    var fY = center.y + df.y
     var ul = Point2f(0.5)
     if sd.lens.radius > Float32(0):
         ul = pcg.next_2d()

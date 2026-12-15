@@ -4,7 +4,7 @@ from std.atomic import Atomic
 from std.math import sqrt, floor, max, pow
 from std.memory.alloc import unsafe_alloc
 from gonzales.scene.shapes.motion import MotionTable
-from gonzales.core.geometry import Point3f, Vec3f
+from gonzales.core.geometry import Point3f, Vec3f, Resolution
 from gonzales.scene.appearance.materials import LobeKind
 from gonzales.scene.shapes.primitives import Intersection, PrimId
 from gonzales.core.geometry import Ray
@@ -209,7 +209,7 @@ comptime _VCM_RADIUS_ALPHA = Float32(2.0) / Float32(3.0)  # Georgiev 2012's typi
 def _camera_typical_distance(
     rasterToCamera: Pointer[Float32, MutUntrackedOrigin],
     cameraToWorld: Pointer[Float32, MutUntrackedOrigin],
-    film_w: Int, film_h: Int,
+    res: Resolution,
     ref sd: SceneView,
     percentile: Float32 = Float32(0.5),
 ) -> Float32:
@@ -221,8 +221,8 @@ def _camera_typical_distance(
     var isects = unsafe_alloc[Intersection](1)
     for gy in range(GRID):
         for gx in range(GRID):
-            var filmX = (Float32(gx) + Float32(0.5)) / Float32(GRID) * Float32(film_w)
-            var filmY = (Float32(gy) + Float32(0.5)) / Float32(GRID) * Float32(film_h)
+            var filmX = (Float32(gx) + Float32(0.5)) / Float32(GRID) * Float32(res.width)
+            var filmY = (Float32(gy) + Float32(0.5)) / Float32(GRID) * Float32(res.height)
             # rasterToCamera (column-major 4x4), no filter offset -- same
             # transform as render_aux_buffers' trace_pixel (bvh.mojo).
             var cx = rasterToCamera[unsafe_offset=0]*filmX + rasterToCamera[unsafe_offset=4]*filmY + rasterToCamera[unsafe_offset=12]

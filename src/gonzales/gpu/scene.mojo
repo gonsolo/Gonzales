@@ -4,7 +4,7 @@ from gonzales.scene.accel.bvh import BVH2Node, BVH4, SceneView, build_bvh2
 from max.algorithm import parallelize
 from gonzales.scene.shapes.curves import CURVE_DEFER_K, Curve, CurveBvh, CurveSeg, curve_piece_endpoints
 from gonzales.scene.accel.curve_bvh import CurveBvhDev
-from gonzales.core.geometry import Point3f, _is_real_ptr
+from gonzales.core.geometry import Point3f, _is_real_ptr, Resolution
 from gonzales.transport.guide import GuideGrid, null_guide
 from gonzales.transport.glossy_sms import gsms_queue_bytes
 from gonzales.scene.appearance.light_tree import light_tree_words
@@ -14,7 +14,7 @@ from gonzales.scene.appearance.footprint import CameraFootprint
 from gonzales.scene.appearance.media import Grid, MediumInterface, Medium, NvdbGrid
 from gonzales.scene.shapes.primitives import Instance, Intersection, PrimId, Sphere, TriangleMesh, mesh_points_floats, mesh_pos, mesh_vi
 from gonzales.core.sampling import FILTER_LUT_N, fill_filter_lut, ThinLens
-from gonzales.transport.render_state import FilmDims, FilterParams, PathState, ShadowTask, SHADOW_SLOTS
+from gonzales.transport.render_state import FilterParams, PathState, ShadowTask, SHADOW_SLOTS
 from gonzales.scene.appearance.materials import GpuTexture, NormalSlopeMap
 from gonzales.core.env import env_str, env_on, env_int, DebugSwitches
 from std.os.path import exists, getsize
@@ -1068,7 +1068,7 @@ struct GpuSceneHandle(Movable):
     var curve_root: Int32
     var curve_bvh: CurveBvh
     var curve_bvh_bufs: List[DeviceBuffer[DType.uint8]]
-    var film: FilmDims
+    var film: Resolution
     # Staged spectral rendering rollout (Stage 2c-1, see
     # project_spectral_rendering memory) — device-side twin of the host
     # SpectralHandle; spectral_res=0 means no real table was uploaded (dummy
@@ -1787,7 +1787,7 @@ def gpu_upload_scene(
                 curve_root=s.curve_root,
                 curve_bvh=CurveBvh.none(),
                 curve_bvh_bufs=List[DeviceBuffer[DType.uint8]](),
-                film=FilmDims(s.film_w, s.film_h),
+                film=Resolution(s.film_w, s.film_h),
                 spectral=spectral^,
             ))
 

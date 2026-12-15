@@ -31,9 +31,10 @@ def _bdpt_render_core(
 ) -> Tuple[Pointer[Float32, MutUntrackedOrigin], Pointer[Float32, MutUntrackedOrigin], Pointer[Float32, MutUntrackedOrigin]]:
     """Bidirectional Path Tracing main loop with real VCM connect+merge MIS
     (Light Vertex Cache architecture — see the module docstring above),"""
-    var fw = Int(psc[unsafe_offset=0].film_w)
-    var fh = Int(psc[unsafe_offset=0].film_h)
-    var n_pix = fw * fh
+    var res = psc[unsafe_offset=0].resolution()
+    var fw = res.width
+    var fh = res.height
+    var n_pix = res.pixel_count()
     var iso_scale = psc[unsafe_offset=0].film_iso / Float32(100)
     # VCM Stage 2b: world-space size of one pixel at unit distance along the
     # camera forward axis -- same quantity the plain path tracer's mip LOD
@@ -166,17 +167,16 @@ def _bdpt_render_core(
             if sfx >= Float32(0):
                 var (sr, sg, sb) = spectral_sample_to_rgb(sd.spectral.coeffs, sd.spectral.res, sd.spectral.cie_x, sd.spectral.cie_y, sd.spectral.cie_z, sd.spectral.d65, splat_val[unsafe_offset=k], lvc[unsafe_offset=k].wavelengths)
                 _bdpt_splat_filtered[False](buf_f, sfx, splat_fy[unsafe_offset=k], sr, sg, sb,
-                                            fw, fh, film_filter_cpu)
+                                            res, film_filter_cpu)
 
         # ── Phase 2: trace each pixel's camera path and connect ──────────────
         # Each worker only ever writes its own buf[pix] slot and only reads
         # (never mutates) the now-fully-built lvc cache — no atomics needed.
         def camera_connect(pix: Int) {imm}:
-            var px = pix % fw; var py = pix // fw
             var cpcg = PCG32(base_seed ^ UInt64(pix * 6364136223846793005 + 1442695040888963407),
                               UInt64(si * 2654435761 + 1))
             var (contrib, contrib_merge, alb, _cpu_vn, _cpu_vf, _cpu_vt) = _bdpt_trace_camera_and_connect[False](
-                r2c, c2w, px, py, sd, cpcg, has_med, scratch_cam.unsafe_offset(pix), lvc, pix, Int(lvc_path_len[unsafe_offset=pix]),
+                r2c, c2w, res.pixel(pix), sd, cpcg, has_med, scratch_cam.unsafe_offset(pix), lvc, pix, Int(lvc_path_len[unsafe_offset=pix]),
                 merge_next, merge_heads, merge_inv_cell, merge_r2, merge_norm,
                 px_scale, mis_vc_weight_factor, mis_vm_weight_factor, Float32(n_light_paths_merge), pass_wl,
                 film_filter_of(psc[unsafe_offset=0].filter_type, psc[unsafe_offset=0].filter_sigma,

@@ -1,6 +1,6 @@
 """Render-pipeline state structs, split out of geometry.mojo (the
 per-cluster module split; see project_geometry_module_split memory).
-FilmDims/FilterParams, and PathState through TileResult, were two
+FilterParams, and PathState through TileResult, were two
 separate ranges in geometry.mojo. Depends on the core
 (Point3f/Vec3f/RGB/SpectralSample/SampledWavelengths) and on primitives.mojo
 (PathState holds a Ray) -- the one real cross-cluster dependency a
@@ -11,18 +11,9 @@ from gonzales.core.geometry import Point3f, Vec3f, RGB
 from gonzales.core.geometry import Ray
 
 @fieldwise_init
-struct FilmDims(TrivialRegisterPassable):
-    """Film/framebuffer resolution (width, height), replacing the separate
-    fw/fh pair on GpuSceneHandle and gpu_upload_scene. GPU kernels still take
-    fw_dp/fh_dp as separate scalars: this struct doesn't implement
-    DevicePassable, so it can't be an enqueue_function argument as-is."""
-    var width: Int32
-    var height: Int32
-
-@fieldwise_init
 struct FilterParams(TrivialRegisterPassable):
     """Pixel-reconstruction filter parameters, grouped on GpuSceneHandle and
-    gpu_upload_scene; unpacked into scalars at kernel launches (see FilmDims)."""
+    gpu_upload_scene; unpacked into scalars at kernel launches."""
     var sigma: Float32
     var support_x: Float32
     var support_y: Float32

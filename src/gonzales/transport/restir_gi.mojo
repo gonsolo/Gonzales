@@ -31,7 +31,7 @@
 
 from std.collections import Array
 from std.math import sqrt, abs
-from gonzales.core.geometry import RGB, dot, INV_PI, _is_real_ptr, Vec3f, Point2i, restir_jitter_pixel
+from gonzales.core.geometry import RGB, dot, INV_PI, _is_real_ptr, Vec3f, restir_jitter_pixel, Resolution
 from gonzales.core.reservoir import ReservoirState, reservoir_state_init, reservoir_combine, reservoir_finalize, reservoir_cap_confidence
 from gonzales.core.rng import PCG32
 
@@ -230,19 +230,17 @@ def gi_temporal_spatial_combine(
         m_same_domain = res.state.m
 
         if _is_real_ptr(gi_io.gbuf_normal) and gi_io.frame_w > Int32(0) and gi_io.frame_h > Int32(0):
-            var self_px = Int32(pixel_idx) % gi_io.frame_w
-            var self_py = Int32(pixel_idx) // gi_io.frame_w
+            var frame = Resolution(gi_io.frame_w, gi_io.frame_h)
+            var self_pixel = frame.pixel(pixel_idx)
             var self_depth = gi_io.gbuf_depth[unsafe_offset=pixel_idx]
             var self_mat = gi_io.gbuf_material_id[unsafe_offset=pixel_idx]
             for _ in range(GI_SPATIAL_NEIGHBORS):
                 var ang = pcg.next_float() * Float32(6.283185307)
                 var rad = sqrt(pcg.next_float()) * GI_SPATIAL_RADIUS_PX
-                var nb_p = restir_jitter_pixel(Point2i(self_px, self_py), ang, rad)
-                var nx = nb_p.x
-                var ny = nb_p.y
-                if nx < Int32(0) or nx >= gi_io.frame_w or ny < Int32(0) or ny >= gi_io.frame_h:
+                var nb_p = restir_jitter_pixel(self_pixel, ang, rad)
+                if not frame.contains(nb_p):
                     continue
-                var n_idx = Int(ny * gi_io.frame_w + nx)
+                var n_idx = frame.index(nb_p)
                 if n_idx == pixel_idx:
                     continue
                 var n_off = n_idx * 3

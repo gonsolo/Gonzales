@@ -5,7 +5,7 @@ from max.algorithm import parallelize
 from std.atomic import Atomic
 from std.sys import prefetch
 from std.sys.info import num_performance_cores
-from gonzales.core.geometry import RGB, Vec3f, INV_FOUR_PI, _is_real_ptr
+from gonzales.core.geometry import RGB, Vec3f, INV_FOUR_PI, _is_real_ptr, Point2i
 from gonzales.transport.render_state import PathState, MIN_RAY_PDF_NONE, SssWalk, TileResult
 from gonzales.core.progress import Progress
 from gonzales.scene.shapes.primitives import Intersection, TriangleMesh, mesh_vi
@@ -183,13 +183,12 @@ def render_tile[Osp: Origin[mut=True], Oc2w: Origin[mut=True]](
     var rng_seed = sp.rngSeed
     for iy in range(tileH):
         for ix in range(tileW):
-            var px = Int32(tileMinX) + Int32(ix)
-            var py = Int32(tileMinY) + Int32(iy)
-            var this_pixel_idx = Int(py * frame_w + px) if frame_w > Int32(0) else -1
-            var pixel_sobol = Int64(sobol_index_pixel_part(encode_morton2(UInt32(px), UInt32(py)) << UInt64(log2spp), 0, log2spp, n_base4))
+            var pixel = Point2i(Int32(tileMinX) + Int32(ix), Int32(tileMinY) + Int32(iy))
+            var this_pixel_idx = pixel.index(Int(frame_w)) if frame_w > Int32(0) else -1
+            var pixel_sobol = Int64(sobol_index_pixel_part(encode_morton2(UInt32(pixel.x), UInt32(pixel.y)) << UInt64(log2spp), 0, log2spp, n_base4))
             for si in range(spp):
                 var (ray, pcg_state, pcg_inc, sobol_idx, wavelengths, sobol_seed) = gen_primary_ray_state(
-                    px, py, Int32(si) + sp.sampleIndexOffset,
+                    pixel, Int32(si) + sp.sampleIndexOffset,
                     log2spp, n_base4,
                     rng_seed, matrices,
                     rasterToCamera, cameraToWorld,

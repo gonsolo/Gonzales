@@ -16,8 +16,8 @@ from gonzales.integrators.outputs import write_partial_image, write_render_outpu
 from std.time import perf_counter_ns
 from std.sys import has_accelerator
 from gonzales.app.kernel_list import compile_kernels
-from gonzales.core.geometry import RGB, Point3f, Vec3f, Bounds3f, _is_real_ptr
-from gonzales.transport.render_state import TileResult, FilmDims
+from gonzales.core.geometry import RGB, Point3f, Vec3f, Bounds3f, _is_real_ptr, Point2i, Resolution
+from gonzales.transport.render_state import TileResult
 from gonzales.scene.shapes.primitives import PrimId, TriangleMesh, Instance, mesh_vi, mesh_pos
 from gonzales.scene.shapes.motion import MotionTable
 from gonzales.core.geometry import Ray
@@ -1690,7 +1690,7 @@ def bake_scene(path: Pointer[UInt8, MutUntrackedOrigin], verbose: Bool):
 
 def debug_trace_pixel(
     path: Pointer[UInt8, MutUntrackedOrigin],
-    px: Int32, py: Int32,
+    pixel: Point2i,
     override_w: Int32 = Int32(0), override_h: Int32 = Int32(0),
 ):
     """Trace the centre ray of one pixel and print the path bounce-by-bounce
@@ -1719,17 +1719,18 @@ def debug_trace_pixel(
             eff_w = Int32(Int(eff_h) * Int(psc[unsafe_offset=0].film_w) / max(Int(psc[unsafe_offset=0].film_h), 1))
         if eff_h <= 0:
             eff_h = Int32(Int(eff_w) * Int(psc[unsafe_offset=0].film_h) / max(Int(psc[unsafe_offset=0].film_w), 1))
-        resize_film(psc, eff_w, eff_h)
-    if px >= psc[unsafe_offset=0].film_w or py >= psc[unsafe_offset=0].film_h:
-        print("--pixel", px, py, "is outside the", psc[unsafe_offset=0].film_w, "x", psc[unsafe_offset=0].film_h,
+        resize_film(psc, Resolution(eff_w, eff_h))
+    if not psc[unsafe_offset=0].resolution().contains(pixel):
+        print("--pixel", pixel.x, pixel.y, "is outside the", psc[unsafe_offset=0].film_w, "x", psc[unsafe_offset=0].film_h,
               "frame being traced -- pass --width/--height/--resolution to match your render")
         return
 
     # Centre ray (no jitter): raster_to_camera then camera_to_world rotation.
     var r2c = psc[unsafe_offset=0].raster_to_camera
     var c2w = psc[unsafe_offset=0].camera_to_world
-    var fX = Float32(px) + Float32(0.5)
-    var fY = Float32(py) + Float32(0.5)
+    var center = pixel.center()
+    var fX = center.x
+    var fY = center.y
     var (dir1, org1, _cl1) = camera_ray_from_film_xy(fX, fY, r2c, c2w)
     # Decomposed to scalars for the bounce loop below, which pre-dates
     # camera_ray_from_film_xy and hand-rolls dot/reflect/refract in every
@@ -1742,7 +1743,7 @@ def debug_trace_pixel(
     # rather than risked inline; worth its own pass.
     var ox = org1.x; var oy = org1.y; var oz = org1.z
     var dx = dir1.x; var dy = dir1.y; var dz = dir1.z
-    print("PIXEL", px, py, "ray.o", org1, "ray.d", dir1)
+    print("PIXEL", pixel.x, pixel.y, "ray.o", org1, "ray.d", dir1)
 
     var inter = unsafe_alloc[Intersection](1)
     var current_ior = Float32(1.0)   # mirrors PathState.current_dielectric_ior
@@ -1981,8 +1982,9 @@ def debug_render_vulkanrt(
     if not _is_real_ptr[ParsedScene_Mojo](psc):
         print("parse failed"); return
 
-    var w = Int(psc[unsafe_offset=0].film_w)
-    var h = Int(psc[unsafe_offset=0].film_h)
+    var res = psc[unsafe_offset=0].resolution()
+    var w = res.width
+    var h = res.height
     var n_meshes = Int(psc[unsafe_offset=0].mesh_count)
     if n_meshes == 0:
         print("Scene has no triangle meshes -- nothing for Vulkan RT to trace.")
@@ -2012,16 +2014,16 @@ def debug_render_vulkanrt(
     # One centre-ray (no AA jitter) per pixel, same raster_to_camera /
     # camera_to_world math as debug_trace_pixel above -- packed straight
     # into vulkanrt_trace_rays's flat 8-floats-per-ray layout.
-    var n_pix = w * h
+    var n_pix = res.pixel_count()
     var rays = unsafe_alloc[Float32](n_pix * 8)
     var r2c = psc[unsafe_offset=0].raster_to_camera
     var c2w = psc[unsafe_offset=0].camera_to_world
     for py in range(h):
         for px in range(w):
-            var fX = Float32(px) + Float32(0.5)
-            var fY = Float32(py) + Float32(0.5)
-            var (dir2, org2, _cl2) = camera_ray_from_film_xy(fX, fY, r2c, c2w)
-            var idx = (py * w + px) * 8
+            var p = Point2i(px, py)
+            var center = p.center()
+            var (dir2, org2, _cl2) = camera_ray_from_film_xy(center.x, center.y, r2c, c2w)
+            var idx = res.index(p) * 8
             rays[unsafe_offset=idx+0] = org2.x; rays[unsafe_offset=idx+1] = org2.y; rays[unsafe_offset=idx+2] = org2.z; rays[unsafe_offset=idx+3] = Float32(0.001)
             rays[unsafe_offset=idx+4] = dir2.x; rays[unsafe_offset=idx+5] = dir2.y; rays[unsafe_offset=idx+6] = dir2.z; rays[unsafe_offset=idx+7] = Float32(1.0e8)
 
@@ -2056,7 +2058,7 @@ def debug_render_vulkanrt(
     var depth_err_max = Float32(0)
     for py in range(h):
         for px in range(w):
-            var pi = py * w + px
+            var pi = res.index(Point2i(px, py))
             var idx = pi * 8
             var ray = Ray(Point3f(rays[unsafe_offset=idx+0], rays[unsafe_offset=idx+1], rays[unsafe_offset=idx+2]),
                              Vec3f(rays[unsafe_offset=idx+4], rays[unsafe_offset=idx+5], rays[unsafe_offset=idx+6]))
@@ -2104,7 +2106,7 @@ def debug_render_vulkanrt(
     for k in range(out_path.byte_length()):
         out_cstr[unsafe_offset=k] = out_path.as_bytes()[k]
     out_cstr[unsafe_offset=out_path.byte_length()] = UInt8(0)
-    _ = write_image(img, Int32(w), Int32(h), out_cstr, Int32(32), Int32(32))
+    _ = write_image(img, res, out_cstr, Int32(32), Int32(32))
     print("  wrote", out_path)
     out_cstr.unsafe_free()
 
@@ -2436,18 +2438,16 @@ def _gpu_resolve[O: Origin[mut=True]](handle: Pointer[GpuSceneHandle, MutUntrack
 struct _AuxJob(Movable):
     var psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]
     var spectral: SpectralHandle
-    var fw: Int32
-    var fh: Int32
+    var res: Resolution
     var normals: Pointer[Float32, MutUntrackedOrigin]
     var depth: Pointer[Float32, MutUntrackedOrigin]
     var thread: OsThread
 
-    def __init__(out self, psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], spectral: SpectralHandle, fw: Int32, fh: Int32,
+    def __init__(out self, psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], spectral: SpectralHandle, res: Resolution,
                  normals: Pointer[Float32, MutUntrackedOrigin], depth: Pointer[Float32, MutUntrackedOrigin]):
         self.psc = psc
         self.spectral = spectral
-        self.fw = fw
-        self.fh = fh
+        self.res = res
         self.normals = normals
         self.depth = depth
         self.thread = OsThread()
@@ -2455,7 +2455,7 @@ struct _AuxJob(Movable):
     def run(self):
         var sd_aux = mojo_parsed_scene_descriptor(self.psc, self.spectral)
         render_aux_buffers(self.psc[unsafe_offset=0].raster_to_camera, self.psc[unsafe_offset=0].camera_to_world,
-                           Int32(0), Int32(0), self.fw, self.fh, sd_aux, self.normals, self.depth)
+                           self.res, sd_aux, self.normals, self.depth)
         sd_aux.unsafe_free()
 
 def _aux_thread_main(arg: ThreadArg) -> ThreadArg:
@@ -2564,7 +2564,7 @@ def parse_and_render(
             eff_w = Int32(Int(eff_h) * Int(psc[unsafe_offset=0].film_w) / max(Int(psc[unsafe_offset=0].film_h), 1))
         if eff_h <= 0:
             eff_h = Int32(Int(eff_w) * Int(psc[unsafe_offset=0].film_h) / max(Int(psc[unsafe_offset=0].film_w), 1))
-        resize_film(psc, eff_w, eff_h)
+        resize_film(psc, Resolution(eff_w, eff_h))
     mojo_apply_overrides(psc, spp_override, Int32(0), Int32(0), seed_override)
     if _motion_off_rt(psc, use_vulkan_rt_shade or env_on["GONZALES_RTCORE"]()):
         use_vulkan_rt_shade = False
@@ -2578,9 +2578,10 @@ def parse_and_render(
         mojo_parsed_free(psc)
         return Int32(-1)
 
-    var fw = psc[unsafe_offset=0].film_w
-    var fh = psc[unsafe_offset=0].film_h
-    var n_pixels = Int(fw) * Int(fh)
+    var res = psc[unsafe_offset=0].resolution()
+    var fw = Int32(res.width)
+    var fh = Int32(res.height)
+    var n_pixels = res.pixel_count()
     var results = List[TileResult](capacity=n_pixels)
 
     # Film "float cropwindow" [x0 x1 y0 y1] pixel bounds — ceil() on both
@@ -2811,7 +2812,7 @@ def parse_and_render(
             mojo_parsed_free(psc)
             return Int32(-1)
         handle[].cam_fp = camera_footprint(psc[unsafe_offset=0].raster_to_camera,
-            psc[unsafe_offset=0].camera_to_world, Int(fw), Int(fh), spp)
+            psc[unsafe_offset=0].camera_to_world, res, spp)
 
         # Task #163 stage 3: build the interop-AND-ray-query-capable Vulkan
         # RT scene once (if requested and the scene is within scope) and
@@ -3089,7 +3090,7 @@ def parse_and_render(
         normals_gpu.resize(n_pixels * 3, Float32(0))
         depth_gpu.resize(n_pixels, Float32(0))
         var aux_job = unsafe_alloc[_AuxJob](1)
-        aux_job.unsafe_write(_AuxJob(psc, spectral, fw, fh,
+        aux_job.unsafe_write(_AuxJob(psc, spectral, res,
             normals_gpu.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
             depth_gpu.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()))
         aux_job[unsafe_offset=0].thread.start(_aux_thread_main, aux_job.unsafe_bitcast[UInt8]().unsafe_origin_cast[MutUntrackedOrigin]())
@@ -3276,7 +3277,7 @@ def parse_and_render(
         for _ in range(n_pixels):     dept.append(Float32(0))
         render_aux_buffers(
             psc[unsafe_offset=0].raster_to_camera, psc[unsafe_offset=0].camera_to_world,
-            Int32(0), Int32(0), fw, fh, sd,
+            res, sd,
             normals.unsafe_ptr(), dept.unsafe_ptr())
         sd.unsafe_free()
 
@@ -3295,7 +3296,7 @@ def parse_and_render(
         else:
             denoise(beauty.unsafe_ptr(), albedo.unsafe_ptr(),
                     normals.unsafe_ptr(), dept.unsafe_ptr(),
-                    fw, fh, denoised.unsafe_ptr(),
+                    res, denoised.unsafe_ptr(),
                     Int32(5), Float32(4.0), Float32(0.1), Float32(0.3), Float32(0.05))
         _ = write_render_outputs(psc, denoised.unsafe_ptr(), beauty.unsafe_ptr(), not no_denoise,
                                  albedo.unsafe_ptr(), normals.unsafe_ptr(), dept.unsafe_ptr())
@@ -3366,13 +3367,14 @@ def render_interactive(
             eff_w = Int32(Int(eff_h) * Int(psc[unsafe_offset=0].film_w) / max(Int(psc[unsafe_offset=0].film_h), 1))
         if eff_h <= 0:
             eff_h = Int32(Int(eff_w) * Int(psc[unsafe_offset=0].film_h) / max(Int(psc[unsafe_offset=0].film_w), 1))
-        resize_film(psc, eff_w, eff_h)
+        resize_film(psc, Resolution(eff_w, eff_h))
 
     mojo_apply_overrides(psc, spp_override, Int32(0), Int32(0), seed_override)
 
-    var fw = psc[unsafe_offset=0].film_w
-    var fh = psc[unsafe_offset=0].film_h
-    var n_pixels = Int(fw) * Int(fh)
+    var res = psc[unsafe_offset=0].resolution()
+    var fw = Int32(res.width)
+    var fh = Int32(res.height)
+    var n_pixels = res.pixel_count()
 
     # The window comes first: Vulkan allocates its texture outside the CUDA pool, which the scene and the RT structures may fill.
     var title_len: Int
@@ -3388,7 +3390,7 @@ def render_interactive(
     for i in range(title_len):
         title_buf[unsafe_offset=i] = ts[unsafe_offset=i]
     title_buf[unsafe_offset=title_len] = UInt8(0)
-    var v = viewer_create(fw, fh, title_buf, Int32(1) if fullscreen else Int32(0))
+    var v = viewer_create(res, title_buf, Int32(1) if fullscreen else Int32(0))
     title_buf.unsafe_free()
     if Int(v) == 0:
         print("Failed to create viewer window")
@@ -3438,7 +3440,7 @@ def render_interactive(
         pass
     if use_gpu:
         handle[].cam_fp = camera_footprint(psc[unsafe_offset=0].raster_to_camera,
-            c2w_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), Int(fw), Int(psc[unsafe_offset=0].film_h), FP_SPP)
+            c2w_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), res, FP_SPP)
 
     var results  = List[TileResult](capacity=n_pixels)
     var beauty   = List[Float32](capacity=n_pixels * 3)
@@ -3647,7 +3649,7 @@ def render_interactive(
                 build_camera_to_world(cam_buf.ptr(), c2w_buf.unsafe_ptr())
                 if use_gpu:
                     handle[].cam_fp = camera_footprint(psc[unsafe_offset=0].raster_to_camera,
-                        c2w_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), Int(fw), Int(psc[unsafe_offset=0].film_h), FP_SPP)
+                        c2w_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), res, FP_SPP)
                     gpu_clear_film(handle, Int64(n_pixels))
                     if use_restir:
                         # Same invalidation rule as the CPU path: a stale
@@ -3691,7 +3693,7 @@ def render_interactive(
             for k in range(3):
                 cp[unsafe_offset=12 + k] = cp[unsafe_offset=12 + k] + cp[unsafe_offset=k] * move_step
             handle[].cam_fp = camera_footprint(psc[unsafe_offset=0].raster_to_camera,
-                cp.unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), Int(fw), Int(psc[unsafe_offset=0].film_h), FP_SPP)
+                cp.unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), res, FP_SPP)
             gpu_clear_film(handle, Int64(n_pixels))
             gpu_gen_aux_buffers(handle, cp, Int64(n_pixels), rtb.rays, rtb.results, rtb.mesh_material_idx, rtb.mesh_al_idx, rtb.n_meshes, rtb.instance_base_mesh)
         # headless: camera is never polled, so it never "changes" -- every
@@ -3793,14 +3795,14 @@ def render_interactive(
                 if use_restir or use_restir_gi or use_sms_restir or use_vol_restir_reuse:
                     render_aux_buffers(
                         psc[unsafe_offset=0].raster_to_camera, c2w_buf.unsafe_ptr(),
-                        Int32(0), Int32(0), fw, fh, sd,
+                        res, sd,
                         normals_int.unsafe_ptr(), depth_int.unsafe_ptr(),
                         world_pos_out=world_pos_int.unsafe_ptr(),
                         material_id_out=material_id_int.unsafe_ptr())
                 else:
                     render_aux_buffers(
                         psc[unsafe_offset=0].raster_to_camera, c2w_buf.unsafe_ptr(),
-                        Int32(0), Int32(0), fw, fh, sd,
+                        res, sd,
                         normals_int.unsafe_ptr(), depth_int.unsafe_ptr())
             var restir_io = reservoir_io_null()
             if use_restir:
@@ -3905,11 +3907,11 @@ def render_interactive(
                 albedo[i] = albedo_acc[i]
             denoise(beauty.unsafe_ptr(), albedo.unsafe_ptr(),
                     normals_int.unsafe_ptr(), depth_int.unsafe_ptr(),
-                    fw, fh, denoised.unsafe_ptr(),
+                    res, denoised.unsafe_ptr(),
                     Int32(5), Float32(4.0), Float32(0.1), Float32(0.3), Float32(0.05))
 
         var t_p = perf_counter_ns()
-        viewer_update_framebuffer(v, denoised.unsafe_ptr(), fw, fh)
+        viewer_update_framebuffer(v, denoised.unsafe_ptr(), res)
         t_present += Int(perf_counter_ns() - t_p)
         if frame_log and frame_count % 20 == 0:
             print("frame ms: render", t_render // 20000000, "denoise", t_denoise // 20000000, "sensor", t_sensor // 20000000, "present", t_present // 20000000)
@@ -3937,7 +3939,7 @@ def render_interactive(
               handle[].textures.ptex_cache.cap * 3 // (1024 * 1024), "MB; host", ptex_ns // 1000000, "ms over", frame_count, "frames;", ptex_rooms, "full read-back(s);", ptex_reqs, "request(s); ms finish", ptex_t[0] // 1000000,
               "make-room", ptex_t[1] // 1000000, "poll", ptex_t[2] // 1000000)
     if headless:
-        _ = write_image_cropped(denoised.unsafe_ptr(), fw, fh, Int32(0), Int32(0), fw, fh,
+        _ = write_image_cropped(denoised.unsafe_ptr(), res, Point2i(0, 0), res,
                                  psc[unsafe_offset=0].film_filename, Int32(32), Int32(32))
 
     # results, beauty, albedo, denoised, c2w_buf, cam_buf, sp_int freed automatically
@@ -3997,7 +3999,7 @@ def _session_batch(n_pixels: Int) -> Int:
 def session_new(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], sobol: Pointer[UInt32, MutUntrackedOrigin],
                 spectral: SpectralHandle, gpu_ctx: Optional[DeviceContext[]]) -> SessionPtr:
     """Uploads the parsed scene, which the session then owns; dangling if that fails."""
-    var n_pixels = Int(psc[unsafe_offset=0].film_w) * Int(psc[unsafe_offset=0].film_h)
+    var n_pixels = psc[unsafe_offset=0].resolution().pixel_count()
     var timing = env_on["GONZALES_TIMING"]()
     var t0 = perf_counter_ns()
     var handle = gpu_upload_scene(psc, sobol, n_pixels, spectral.coeffs, spectral.res, spectral.cie_x, spectral.cie_y,
@@ -4064,7 +4066,7 @@ def session_clear(s: SessionPtr):
                 print("Gonzales: VCM camera:", e)
                 _session_vcm_free(s)
     handle[].cam_fp = camera_footprint(psc[unsafe_offset=0].raster_to_camera, psc[unsafe_offset=0].camera_to_world,
-                                       Int(psc[unsafe_offset=0].film_w), Int(psc[unsafe_offset=0].film_h),
+                                       psc[unsafe_offset=0].resolution(),
                                        Int(psc[unsafe_offset=0].samples_per_pixel))
     gpu_clear_film(handle, Int64(n))
     ref r = s[].renderer
@@ -4075,21 +4077,21 @@ def session_clear(s: SessionPtr):
         gpu_gen_aux_buffers(handle, psc[unsafe_offset=0].camera_to_world, Int64(n))
 
 def session_set_camera(s: SessionPtr, world_to_camera: Pointer[Float32, MutUntrackedOrigin], fov_deg: Float32,
-                       width: Int32, height: Int32) raises:
+                       res: Resolution) raises:
     """`world_to_camera` looks along +z; `fov_deg` spans the shorter image axis."""
     ref psc = s[].psc
     var handle = s[].renderer.handle
-    var n = Int(width) * Int(height)
-    var framing = fov_deg != psc[unsafe_offset=0].camera_fov or width != psc[unsafe_offset=0].film_w or height != psc[unsafe_offset=0].film_h
+    var n = res.pixel_count()
+    var framing = fov_deg != psc[unsafe_offset=0].camera_fov or Int32(res.width) != psc[unsafe_offset=0].film_w or Int32(res.height) != psc[unsafe_offset=0].film_h
     _ = matrix_invert(world_to_camera, psc[unsafe_offset=0].camera_to_world)
     if framing:
         if n > handle[].n_pixels:
             gpu_alloc_pixel_buffers(handle, n, restir_di=False, restir_vol=False, batch=_session_batch(n))
         psc[unsafe_offset=0].camera_fov = fov_deg
-        resize_film(psc, width, height)
+        resize_film(psc, res)
         mojo_apply_overrides(psc, psc[unsafe_offset=0].samples_per_pixel, Int32(0), Int32(0))
         s[].renderer.n_pixels = n
-        handle[].film = FilmDims(width, height)
+        handle[].film = res
         handle[].ctx.enqueue_copy(handle[].r2c_buf, psc[unsafe_offset=0].raster_to_camera.unsafe_bitcast[UInt8]())
         handle[].ctx.enqueue_memset(handle[].hist_len_buf, UInt8(0))    # the history is of another framing
         handle[].ctx.synchronize()

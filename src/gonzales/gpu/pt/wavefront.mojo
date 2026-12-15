@@ -8,7 +8,7 @@ from gonzales.scene.accel.bvh import trace_moving, _node_box_hit, _node_hi, _nod
 from gonzales.scene.accel.curve_bvh import curve_bvh_occluded, curve_bvh_closest, curve_bvh_prim
 from gonzales.scene.shapes.curves import CURVE_DEFER_K, Curve, curve_at, curve_piece_endpoints, intersect_curve, curve_hit_normal
 from gonzales.scene.shapes.motion import MotionTable
-from gonzales.core.geometry import INV_FOUR_PI, Point3f, RGB, Vec3f, _is_real_ptr, dot, store_vec3, vec3f
+from gonzales.core.geometry import INV_FOUR_PI, Point3f, RGB, Vec3f, _is_real_ptr, dot, store_vec3, vec3f, Point2i, Resolution
 from gonzales.scene.shapes.primitives import (
     Instance, Intersection, PrimId, Sphere, TriangleMesh, alpha_killed, intersect_triangle, sphere_outward_normal, mesh_vi,
 )
@@ -286,8 +286,6 @@ def gen_primary_rays_wavefront_gpu(
     var skip = False
     var si_local = ti // n_pixels
     var px_flat  = ti % n_pixels
-    var px = Int32(px_flat % fw)
-    var py = Int32(px_flat // fw)
     var si = si_start + Int32(si_local)
     if ptex_mode == Int32(2):
         si = redo_si[unsafe_offset=ti]
@@ -298,7 +296,7 @@ def gen_primary_rays_wavefront_gpu(
     var rng_seed = UInt64(rng_seed_hi) << UInt64(32) | UInt64(rng_seed_lo)
     var lens = ThinLens(lens_radius, focal_distance, SIMD[DType.float32, 2](shutter_open, shutter_close), timed != Int32(0), camera_medium)
     var (ray, pcg_state, pcg_inc, sobol_idx, wavelengths, sobol_seed) = gen_primary_ray_state(
-        px, py, si, Int(log2spp), Int(n_base4),
+        Point2i.from_index(px_flat, fw), si, Int(log2spp), Int(n_base4),
         rng_seed, sobol_matrices, r2c, c2w,
         filter_norm_x, filter_sigma, filter_support_x,
         filter_norm_y, filter_support_y,
@@ -526,20 +524,19 @@ def adaptive_dilate_gpu(
     dst: Pointer[UInt8, MutUntrackedOrigin],
     width_dp: Int64, height_dp: Int64, vertical: Int32,
 ):
-    var w = Int(width_dp)
-    var h = Int(height_dp)
+    var res = Resolution(Int(width_dp), Int(height_dp))
+    var w = res.width
     var px = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if px >= w * h:
+    if px >= res.pixel_count():
         return
-    var x = px % w
-    var y = px // w
+    var p = res.pixel(px)
     var a = src[unsafe_offset=px]
     if vertical != Int32(0):
-        if y > 0: a = max(a, src[unsafe_offset=px - w])
-        if y < h - 1: a = max(a, src[unsafe_offset=px + w])
+        if p.y > 0: a = max(a, src[unsafe_offset=px - w])
+        if Int(p.y) < res.height - 1: a = max(a, src[unsafe_offset=px + w])
     else:
-        if x > 0: a = max(a, src[unsafe_offset=px - 1])
-        if x < w - 1: a = max(a, src[unsafe_offset=px + 1])
+        if p.x > 0: a = max(a, src[unsafe_offset=px - 1])
+        if Int(p.x) < w - 1: a = max(a, src[unsafe_offset=px + 1])
     dst[unsafe_offset=px] = a
 
 # Traversal kernel that reads rays directly from PathState (no separate ray buffer).
@@ -2087,12 +2084,10 @@ def gen_primary_rays_gpu(
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
     if tid >= count:
         return
-    var px = Int32(tid % fw)
-    var py = Int32(tid // fw)
     var rng_seed = UInt64(rng_seed_hi) << UInt64(32) | UInt64(rng_seed_lo)
     var lens = ThinLens(lens_radius, focal_distance, SIMD[DType.float32, 2](shutter_open, shutter_close), timed != Int32(0), camera_medium)
     var (ray, pcg_state, pcg_inc, sobol_idx, wavelengths, sobol_seed) = gen_primary_ray_state(
-        px, py, si, Int(log2spp), Int(n_base4),
+        Point2i.from_index(tid, fw), si, Int(log2spp), Int(n_base4),
         rng_seed, sobol_matrices, r2c, c2w,
         filter_norm_x, filter_sigma, filter_support_x,
         filter_norm_y, filter_support_y,
@@ -2139,12 +2134,13 @@ def pack_center_rays_gpu(
     fw_dp: Int64, fh_dp: Int64,
     motion: MotionTable,
 ):
-    var fw = Int(fw_dp)
+    var res = Resolution(Int(fw_dp), Int(fh_dp))
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if tid >= fw * Int(fh_dp):
+    if tid >= res.pixel_count():
         return
-    var filmX = Float32(tid % fw) + Float32(0.5)
-    var filmY = Float32(tid // fw) + Float32(0.5)
+    var film = res.pixel(tid).center()
+    var filmX = film.x
+    var filmY = film.y
     var cx = r2c[unsafe_offset=0]*filmX + r2c[unsafe_offset=4]*filmY + r2c[unsafe_offset=12]
     var cy = r2c[unsafe_offset=1]*filmX + r2c[unsafe_offset=5]*filmY + r2c[unsafe_offset=13]
     var cz = r2c[unsafe_offset=2]*filmX + r2c[unsafe_offset=6]*filmY + r2c[unsafe_offset=14]
@@ -2199,15 +2195,13 @@ def gen_aux_buffers_gpu(
     hits_traced: Int32 = Int32(0),   # isects_tmp already holds this ray's hit (traced on the RT cores)
 ):
     var n_spheres = Int(n_spheres_dp)
-    var fw = Int(fw_dp)
-    var fh = Int(fh_dp)
+    var res = Resolution(Int(fw_dp), Int(fh_dp))
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if tid >= fw * fh:
+    if tid >= res.pixel_count():
         return
-    var px = tid % fw
-    var py = tid // fw
-    var filmX = Float32(px) + Float32(0.5)
-    var filmY = Float32(py) + Float32(0.5)
+    var film = res.pixel(tid).center()
+    var filmX = film.x
+    var filmY = film.y
 
     # Raster → camera
     var cx = r2c[unsafe_offset=0]*filmX + r2c[unsafe_offset=4]*filmY + r2c[unsafe_offset=12]

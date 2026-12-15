@@ -5,7 +5,7 @@ from std.collections import Array
 from std.math import sqrt, floor, log, max, min, abs
 from std.atomic import Atomic
 from std.memory import bitcast
-from gonzales.core.geometry import Point3f, Vec3f, dot, PI, INV_FOUR_PI
+from gonzales.core.geometry import Point3f, Vec3f, dot, PI, INV_FOUR_PI, Point2i, Resolution
 from gonzales.scene.shapes.primitives import Intersection
 from gonzales.scene.accel.bvh import SceneView
 from gonzales.core.sampling import power_heuristic, FilmFilter, filter_eval_2d, filter_integral_2d, sample_disk_concentric
@@ -83,7 +83,7 @@ def _bdpt_splat_filtered[use_atomics: Bool](
     accum: Pointer[Float32, MutUntrackedOrigin],   # 3 floats per pixel
     fx: Float32, fy: Float32,                     # continuous raster position
     rgb_r: Float32, rgb_g: Float32, rgb_b: Float32,
-    fw: Int, fh: Int,
+    res: Resolution,
     ff: FilmFilter,
 ):
     """Spread one t=1 splat over every pixel its PixelFilter footprint covers,
@@ -93,16 +93,18 @@ def _bdpt_splat_filtered[use_atomics: Bool](
     var ry = ff[3]
     var inv_int = Float32(1.0) / max(filter_integral_2d(ftype, ff[1], rx, ry), Float32(1e-12))
     var x0 = max(0, Int(floor(fx + Float32(0.5) - rx)))
-    var x1 = min(fw - 1, Int(floor(fx + Float32(0.5) + rx)))
+    var x1 = min(res.width - 1, Int(floor(fx + Float32(0.5) + rx)))
     var y0 = max(0, Int(floor(fy + Float32(0.5) - ry)))
-    var y1 = min(fh - 1, Int(floor(fy + Float32(0.5) + ry)))
+    var y1 = min(res.height - 1, Int(floor(fy + Float32(0.5) + ry)))
     for py in range(y0, y1 + 1):
         for px in range(x0, x1 + 1):
-            var w = filter_eval_2d(fx - (Float32(px) + Float32(0.5)), fy - (Float32(py) + Float32(0.5)),
+            var p = Point2i(px, py)
+            var center = p.center()
+            var w = filter_eval_2d(fx - center.x, fy - center.y,
                                    ftype, ff[1], rx, ry) * inv_int
             if w <= Float32(0.0):
                 continue
-            var o = (py * fw + px) * 3
+            var o = res.index(p) * 3
             comptime if use_atomics:
                 _ = Atomic[Float32].fetch_add(accum.unsafe_offset(o + 0), rgb_r * w)
                 _ = Atomic[Float32].fetch_add(accum.unsafe_offset(o + 1), rgb_g * w)

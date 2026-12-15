@@ -4,6 +4,7 @@
 from max.gpu import MAX_THREADS_PER_BLOCK_METADATA
 from std.utils import StaticTuple
 from max.gpu import block_idx, thread_idx, block_dim
+from gonzales.core.geometry import Point2i
 from gonzales.scene.shapes.primitives import Intersection
 from gonzales.scene.appearance.media import Medium, Grid, NvdbGrid
 from gonzales.scene.accel.bvh import SceneView
@@ -48,11 +49,9 @@ def sppm_gen_vp_gpu(
     if combined >= n_pix * vp_samples:
         return
     var pix = combined // vp_samples
-    var px = pix % Int(fw)
-    var py = pix // Int(fw)
     var pcg = PCG32(seed ^ UInt64(combined * 6364136223846793005 + 1), UInt64(1))
     var vp_time = sd.lens.sample_time(pcg.next_float()) if sd.lens.timed else Float32(0)   # only the camera can move here
-    vps[unsafe_offset=combined] = _sppm_trace_visible_point[True](sd, pcg, r2c, c2w, px, py, Int32(pix), init_r2, inter_scratch.unsafe_offset(combined), Int(max_depth_dp), film_filter, combined % vp_samples, vp_time, dipole=dipole_dp != Int32(0))
+    vps[unsafe_offset=combined] = _sppm_trace_visible_point[True](sd, pcg, r2c, c2w, Point2i.from_index(pix, Int(fw)), Int32(pix), init_r2, inter_scratch.unsafe_offset(combined), Int(max_depth_dp), film_filter, combined % vp_samples, vp_time, dipole=dipole_dp != Int32(0))
 
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
@@ -224,15 +223,13 @@ def sppm_retrace_vp_gpu(
     if pix >= n_pix:
         return
     var pass_idx = Int(pass_idx_dp)
-    var px = pix % Int(fw)
-    var py = pix // Int(fw)
     var pcg = PCG32(seed ^ UInt64(pix * 6364136223846793005 + 1), UInt64(1))
     var vp_time = Float32(0)
     if sd.motion.moves_geometry():
         vp_time = sd.lens.pass_time(pass_idx)
     elif sd.lens.timed:
         vp_time = sd.lens.sample_time(pcg.next_float())
-    var nv = _sppm_trace_visible_point[True](sd, pcg, r2c, c2w, px, py, Int32(pix), init_r2, inter_scratch.unsafe_offset(pix), Int(max_depth_dp), film_filter, pass_idx, vp_time, pass_idx, dipole=dipole_dp != Int32(0))
+    var nv = _sppm_trace_visible_point[True](sd, pcg, r2c, c2w, Point2i.from_index(pix, Int(fw)), Int32(pix), init_r2, inter_scratch.unsafe_offset(pix), Int(max_depth_dp), film_filter, pass_idx, vp_time, pass_idx, dipole=dipole_dp != Int32(0))
     if pass_idx > 0:
         var old = vps[unsafe_offset=pix]
         nv.r2 = old.r2
