@@ -94,8 +94,9 @@ def write_render_outputs[Ob: Origin[mut=True], On: Origin[mut=True], Oa: Origin[
     var film = psc[unsafe_offset=0].film_filename
     if denoised:
         _ = learned_denoise(image, noisy, albedo, normals, res)
-    var cx0 = psc[unsafe_offset=0].crop_x0; var cy0 = psc[unsafe_offset=0].crop_y0
-    var cx1 = psc[unsafe_offset=0].crop_x1; var cy1 = psc[unsafe_offset=0].crop_y1
+    var frac = psc[unsafe_offset=0].frame.crop()
+    var cx0 = frac.min.x; var cy0 = frac.min.y
+    var cx1 = frac.max.x; var cy1 = frac.max.y
     var x0 = Int(ceil(cx0 * Float32(res.width))); var y0 = Int(ceil(cy0 * Float32(res.height)))
     var x1 = Int(ceil(cx1 * Float32(res.width))); var y1 = Int(ceil(cy1 * Float32(res.height)))
     var origin = Point2i(x0, y0)
@@ -281,7 +282,7 @@ def write_partial_image(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], pixe
     if has_extra:
         apply_film_sensor(out, n_pix, psc[unsafe_offset=0].film_exposuretime, psc[unsafe_offset=0].film_wb)
     var name = _sidecar_name(psc[unsafe_offset=0].film_filename, ".partial.exr")
-    var ret = write_image_cropwindow(out, res, psc[unsafe_offset=0].crop_x0, psc[unsafe_offset=0].crop_y0,
-                                     psc[unsafe_offset=0].crop_x1, psc[unsafe_offset=0].crop_y1, name, Int32(32), Int32(32))
+    var frac = psc[unsafe_offset=0].frame.crop()
+    var ret = write_image_cropwindow(out, res, frac.min.x, frac.min.y, frac.max.x, frac.max.y, name, Int32(32), Int32(32))
     name.unsafe_free(); out.unsafe_free()
     return ret

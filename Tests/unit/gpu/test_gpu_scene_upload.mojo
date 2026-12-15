@@ -81,15 +81,15 @@ def test_gpu_upload_scene_round_trips_mesh_and_material_data() raises:
     for i in range(N_SOBOL_GPU_WORDS):
         sobol[unsafe_offset=i] = UInt32(i * 7 + 3)
 
-    var n_pixels = Int(psc[unsafe_offset=0].film_w) * Int(psc[unsafe_offset=0].film_h)
+    var n_pixels = psc[unsafe_offset=0].resolution().pixel_count()
     var handle = gpu_upload_scene(psc, sobol, n_pixels)
     assert_true(Int(handle) != 0)
 
     assert_true(handle[].meshes.mesh_count == 1)
     assert_true(handle[].material_count == 1)
     assert_true(handle[].n_pixels == n_pixels)
-    assert_true(Int(handle[].film.width) == Int(psc[unsafe_offset=0].film_w))
-    assert_true(Int(handle[].film.height) == Int(psc[unsafe_offset=0].film_h))
+    assert_true(Int(handle[].film.width) == psc[unsafe_offset=0].resolution().width)
+    assert_true(Int(handle[].film.height) == psc[unsafe_offset=0].resolution().height)
 
     # Material bytes round-trip: read back the uploaded Material and
     # compare against what finalize_scene actually built on the CPU side --
@@ -130,7 +130,7 @@ def test_gpu_upload_scene_round_trips_mesh_and_material_data() raises:
     with handle[].r2c_buf.map_to_host() as h:
         var gpu_r2c = h.unsafe_ptr().unsafe_bitcast[Float32]()
         for i in range(16):
-            assert_true(_close(gpu_r2c[unsafe_offset=i], psc[unsafe_offset=0].raster_to_camera[unsafe_offset=i]))
+            assert_true(_close(gpu_r2c[unsafe_offset=i], psc[unsafe_offset=0].camera().raster_data()[unsafe_offset=i]))
     with handle[].sobol_buf.map_to_host() as h:
         var gpu_sobol = h.unsafe_ptr().unsafe_bitcast[UInt32]()
         assert_true(gpu_sobol[unsafe_offset=0] == UInt32(3))

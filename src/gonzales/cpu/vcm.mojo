@@ -3,12 +3,10 @@ from std.sys.info import size_of
 from max.algorithm import parallelize
 from std.math import max, abs
 from std.memory.alloc import unsafe_alloc
-from gonzales.core.camera import camera_pixel_scale
 from gonzales.transport.medium_interface import default_emit_medium
-from gonzales.core.geometry import RGB, PI, Resolution
+from gonzales.core.geometry import RGB, PI
 from gonzales.scene.shapes.primitives import Intersection
 from gonzales.scene.accel.bvh import SceneView, _scene_bounding_sphere
-from gonzales.core.sampling import film_filter_of
 from gonzales.core.rng import PCG32
 from gonzales.scene.description.pbrt_parser import ParsedScene_Mojo
 from gonzales.core.progress import Progress
@@ -35,10 +33,10 @@ def _bdpt_render_core(
     var fw = res.width
     var fh = res.height
     var n_pix = res.pixel_count()
-    var iso_scale = psc[unsafe_offset=0].film_iso / Float32(100)
+    var iso_scale = psc[unsafe_offset=0].iso_scale()
     # VCM Stage 2b: world-space size of one pixel at unit distance along the
     # camera forward axis -- same quantity the plain path tracer's mip LOD
-    var px_scale = camera_pixel_scale(psc[unsafe_offset=0].camera_fov, res)
+    var px_scale = psc[unsafe_offset=0].pixel_scale()
 
     var n_light_paths_merge = max(n_photons_req, n_pix)
     print("VCM: " + String(fw) + "x" + String(fh) + "  " + String(n_spp) + " spp  "
@@ -88,8 +86,7 @@ def _bdpt_render_core(
     # Continuous raster position per splat record (x < 0 marks an empty slot)
     var splat_fx = unsafe_alloc[Float32](max(n_light_paths_merge * _BDPT_MAX_VERTS, 1))
     var splat_fy = unsafe_alloc[Float32](max(n_light_paths_merge * _BDPT_MAX_VERTS, 1))
-    var film_filter_cpu = film_filter_of(psc[unsafe_offset=0].filter_type, psc[unsafe_offset=0].filter_sigma,
-                                         psc[unsafe_offset=0].filter_support_x, psc[unsafe_offset=0].filter_support_y)
+    var film_filter_cpu = psc[unsafe_offset=0].filter.film_filter()
     var splat_val = unsafe_alloc[SpectralSample](max(n_light_paths_merge * _BDPT_MAX_VERTS, 1))
 
     var prog = Progress(n_spp, "spp", quiet=verbose)
@@ -165,8 +162,7 @@ def _bdpt_render_core(
                 camera, res.pixel(pix), sd, cpcg, has_med, scratch_cam.unsafe_offset(pix), lvc, pix, Int(lvc_path_len[unsafe_offset=pix]),
                 merge_next, merge_heads, merge_inv_cell, merge_r2, merge_norm,
                 px_scale, mis_vc_weight_factor, mis_vm_weight_factor, Float32(n_light_paths_merge), pass_wl,
-                film_filter_of(psc[unsafe_offset=0].filter_type, psc[unsafe_offset=0].filter_sigma,
-                               psc[unsafe_offset=0].filter_support_x, psc[unsafe_offset=0].filter_support_y),
+                psc[unsafe_offset=0].filter.film_filter(),
                 sd.lens.pass_time(si))
             # ── Output boundary: spectral transport -> RGB film ──────────
             var (cr, cg, cb) = spectral_sample_to_rgb(sd.spectral.coeffs, sd.spectral.res, sd.spectral.cie_x, sd.spectral.cie_y, sd.spectral.cie_z, sd.spectral.d65, contrib, pass_wl)

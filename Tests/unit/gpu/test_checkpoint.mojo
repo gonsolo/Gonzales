@@ -5,6 +5,8 @@ from std.os import remove
 from std.testing import assert_true, assert_equal, TestSuite
 from gonzales.gpu.checkpoint import Checkpoint, CheckpointConfig, checkpoint_adopt_seed
 from gonzales.scene.description.pbrt_parser import ParsedScene_Mojo
+from gonzales.scene.description.view_settings import CameraMatrices
+from gonzales.core.geometry import Resolution
 
 comptime _Psc = Pointer[ParsedScene_Mojo, MutUntrackedOrigin]
 
@@ -17,8 +19,8 @@ def _scene() -> _Psc:
     var c2w = unsafe_alloc[Float32](16)
     for k in range(16):
         c2w[unsafe_offset=k] = Float32(k)
-    p[unsafe_offset=0].camera_to_world = c2w
-    p[unsafe_offset=0].film_w = Int32(8); p[unsafe_offset=0].film_h = Int32(4)
+    p[unsafe_offset=0].matrices = CameraMatrices(Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(), c2w)
+    p[unsafe_offset=0].frame.set_resolution(Resolution(Int32(8), Int32(4)))
     p[unsafe_offset=0].samples_per_pixel = Int32(16); p[unsafe_offset=0].rng_seed = UInt64(1234)
     return p
 

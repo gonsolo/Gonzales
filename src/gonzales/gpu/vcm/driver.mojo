@@ -2,7 +2,6 @@
 # Part of the BDPT/VCM machinery that used to be one file (bdpt_*.mojo).
 
 from std.sys import has_accelerator
-from gonzales.core.camera import camera_pixel_scale
 from gonzales.core.env import env_str, env_on
 from gonzales.transport.render_state import PathState
 from gonzales.gpu.pt.wavefront import read_counter
@@ -14,10 +13,10 @@ from max.gpu.host import DeviceBuffer
 from std.math import max, abs, ceildiv
 from std.memory.alloc import unsafe_alloc
 from gonzales.transport.medium_interface import default_emit_medium
-from gonzales.core.geometry import RGB, PI, Point2i, Resolution
+from gonzales.core.geometry import RGB, PI, Point2i
 from gonzales.scene.shapes.primitives import Intersection
 from gonzales.scene.accel.bvh import SceneView, _scene_bounding_sphere
-from gonzales.core.sampling import film_filter_of, FilmFilter
+from gonzales.core.sampling import FilmFilter
 from gonzales.scene.appearance.footprint import camera_footprint
 from gonzales.scene.description.pbrt_parser import ParsedScene_Mojo
 from gonzales.estimators.photon_grid import _HSIZE
@@ -131,8 +130,8 @@ struct VcmGpu(Movable):
     ) raises:
         """`sd` is the host scene: its bounding sphere and media set the merge radius and the emission medium."""
         self.handle = handle
-        self.fw = Int(psc[unsafe_offset=0].film_w)
-        self.fh = Int(psc[unsafe_offset=0].film_h)
+        self.fw = psc[unsafe_offset=0].resolution().width
+        self.fh = psc[unsafe_offset=0].resolution().height
         self.n_pix = psc[unsafe_offset=0].resolution().pixel_count()
         self.n_light_paths = max(n_photons_req, self.n_pix)
         self.sample_clamp = psc[unsafe_offset=0].sample_clamp()
@@ -216,7 +215,7 @@ struct VcmGpu(Movable):
         _vcm_write(self.c2r, c2r, 9)
         w2c.unsafe_free()
         c2r.unsafe_free()
-        self.px_scale = camera_pixel_scale(psc[unsafe_offset=0].camera_fov, Resolution(self.fw, self.fh))
+        self.px_scale = psc[unsafe_offset=0].pixel_scale()
         var pos = camera.position()
         self.cam = SIMD[DType.float32, 4](pos.x, pos.y, pos.z, Float32(0))
 
@@ -274,8 +273,7 @@ struct VcmGpu(Movable):
             merge_norm=Float32(1.0) / (Float32(self.n_light_paths) * PI * max(merge_r2, Float32(1e-12))),
             mis_vm=eta_vcm if self.merging else Float32(0), mis_vc=Float32(1.0) / eta_vcm if self.merging else Float32(0),
             base_seed=base_seed, pass_seed=base_seed ^ UInt64(si * 2654435761 + 1),
-            filt=film_filter_of(psc[unsafe_offset=0].filter_type, psc[unsafe_offset=0].filter_sigma,
-                                psc[unsafe_offset=0].filter_support_x, psc[unsafe_offset=0].filter_support_y))
+            filt=psc[unsafe_offset=0].filter.film_filter())
 
     def _build_grid(self, p: VcmPass) raises:
         """The merge grid over this pass's light vertices."""
@@ -421,7 +419,7 @@ struct VcmGpu(Movable):
         ctx.enqueue_function[_bdpt_camera_path_init_gpu](
             cam_states, _f32(self.r2c), _f32(self.c2w), Int64(self.n_pix), Int64(self.fw), self.px_scale,
             Float32(self.n_light_paths), p.filt, p.base_seed, Int64(si),
-            psc[unsafe_offset=0].camera_lens_radius, psc[unsafe_offset=0].camera_focal_distance,
+            psc[unsafe_offset=0].optics.lens_radius, psc[unsafe_offset=0].optics.focal_distance,
             p.gsd.lens.shutter[0], p.gsd.lens.shutter[1], Int32(1) if p.gsd.lens.timed else Int32(0), p.gsd.lens.medium, p.gsd.motion,
             grid_dim=grid_pix, block_dim=block_size)
         var shadow_rays = self.shadow_rays.unsafe_ptr().unsafe_bitcast[Float32]()
@@ -493,7 +491,7 @@ struct VcmGpu(Movable):
             with self.accum_merge.map_to_host() as host_buf_m:
                 var src = host_buf.unsafe_ptr().unsafe_bitcast[Float32]()
                 var src_m = host_buf_m.unsafe_ptr().unsafe_bitcast[Float32]()
-                var inv_spp = psc[unsafe_offset=0].film_iso / Float32(100) / Float32(n_done)
+                var inv_spp = psc[unsafe_offset=0].iso_scale() / Float32(n_done)
                 for i in range(self.n_pix):
                     var conn = RGB(src[unsafe_offset=i*3], src[unsafe_offset=i*3+1], src[unsafe_offset=i*3+2])
                     var mrg = RGB(src_m[unsafe_offset=i*3], src_m[unsafe_offset=i*3+1], src_m[unsafe_offset=i*3+2])

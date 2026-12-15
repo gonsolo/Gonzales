@@ -9,7 +9,7 @@ from gonzales.scene.shapes.primitives import Intersection
 from gonzales.scene.appearance.media import SSS_WALK_ROUNDS
 from gonzales.scene.accel.bvh import SceneView
 from gonzales.estimators.photon_grid import _HSIZE, grid_reset_cell
-from gonzales.core.sampling import FilmFilter, film_filter_of
+from gonzales.core.sampling import FilmFilter
 from gonzales.core.rng import PCG32
 from gonzales.scene.description.pbrt_parser import ParsedScene_Mojo
 from gonzales.core.progress import Progress
@@ -267,7 +267,7 @@ def _sppm_render_core(
     var fw = res.width
     var fh = res.height
     var n_pix = res.pixel_count()
-    var iso_scale = psc[unsafe_offset=0].film_iso / Float32(100)
+    var iso_scale = psc[unsafe_offset=0].iso_scale()
 
     if Int(sd.areaLightCount) + Int(sd.distantLightCount) + Int(sd.infiniteLightCount) + Int(sd.pointLightCount) == 0 and not (sd.sphereLightCount > 0):
         print("SPPM: no lights in scene, cannot emit photons")
@@ -336,11 +336,10 @@ def _sppm_render_core(
     # _sppm_camera_pass's docstring for why a per-pass re-trace (the old
     # design) breaks SPPM's convergence guarantee.
     var cam_seed = psc[unsafe_offset=0].rng_seed ^ UInt64(0x9E3779B97F4A7C15 + 7)
-    var film_filter = film_filter_of(psc[unsafe_offset=0].filter_type, psc[unsafe_offset=0].filter_sigma,
-                                     psc[unsafe_offset=0].filter_support_x, psc[unsafe_offset=0].filter_support_y)
+    var film_filter = psc[unsafe_offset=0].filter.film_filter()
     if not retrace:
         _sppm_camera_pass(
-            vps, n_pix, _VP_SAMPLES, psc[unsafe_offset=0].film_w,
+            vps, n_pix, _VP_SAMPLES, Int32(res.width),
             psc[unsafe_offset=0].camera(),
             sd, init_r2, cam_seed, Int(psc[unsafe_offset=0].max_depth), film_filter, jb,
         )
@@ -361,7 +360,7 @@ def _sppm_render_core(
     for pass_idx in range(n_passes):
         var pass_seed = psc[unsafe_offset=0].rng_seed ^ UInt64(pass_idx * 2654435761 + 1)
         if retrace:
-            _sppm_retrace_pass(vps, n_pix, psc[unsafe_offset=0].film_w, psc[unsafe_offset=0].camera(), sd, init_r2,
+            _sppm_retrace_pass(vps, n_pix, Int32(res.width), psc[unsafe_offset=0].camera(), sd, init_r2,
                                cam_seed ^ UInt64(pass_idx * 0x94D049BB133111EB + 5),
                                Int(psc[unsafe_offset=0].max_depth), film_filter, pass_idx)
         var n_stored = _sppm_photon_pass(photons, n_photons_per_pass, max_photons, sd, pass_seed, pass_idx, Int(psc[unsafe_offset=0].max_depth), jb)

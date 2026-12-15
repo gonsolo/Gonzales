@@ -8,7 +8,7 @@ from std.math import sqrt, ceil, pow
 from std.sys.info import size_of
 from max.gpu.host import DeviceBuffer, DeviceContext, HostBuffer
 from gonzales.scene.appearance.footprint import camera_footprint
-from gonzales.scene.description.pbrt_parser import ParsedScene_Mojo, mojo_parsed_free, mojo_parsed_scene_descriptor, resize_film, mojo_apply_overrides
+from gonzales.scene.description.pbrt_parser import ParsedScene_Mojo, mojo_parsed_free, mojo_parsed_scene_descriptor, mojo_apply_overrides
 from gonzales.scene.description.scene_loader import mojo_parse_scene_any
 from gonzales.cpu.pt import render_all_tiles
 from gonzales.integrators.film import normalize_film, apply_film_sensor
@@ -25,7 +25,7 @@ from gonzales.core.geometry import Ray
 from gonzales.scene.shapes.curves import CurveBvh, curve_at, curve_piece_bounds
 from gonzales.scene.shapes.patches import patch_bounds
 from gonzales.integrators.postprocess import denoise, write_image, write_image_cropped
-from gonzales.core.transform import Mat4, matrix_invert
+from gonzales.core.transform import Mat4
 from gonzales.core.sampling import TileSamplerParams, ThinLens
 from gonzales.core.rng import mix_bits_u64
 from gonzales.scene.accel.bvh import SceneView, render_aux_buffers, _scene_bounding_sphere
@@ -126,7 +126,7 @@ def _resolve_sppm_params(
             photons = psc[unsafe_offset=0].sppm_photons_per_iter
         else:
             # pbrt uses one photon per pixel; on small images that leaves chromatic blotches
-            photons = psc[unsafe_offset=0].film_w * psc[unsafe_offset=0].film_h
+            photons = Int32(psc[unsafe_offset=0].resolution().pixel_count())
             if Int(sd.mediumCount) == 0:   # media (SSS especially) need many photon slots per path
                 photons = max(photons, Int32(2_000_000))
     return (photons, radius)
@@ -1711,18 +1711,10 @@ def debug_trace_pixel(
     # silently ignoring --width/--height/--resolution -- so a coordinate
     # meant for a downscaled render (e.g. "the pixel at 200,68 in a
     # --width 400 image") actually probed a completely different point in
-    # the full-resolution frame, with no warning. Same missing-dimension
-    # derivation as parse_and_render/render_interactive.
-    if override_w > 0 or override_h > 0:
-        var eff_w = override_w
-        var eff_h = override_h
-        if eff_w <= 0:
-            eff_w = Int32(Int(eff_h) * Int(psc[unsafe_offset=0].film_w) / max(Int(psc[unsafe_offset=0].film_h), 1))
-        if eff_h <= 0:
-            eff_h = Int32(Int(eff_w) * Int(psc[unsafe_offset=0].film_h) / max(Int(psc[unsafe_offset=0].film_w), 1))
-        resize_film(psc, Resolution(eff_w, eff_h))
+    # the full-resolution frame, with no warning.
+    psc[unsafe_offset=0].override_resolution(override_w, override_h)
     if not psc[unsafe_offset=0].resolution().contains(pixel):
-        print("--pixel", pixel.x, pixel.y, "is outside the", psc[unsafe_offset=0].film_w, "x", psc[unsafe_offset=0].film_h,
+        print("--pixel", pixel.x, pixel.y, "is outside the", psc[unsafe_offset=0].resolution().width, "x", psc[unsafe_offset=0].resolution().height,
               "frame being traced -- pass --width/--height/--resolution to match your render")
         return
 
@@ -2140,22 +2132,7 @@ struct CpuGuidedRenderer(GuidedRenderer):
         # One shard for every tile thread: guide_record adds atomically.
         var shards = unsafe_alloc[GuideGrid](1)
         shards[unsafe_offset=0] = shard
-        var sp = TileSamplerParams(
-            sobolMatrices=self.sobol_matrices,
-            rngSeed=self.psc[unsafe_offset=0].rng_seed,
-            log2SamplesPerPixel=self.psc[unsafe_offset=0].log2_spp,
-            nBase4Digits=self.psc[unsafe_offset=0].n_base4_digits,
-            samplesPerPixel=Int32(end - begin),
-            filterSigma=self.psc[unsafe_offset=0].filter_sigma,
-            filterSupportX=self.psc[unsafe_offset=0].filter_support_x,
-            filterSupportY=self.psc[unsafe_offset=0].filter_support_y,
-            filterNormX=self.psc[unsafe_offset=0].filter_norm_x,
-            filterNormY=self.psc[unsafe_offset=0].filter_norm_y,
-            filterWeight=self.psc[unsafe_offset=0].filter_weight,
-            filterType=self.psc[unsafe_offset=0].filter_type,
-            sampleIndexOffset=Int32(begin),
-            lens=self.psc[unsafe_offset=0].camera_lens(),
-        )
+        var sp = self.psc[unsafe_offset=0].tile_sampler_params(self.sobol_matrices, Int32(end - begin), Int32(begin))
         var sp_ptr = OwnedPointer[TileSamplerParams](sp)
         var zero = TileResult(
             estimate=RGB(Float32(0)), albedo=RGB(Float32(0)),
@@ -2549,19 +2526,7 @@ def parse_and_render(
     var psc = preparsed if _is_real_ptr[ParsedScene_Mojo](preparsed) else mojo_parse_scene_any(path, verbose)
     if not _is_real_ptr[ParsedScene_Mojo](psc):
         return Int32(-1)
-    if override_w > 0 or override_h > 0:
-        var eff_w = override_w
-        var eff_h = override_h
-        # --width (or --height) alone used to be silently DROPPED here --
-        # the render then went out at the scene's own, possibly huge, native
-        # resolution (bistro_cafe.pbrt is 1920x1080) with no indication the
-        # flag did nothing. Derive the missing dimension from the scene's
-        # native aspect ratio instead.
-        if eff_w <= 0:
-            eff_w = Int32(Int(eff_h) * Int(psc[unsafe_offset=0].film_w) / max(Int(psc[unsafe_offset=0].film_h), 1))
-        if eff_h <= 0:
-            eff_h = Int32(Int(eff_w) * Int(psc[unsafe_offset=0].film_h) / max(Int(psc[unsafe_offset=0].film_w), 1))
-        resize_film(psc, Resolution(eff_w, eff_h))
+    psc[unsafe_offset=0].override_resolution(override_w, override_h)
     mojo_apply_overrides(psc, spp_override, Int32(0), Int32(0), seed_override)
     if _motion_off_rt(psc, use_vulkan_rt_shade or env_on["GONZALES_RTCORE"]()):
         use_vulkan_rt_shade = False
@@ -3239,22 +3204,7 @@ def parse_and_render(
             print("Path guiding done in " + fmt_time(total_g) + "                ")
         else:
             # ── Standard single-call rendering ───────────────────────────────
-            var sp = TileSamplerParams(
-                sobolMatrices=sobol_matrices,
-                rngSeed=psc[unsafe_offset=0].rng_seed,
-                log2SamplesPerPixel=psc[unsafe_offset=0].log2_spp,
-                nBase4Digits=psc[unsafe_offset=0].n_base4_digits,
-                samplesPerPixel=psc[unsafe_offset=0].samples_per_pixel,
-                filterSigma=psc[unsafe_offset=0].filter_sigma,
-                filterSupportX=psc[unsafe_offset=0].filter_support_x,
-                filterSupportY=psc[unsafe_offset=0].filter_support_y,
-                filterNormX=psc[unsafe_offset=0].filter_norm_x,
-                filterNormY=psc[unsafe_offset=0].filter_norm_y,
-                filterWeight=psc[unsafe_offset=0].filter_weight,
-                filterType=psc[unsafe_offset=0].filter_type,
-                sampleIndexOffset=Int32(0),
-                lens=psc[unsafe_offset=0].camera_lens(),
-            )
+            var sp = psc[unsafe_offset=0].tile_sampler_params(sobol_matrices, psc[unsafe_offset=0].samples_per_pixel, Int32(0))
             var sp_ptr = OwnedPointer[TileSamplerParams](sp)
             render_all_tiles(
                 psc[unsafe_offset=0].camera(),
@@ -3353,17 +3303,7 @@ def render_interactive(
         var monitor = viewer_monitor_size()      # fullscreen without --resolution: the monitor's native size
         override_w = monitor[0]
         override_h = monitor[1]
-    if override_w > 0 or override_h > 0:
-        var eff_w = override_w
-        var eff_h = override_h
-        # See parse_and_render's identical comment: --width/--height alone
-        # used to be silently dropped, rendering at the scene's native
-        # resolution instead. Derive the missing side from native aspect.
-        if eff_w <= 0:
-            eff_w = Int32(Int(eff_h) * Int(psc[unsafe_offset=0].film_w) / max(Int(psc[unsafe_offset=0].film_h), 1))
-        if eff_h <= 0:
-            eff_h = Int32(Int(eff_w) * Int(psc[unsafe_offset=0].film_h) / max(Int(psc[unsafe_offset=0].film_w), 1))
-        resize_film(psc, Resolution(eff_w, eff_h))
+    psc[unsafe_offset=0].override_resolution(override_w, override_h)
 
     mojo_apply_overrides(psc, spp_override, Int32(0), Int32(0), seed_override)
 
@@ -3526,21 +3466,9 @@ def render_interactive(
     # and so needs that point. Nothing else in render_interactive reads them.
     var material_id_int = List[Int32]()
     var world_pos_int   = List[Float32]()
-    var sp_int     = OwnedPointer[TileSamplerParams](TileSamplerParams(
-        sobolMatrices=sobol,
-        rngSeed=UInt64(0),
-        log2SamplesPerPixel=Int32(0), nBase4Digits=Int32(1),
-        samplesPerPixel=Int32(1),
-        filterSigma=psc[unsafe_offset=0].filter_sigma,
-        filterSupportX=psc[unsafe_offset=0].filter_support_x,
-        filterSupportY=psc[unsafe_offset=0].filter_support_y,
-        filterNormX=psc[unsafe_offset=0].filter_norm_x,
-        filterNormY=psc[unsafe_offset=0].filter_norm_y,
-        filterWeight=psc[unsafe_offset=0].filter_weight,
-        filterType=psc[unsafe_offset=0].filter_type,
-        sampleIndexOffset=Int32(0),
-        lens=psc[unsafe_offset=0].camera_lens(),
-    ))
+    var sp_one = psc[unsafe_offset=0].tile_sampler_params(sobol, Int32(1), Int32(0))   # one sample, its own seed
+    sp_one.rngSeed = UInt64(0); sp_one.log2SamplesPerPixel = 0; sp_one.nBase4Digits = 1
+    var sp_int = OwnedPointer[TileSamplerParams](sp_one)
 
     if use_gpu:
         gpu_clear_film(handle, Int64(n_pixels))
@@ -3754,22 +3682,9 @@ def render_interactive(
             apply_film_sensor(denoised.unsafe_ptr(), n_pixels, psc[unsafe_offset=0].film_exposuretime, psc[unsafe_offset=0].film_wb)
             t_denoise += Int(t_b - t_a); t_sensor += Int(perf_counter_ns() - t_b)
         else:
-            sp_int[] = TileSamplerParams(
-                sobolMatrices=sobol,
-                rngSeed=UInt64(frame_count),
-                log2SamplesPerPixel=Int32(0),
-                nBase4Digits=Int32(1),
-                samplesPerPixel=Int32(1),
-                filterSigma=psc[unsafe_offset=0].filter_sigma,
-                filterSupportX=psc[unsafe_offset=0].filter_support_x,
-                filterSupportY=psc[unsafe_offset=0].filter_support_y,
-                filterNormX=psc[unsafe_offset=0].filter_norm_x,
-                filterNormY=psc[unsafe_offset=0].filter_norm_y,
-                filterWeight=psc[unsafe_offset=0].filter_weight,
-                filterType=psc[unsafe_offset=0].filter_type,
-                sampleIndexOffset=Int32(0),
-                lens=psc[unsafe_offset=0].camera_lens(),
-            )
+            var sp_one = psc[unsafe_offset=0].tile_sampler_params(sobol, Int32(1), Int32(0))   # one sample, its own seed
+            sp_one.rngSeed = UInt64(frame_count); sp_one.log2SamplesPerPixel = 0; sp_one.nBase4Digits = 1
+            sp_int[] = sp_one
             for i in range(n_pixels):
                 results[i] = zero
             # Must run BEFORE render_all_tiles below, not after: Phase 2.5's
@@ -4076,27 +3991,24 @@ def session_set_camera(s: SessionPtr, world_to_camera: Pointer[Float32, MutUntra
     ref psc = s[].psc
     var handle = s[].renderer.handle
     var n = res.pixel_count()
-    var framing = fov_deg != psc[unsafe_offset=0].camera_fov or Int32(res.width) != psc[unsafe_offset=0].film_w or Int32(res.height) != psc[unsafe_offset=0].film_h
-    _ = matrix_invert(world_to_camera, psc[unsafe_offset=0].camera_to_world)
+    var framing = psc[unsafe_offset=0].framing_differs(fov_deg, res)
+    psc[unsafe_offset=0].matrices.set_world_to_camera(world_to_camera)
     if framing:
         if n > handle[].n_pixels:
             gpu_alloc_pixel_buffers(handle, n, restir_di=False, restir_vol=False, batch=_session_batch(n))
-        psc[unsafe_offset=0].camera_fov = fov_deg
-        resize_film(psc, res)
+        psc[unsafe_offset=0].set_framing(fov_deg, res)
         mojo_apply_overrides(psc, psc[unsafe_offset=0].samples_per_pixel, Int32(0), Int32(0))
         s[].renderer.n_pixels = n
         handle[].film = res
-        handle[].ctx.enqueue_copy(handle[].r2c_buf, psc[unsafe_offset=0].raster_to_camera.unsafe_bitcast[UInt8]())
+        handle[].ctx.enqueue_copy(handle[].r2c_buf, psc[unsafe_offset=0].camera().raster_data().unsafe_bitcast[UInt8]())
         handle[].ctx.enqueue_memset(handle[].hist_len_buf, UInt8(0))    # the history is of another framing
         handle[].ctx.synchronize()
     session_clear(s)
 
 def session_set_lens(s: SessionPtr, radius: Float32, focal_distance: Float32):
     ref psc = s[].psc
-    if radius == psc[unsafe_offset=0].camera_lens_radius and focal_distance == psc[unsafe_offset=0].camera_focal_distance:
+    if not psc[unsafe_offset=0].optics.set_lens(radius, focal_distance):
         return
-    psc[unsafe_offset=0].camera_lens_radius = radius
-    psc[unsafe_offset=0].camera_focal_distance = focal_distance
     s[].renderer.handle[].lens = psc[unsafe_offset=0].camera_lens()
     session_clear(s)
 
@@ -4195,7 +4107,7 @@ def session_resolve(s: SessionPtr, rgb: Pointer[Float32, MutUntrackedOrigin], de
         var n = s[].renderer.n_pixels
         var spp = max(s[].spp, 1)
         gpu_atrous_denoise(handle, rgb, Int64(n), Int32(spp), psc.film_iso, psc.film_max_comp, apply_denoise=denoise)
-        var scale = psc.film_iso / Float32(100) / Float32(spp)
+        var scale = psc.iso_scale() / Float32(spp)
         with s[].vcm[].accum_merge.map_to_host() as host:
             var m = host.unsafe_ptr().unsafe_bitcast[Float32]()
             for i in range(n * 3):

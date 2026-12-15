@@ -18,6 +18,7 @@ from gonzales.scene.shapes.curves import Curve
 from gonzales.scene.appearance.light_tree import light_tree_words
 from gonzales.scene.appearance.lights import AreaLight, InfiniteLight, DistantLight, PointLight, LightSampler
 from gonzales.scene.appearance.materials import Material
+from gonzales.scene.description.view_settings import CameraMatrices
 from gonzales.scene.description.pbrt_parser import ParsedScene_Mojo, _plan_ptex_budget, mojo_parsed_free
 from gonzales.scene.shapes.primitives import Instance, PrimId, Sphere, TriangleMesh, mesh_points_floats
 from gonzales.scene.shapes.motion import InstanceMotion
@@ -226,7 +227,7 @@ def scene_cache_save(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], cache_p
     _put_cstr(f, scene_path); _put_int(f, _file_size(scene_path)); _put_int(f, scene_cache_variant())
     _put[ParsedScene_Mojo](f, psc, 1)
 
-    _put[Float32](f, s.raster_to_camera, 16); _put[Float32](f, s.camera_to_world, 16)
+    _put[Float32](f, s.camera().raster_data(), 16); _put[Float32](f, s.camera().pose_data(), 16)
     _put_cstr(f, s.film_filename)
     _put[Material](f, s.materials, Int(s.material_count))
 
@@ -382,7 +383,8 @@ def scene_cache_load(cache_path: _Ptr, scene_path: _Ptr) -> Pointer[ParsedScene_
     s.instance_motion = _static(Int(s.instance_count)); s.sphere_motion = _static(Int(s.sphere_count))
     s.point_motion = _static(Int(s.point_count)); s.distant_motion = _static(Int(s.distant_count))
     s.moving_instances = _static(0); s.moving_count = 0; s.motions = unsafe_alloc[InstanceMotion](1)
-    s.raster_to_camera = _get[Float32](f, 16); s.camera_to_world = _get[Float32](f, 16)
+    var raster_to_camera = _get[Float32](f, 16)
+    s.matrices = CameraMatrices(raster_to_camera, _get[Float32](f, 16))
     s.film_filename = _get_cstr(f)
     s.materials = _get[Material](f, Int(s.material_count))
 

@@ -1,4 +1,4 @@
-from gonzales.scene.description.pbrt_parser import ParsedScene_Mojo, mojo_parse_scene, resize_film
+from gonzales.scene.description.pbrt_parser import ParsedScene_Mojo, mojo_parse_scene
 from gonzales.scene.shapes.ply_prefetch import PlyPrefetch
 from gonzales.scene.description.mitsuba_parser import mojo_parse_mitsuba_scene
 from gonzales.scene.description.usd_reader import mojo_parse_usd_scene
@@ -24,13 +24,10 @@ def _camera_override(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]):
     cpath[unsafe_offset=env.byte_length()] = UInt8(0)
     var cam = mojo_parse_scene(cpath, False, Pointer[PlyPrefetch, MutUntrackedOrigin].unsafe_dangling())
     cpath.unsafe_free()
-    for i in range(16):
-        psc[unsafe_offset=0].camera_to_world[unsafe_offset=i] = cam[unsafe_offset=0].camera_to_world[unsafe_offset=i]
-    psc[unsafe_offset=0].camera_fov = cam[unsafe_offset=0].camera_fov
-    psc[unsafe_offset=0].camera_lens_radius = cam[unsafe_offset=0].camera_lens_radius
-    psc[unsafe_offset=0].camera_focal_distance = cam[unsafe_offset=0].camera_focal_distance
+    psc[unsafe_offset=0].matrices.copy_pose(cam[unsafe_offset=0].matrices)
+    psc[unsafe_offset=0].optics.copy_projection(cam[unsafe_offset=0].optics)
     psc[unsafe_offset=0].max_depth = cam[unsafe_offset=0].max_depth
-    resize_film(psc, psc[unsafe_offset=0].resolution())
+    psc[unsafe_offset=0].set_resolution(psc[unsafe_offset=0].resolution())
 
 def mojo_parse_scene_any(path: Pointer[UInt8, MutUntrackedOrigin],
                          verbose: Bool = False,

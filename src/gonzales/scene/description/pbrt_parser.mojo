@@ -1,6 +1,7 @@
 from std.collections import Array
 from std.ffi import external_call
-from gonzales.core.camera import Camera
+from gonzales.core.camera import Camera, camera_pixel_scale
+from gonzales.scene.description.view_settings import CameraMatrices, CameraOptics, FilmFrame, PixelFilter
 from gonzales.core.env import env_str, env_int, env_on, DebugSwitches
 from std.time import perf_counter_ns
 from std.memory.alloc import unsafe_alloc
@@ -34,7 +35,7 @@ from gonzales.core.noise import _perlin_perm_table, cloud_density
 from gonzales.core.transform import matrix_multiply, matrix_invert, transform_points, transform_normals
 from gonzales.scene.accel.bvh import BVH2Node, BVH4, SceneView, build_bvh2, build_bvh2_split, build_bvh4, free_bvh4, collapse_bvh_wide
 from gonzales.core.spectrum import SpectralHandle
-from gonzales.core.sampling import gaussian_norm, ThinLens
+from gonzales.core.sampling import gaussian_norm, ThinLens, TileSamplerParams
 from gonzales.scene.shapes.ply import load_ply
 from gonzales.scene.shapes.ply_prefetch import PlyPrefetch, scan_plys, load_all_plys
 from gonzales.scene.description.displacement_builder import apply_shape_displacement, apply_subdiv_displacement, subdiv_host_surface, load_subdiv_meshes
@@ -50,8 +51,7 @@ from gonzales.scene.shapes.primitives import PrimKind
 # ── Output struct ─────────────────────────────────────────────────────────────
 
 struct ParsedScene_Mojo:
-    var raster_to_camera: Pointer[Float32, MutUntrackedOrigin]   # 16 floats, column-major
-    var camera_to_world:  Pointer[Float32, MutUntrackedOrigin]   # 16 floats, column-major
+    var matrices:         CameraMatrices
     var materials:        Pointer[Material, MutUntrackedOrigin]
     var material_count:   Int32
     var area_lights:      Pointer[AreaLight, MutUntrackedOrigin]
@@ -84,31 +84,14 @@ struct ParsedScene_Mojo:
     # for CPU renders (host_textures=True), BVH4.none() otherwise.
     var bvh4:               BVH4
     var prim_count_cpu:     Int32
-    var film_w:           Int32
-    var film_h:           Int32
-    # Film "float cropwindow" [x0 x1 y0 y1] — normalized fractional bounds
-    # of film_w/film_h to actually render/output. Defaults to (0,1,0,1),
-    # the full frame, when the scene doesn't specify one.
-    var crop_x0: Float32
-    var crop_x1: Float32
-    var crop_y0: Float32
-    var crop_y1: Float32
-    var camera_fov:       Float32
-    var camera_lens_radius:    Float32
-    var camera_focal_distance: Float32
-    var camera_medium:         Int32
+    var frame:            FilmFrame
+    var optics:           CameraOptics
     var film_iso:         Float32
     var film_exposuretime: Float32
     var film_wb:          SIMD[DType.float32, 16]  # 3x3 row-major in lanes 0..8; sensor white balance
     var film_max_comp:    Float32
     var film_filename:    Pointer[UInt8, MutUntrackedOrigin]      # null-terminated
-    var filter_sigma:     Float32
-    var filter_support_x: Float32
-    var filter_support_y: Float32
-    var filter_norm_x:    Float32
-    var filter_norm_y:    Float32
-    var filter_weight:    Float32
-    var filter_type:      Int32
+    var filter:           PixelFilter
     var samples_per_pixel: Int32
     var log2_spp:         Int32
     var n_base4_digits:   Int32
@@ -171,9 +154,9 @@ struct ParsedScene_Mojo:
     var moving_instances: Pointer[Int32, MutUntrackedOrigin]            # the instances with a motion record
     var moving_count:     Int32
     var motion_count:     Int32
-    var camera_motion:    Int32   # the camera's record in motions, -1 static
-    var transform_times:  SIMD[DType.float32, 2]   # pbrt's TransformTimes
-    var shutter:          SIMD[DType.float32, 2]   # the camera's shutteropen, shutterclose
+    var _camera_motion:   Int32   # the camera's record in motions, -1 static
+    var _transform_times: SIMD[DType.float32, 2]   # pbrt's TransformTimes
+    var _shutter:         SIMD[DType.float32, 2]   # the camera's shutteropen, shutterclose
     # Mesh-index range [start, end) each template's BLAS spans, into the SAME
     # `meshes` array above (a template can bundle several Shape calls, e.g.
     # barcelona-pavilion's tree templates each have 5-9 plymesh shapes).
@@ -192,27 +175,60 @@ struct ParsedScene_Mojo:
 
     def camera(self) -> Camera:
         """A pinhole view of the matrices."""
-        return Camera(self.raster_to_camera, self.camera_to_world)
+        return self.matrices.view()
 
     def camera_lens(self) -> ThinLens:
-        return ThinLens(self.camera_lens_radius, self.camera_focal_distance, self.shutter, self.motion_count > Int32(0), self.camera_medium)
+        return self.optics.thin_lens(self._shutter, self.motion_count > Int32(0))
+
+    def pixel_scale(self) -> Float32:
+        return camera_pixel_scale(self.optics.fov_degrees, self.resolution())
+
+    def set_resolution(mut self, res: Resolution):
+        """Resize the film; the camera follows."""
+        self.frame.set_resolution(res)
+        self.matrices.project(self.optics.fov_degrees, res)
+
+    def override_resolution(mut self, width: Int32, height: Int32):
+        """--width/--height/--resolution; a missing side keeps the film's aspect, none keeps the film."""
+        if width > 0 or height > 0:
+            self.set_resolution(self.frame.resolution_for(width, height))
+
+    def framing_differs(self, fov_degrees: Float32, res: Resolution) -> Bool:
+        var now = self.resolution()
+        return fov_degrees != self.optics.fov_degrees or res.width != now.width or res.height != now.height
+
+    def set_framing(mut self, fov_degrees: Float32, res: Resolution):
+        self.optics.fov_degrees = fov_degrees
+        self.set_resolution(res)
 
     def motion_table(self) -> MotionTable:
         if self.motion_count == Int32(0):
             return MotionTable.none()
         return MotionTable(self.instance_motion, self.sphere_motion, self.point_motion, self.distant_motion, self.motions,
-                           self.moving_instances, self.moving_count, self.motion_count, self.camera_motion,
-                           self.transform_times[0], self.transform_times[1], Float32(0))
+                           self.moving_instances, self.moving_count, self.motion_count, self._camera_motion,
+                           self._transform_times[0], self._transform_times[1], Float32(0))
+
+    def iso_scale(self) -> Float32:
+        return self.film_iso / Float32(100)
 
     def sample_clamp(self) -> Float32:
         """pbrt's per-sample `maxcomponentvalue` in pre-iso radiance (the kernels apply iso later); 0 = off."""
-        var scale = self.film_iso / Float32(100)
+        var scale = self.iso_scale()
         if self.film_max_comp <= Float32(0) or scale <= Float32(0):
             return Float32(0)
         return self.film_max_comp / scale
 
     def resolution(self) -> Resolution:
-        return Resolution(self.film_w, self.film_h)
+        return self.frame.resolution()
+
+    def tile_sampler_params(self, sobol: Pointer[UInt32, MutUntrackedOrigin], samples: Int32,
+                            sample_offset: Int32) -> TileSamplerParams:
+        return TileSamplerParams(
+            sobolMatrices=sobol, rngSeed=self.rng_seed, log2SamplesPerPixel=self.log2_spp,
+            nBase4Digits=self.n_base4_digits, samplesPerPixel=samples,
+            filterSigma=self.filter.sigma, filterSupportX=self.filter.support_x, filterSupportY=self.filter.support_y,
+            filterNormX=self.filter.norm_x, filterNormY=self.filter.norm_y, filterWeight=self.filter.weight,
+            filterType=self.filter.type, sampleIndexOffset=sample_offset, lens=self.camera_lens())
 
 # ── Matrix utilities ──────────────────────────────────────────────────────────
 
@@ -2395,40 +2411,6 @@ def parse_scene_file(handle: Pointer[PbrtScanner, MutUntrackedOrigin],
     kw_buf.unsafe_free()
     ws_delims.unsafe_free()
 
-# ── Camera/film matrix helpers ────────────────────────────────────────────────
-
-def make_perspective_matrix(fov_deg: Float32, near: Float32,
-                         dst: Pointer[Float32, MutUntrackedOrigin]):
-    var half_rad = fov_deg * PI / Float32(360)
-    var inv_tan = Float32(1) / tan(half_rad)
-    var far = fov_deg
-    var t22 = far / (far - near)
-    var t23 = -(far * near) / (far - near)
-    for i in range(16):
-        dst[unsafe_offset=i] = Float32(0)
-    dst[unsafe_offset=0]  = inv_tan
-    dst[unsafe_offset=5]  = inv_tan
-    dst[unsafe_offset=10] = t22
-    dst[unsafe_offset=11] = Float32(1)
-    dst[unsafe_offset=14] = t23
-
-def make_screen_to_raster(fw: Int32, fh: Int32,
-                               smin_x: Float32, smax_x: Float32,
-                               smin_y: Float32, smax_y: Float32,
-                               dst: Pointer[Float32, MutUntrackedOrigin]):
-    var sx = Float32(fw) / (smax_x - smin_x)
-    var sy = Float32(fh) / (smin_y - smax_y)
-    var tx = -smin_x * sx
-    var ty = -smax_y * sy
-    for i in range(16):
-        dst[unsafe_offset=i] = Float32(0)
-    dst[unsafe_offset=0]  = sx
-    dst[unsafe_offset=5]  = sy
-    dst[unsafe_offset=10] = Float32(1)
-    dst[unsafe_offset=15] = Float32(1)
-    dst[unsafe_offset=12] = tx
-    dst[unsafe_offset=13] = ty
-
 comptime CURVE_GROUP_MAX: Int = 2   # hard cap on pieces merged per BVH leaf — see _curve_greedy_groups
 
 # ── Curve BVH-leaf grouping ─────────────────────────────────────────────────
@@ -2593,9 +2575,7 @@ def _cull_small_instances(s: Pointer[SceneParseState, MutUntrackedOrigin], psc: 
     if limit <= Float32(0) or n == 0:
         for k in range(n): keep[unsafe_offset=k] = Int32(k)
         return n
-    var px = psc[unsafe_offset=0].camera_to_world[unsafe_offset=12]
-    var py = psc[unsafe_offset=0].camera_to_world[unsafe_offset=13]
-    var pz = psc[unsafe_offset=0].camera_to_world[unsafe_offset=14]
+    var eye = psc[unsafe_offset=0].camera().position()
     var fov = s[unsafe_offset=0].camera_fov
     var env = env_str["GONZALES_CAMERA_SCENE"]()
     if env.byte_length() > 0:
@@ -2604,10 +2584,8 @@ def _cull_small_instances(s: Pointer[SceneParseState, MutUntrackedOrigin], psc: 
         cpath[unsafe_offset=env.byte_length()] = UInt8(0)
         var cam = mojo_parse_scene(cpath, False, Pointer[PlyPrefetch, MutUntrackedOrigin].unsafe_dangling())
         cpath.unsafe_free()
-        px = cam[unsafe_offset=0].camera_to_world[unsafe_offset=12]
-        py = cam[unsafe_offset=0].camera_to_world[unsafe_offset=13]
-        pz = cam[unsafe_offset=0].camera_to_world[unsafe_offset=14]
-        fov = cam[unsafe_offset=0].camera_fov
+        eye = cam[unsafe_offset=0].camera().position()
+        fov = cam[unsafe_offset=0].optics.fov_degrees
     var scale = limit * tan(fov * Float32(3.14159265 / 360.0))
     var n_keep = 0
     for k in range(n):
@@ -2618,9 +2596,9 @@ def _cull_small_instances(s: Pointer[SceneParseState, MutUntrackedOrigin], psc: 
         var cx = tmpl_bounds[unsafe_offset=t] + hx; var cy = tmpl_bounds[unsafe_offset=t + 1] + hy; var cz = tmpl_bounds[unsafe_offset=t + 2] + hz
         var b = k * 16
         var m = s[unsafe_offset=0].instance_obj_to_world.unsafe_ptr().unsafe_offset(b)
-        var wx = m[unsafe_offset=0]*cx + m[unsafe_offset=4]*cy + m[unsafe_offset=8]*cz + m[unsafe_offset=12] - px
-        var wy = m[unsafe_offset=1]*cx + m[unsafe_offset=5]*cy + m[unsafe_offset=9]*cz + m[unsafe_offset=13] - py
-        var wz = m[unsafe_offset=2]*cx + m[unsafe_offset=6]*cy + m[unsafe_offset=10]*cz + m[unsafe_offset=14] - pz
+        var wx = m[unsafe_offset=0]*cx + m[unsafe_offset=4]*cy + m[unsafe_offset=8]*cz + m[unsafe_offset=12] - eye.x
+        var wy = m[unsafe_offset=1]*cx + m[unsafe_offset=5]*cy + m[unsafe_offset=9]*cz + m[unsafe_offset=13] - eye.y
+        var wz = m[unsafe_offset=2]*cx + m[unsafe_offset=6]*cy + m[unsafe_offset=10]*cz + m[unsafe_offset=14] - eye.z
         var ax = m[unsafe_offset=0]*hx; var ay = m[unsafe_offset=1]*hx; var az = m[unsafe_offset=2]*hx
         var bx = m[unsafe_offset=4]*hy; var by = m[unsafe_offset=5]*hy; var bz = m[unsafe_offset=6]*hy
         var gx = m[unsafe_offset=8]*hz; var gy = m[unsafe_offset=9]*hz; var gz = m[unsafe_offset=10]*hz
@@ -2646,7 +2624,6 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
     for i in range(16): cam2w_tmp[unsafe_offset=i] = s[unsafe_offset=0].cam2w_raw[i]
     _ = matrix_invert(cam2w_tmp, c2w)
     cam2w_tmp.unsafe_free()
-    psc[unsafe_offset=0].camera_to_world = c2w
 
     if verbose:
         print("=== GONZALES DEBUG: Scene Summary ===")
@@ -2658,33 +2635,8 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
         print("  Named materials:", len(s[unsafe_offset=0].named_materials))
         print("=== END DEBUG ===")
 
-    var cts = unsafe_alloc[Float32](16)
-    make_perspective_matrix(s[unsafe_offset=0].camera_fov, Float32(0.01), cts)
-
-    var frame = Float32(s[unsafe_offset=0].film_w) / Float32(s[unsafe_offset=0].film_h)
-    var smin_x: Float32; var smax_x: Float32
-    var smin_y: Float32; var smax_y: Float32
-    if frame >= Float32(1):
-        smin_x = -frame; smax_x = frame; smin_y = Float32(-1); smax_y = Float32(1)
-    else:
-        smin_x = Float32(-1); smax_x = Float32(1)
-        smin_y = -Float32(1)/frame; smax_y = Float32(1)/frame
-
-    var str_mat = unsafe_alloc[Float32](16)
-    make_screen_to_raster(s[unsafe_offset=0].film_w, s[unsafe_offset=0].film_h,
-                                smin_x, smax_x, smin_y, smax_y, str_mat)
-
-    var rts = unsafe_alloc[Float32](16)
-    _ = matrix_invert(str_mat, rts)
-
-    var cts_inv = unsafe_alloc[Float32](16)
-    _ = matrix_invert(cts, cts_inv)
-
-    var r2c = unsafe_alloc[Float32](16)
-    matrix_multiply(cts_inv, rts, r2c)
-    psc[unsafe_offset=0].raster_to_camera = r2c
-
-    cts.unsafe_free(); str_mat.unsafe_free(); rts.unsafe_free(); cts_inv.unsafe_free()
+    psc[unsafe_offset=0].matrices = CameraMatrices(unsafe_alloc[Float32](16), c2w)
+    psc[unsafe_offset=0].matrices.project(s[unsafe_offset=0].camera_fov, Resolution(s[unsafe_offset=0].film_w, s[unsafe_offset=0].film_h))
 
     # ---- Materials ----
     # A Shape parsed with no active Material directive keeps cur_attr.mat_idx at
@@ -4025,21 +3977,17 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
     psc[unsafe_offset=0].moving_count     = Int32(n_moving)
     psc[unsafe_offset=0].motions          = motions
     psc[unsafe_offset=0].motion_count     = Int32(n_motion)
-    psc[unsafe_offset=0].camera_motion    = s[unsafe_offset=0].camera_motion
-    psc[unsafe_offset=0].transform_times  = s[unsafe_offset=0].transform_times
-    psc[unsafe_offset=0].shutter          = s[unsafe_offset=0].shutter
+    psc[unsafe_offset=0]._camera_motion   = s[unsafe_offset=0].camera_motion
+    psc[unsafe_offset=0]._transform_times = s[unsafe_offset=0].transform_times
+    psc[unsafe_offset=0]._shutter         = s[unsafe_offset=0].shutter
     psc[unsafe_offset=0].template_mesh_start = template_mesh_start
     psc[unsafe_offset=0].template_mesh_end   = template_mesh_end
-    psc[unsafe_offset=0].film_w           = s[unsafe_offset=0].film_w
-    psc[unsafe_offset=0].film_h           = s[unsafe_offset=0].film_h
-    psc[unsafe_offset=0].crop_x0          = s[unsafe_offset=0].crop_x0
-    psc[unsafe_offset=0].crop_x1          = s[unsafe_offset=0].crop_x1
-    psc[unsafe_offset=0].crop_y0          = s[unsafe_offset=0].crop_y0
-    psc[unsafe_offset=0].crop_y1          = s[unsafe_offset=0].crop_y1
-    psc[unsafe_offset=0].camera_fov       = s[unsafe_offset=0].camera_fov
-    psc[unsafe_offset=0].camera_lens_radius    = s[unsafe_offset=0].lens_radius
-    psc[unsafe_offset=0].camera_focal_distance = s[unsafe_offset=0].focal_distance
-    psc[unsafe_offset=0].camera_medium         = s[unsafe_offset=0].camera_medium
+    psc[unsafe_offset=0].frame = FilmFrame(
+        s[unsafe_offset=0].film_w, s[unsafe_offset=0].film_h,
+        s[unsafe_offset=0].crop_x0, s[unsafe_offset=0].crop_x1, s[unsafe_offset=0].crop_y0, s[unsafe_offset=0].crop_y1)
+    psc[unsafe_offset=0].optics = CameraOptics(
+        s[unsafe_offset=0].camera_fov, s[unsafe_offset=0].lens_radius, s[unsafe_offset=0].focal_distance,
+        s[unsafe_offset=0].camera_medium)
     psc[unsafe_offset=0].film_iso         = s[unsafe_offset=0].film_iso
     psc[unsafe_offset=0].film_exposuretime = s[unsafe_offset=0].film_exposuretime
     var film_wb = _film_white_balance_matrix(s[unsafe_offset=0].film_whitebalance)
@@ -4050,14 +3998,9 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
     psc[unsafe_offset=0].film_wb          = film_wb
     psc[unsafe_offset=0].film_max_comp    = s[unsafe_offset=0].film_max_comp
     psc[unsafe_offset=0].film_filename    = fname
-    psc[unsafe_offset=0].filter_sigma     = s[unsafe_offset=0].filter_sigma
-    psc[unsafe_offset=0].filter_support_x = s[unsafe_offset=0].filter_support_x
-    psc[unsafe_offset=0].filter_support_y = s[unsafe_offset=0].filter_support_y
-    psc[unsafe_offset=0].filter_type      = s[unsafe_offset=0].filter_type
-    psc[unsafe_offset=0].filter_norm_x    = norm_x
-    psc[unsafe_offset=0].filter_norm_y    = norm_y
-    psc[unsafe_offset=0].filter_weight    = fweight
-    psc[unsafe_offset=0].camera_fov       = s[unsafe_offset=0].camera_fov
+    psc[unsafe_offset=0].filter = PixelFilter(
+        s[unsafe_offset=0].filter_sigma, s[unsafe_offset=0].filter_support_x, s[unsafe_offset=0].filter_support_y,
+        norm_x, norm_y, fweight, s[unsafe_offset=0].filter_type)
     psc[unsafe_offset=0].samples_per_pixel = spp
     psc[unsafe_offset=0].log2_spp         = log2_spp
     psc[unsafe_offset=0].n_base4_digits   = n_base4
@@ -4593,37 +4536,6 @@ comptime _LIGHT_PICK_UNIFORM_SHARE = Float32(0.5)
 
 # ── Exported API ──────────────────────────────────────────────────────────────
 
-def resize_film(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin],
-               res: Resolution):
-    var new_w = Int32(res.width)
-    var new_h = Int32(res.height)
-    psc[unsafe_offset=0].film_w = new_w
-    psc[unsafe_offset=0].film_h = new_h
-
-    var frame = Float32(new_w) / Float32(new_h)
-    var smin_x: Float32; var smax_x: Float32
-    var smin_y: Float32; var smax_y: Float32
-    if frame >= Float32(1):
-        smin_x = -frame; smax_x = frame; smin_y = Float32(-1); smax_y = Float32(1)
-    else:
-        smin_x = Float32(-1); smax_x = Float32(1)
-        smin_y = -Float32(1)/frame; smax_y = Float32(1)/frame
-
-    var str_mat = unsafe_alloc[Float32](16)
-    make_screen_to_raster(new_w, new_h, smin_x, smax_x, smin_y, smax_y, str_mat)
-    var rts = unsafe_alloc[Float32](16)
-    _ = matrix_invert(str_mat, rts)
-    var cts = unsafe_alloc[Float32](16)
-    make_perspective_matrix(psc[unsafe_offset=0].camera_fov, Float32(0.01), cts)
-    var cts_inv = unsafe_alloc[Float32](16)
-    _ = matrix_invert(cts, cts_inv)
-    if Int(psc[unsafe_offset=0].raster_to_camera) > 1:
-        psc[unsafe_offset=0].raster_to_camera.unsafe_free()
-    var r2c = unsafe_alloc[Float32](16)
-    matrix_multiply(cts_inv, rts, r2c)
-    psc[unsafe_offset=0].raster_to_camera = r2c
-    cts.unsafe_free(); str_mat.unsafe_free(); rts.unsafe_free(); cts_inv.unsafe_free()
-
 def mojo_parse_scene(path: Pointer[UInt8, MutUntrackedOrigin],
                      verbose: Bool = False,
                      plys: Pointer[PlyPrefetch, MutUntrackedOrigin] = Pointer[PlyPrefetch, MutUntrackedOrigin].unsafe_dangling(),
@@ -4730,10 +4642,7 @@ def mojo_parsed_free(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]):
     if psc[unsafe_offset=0].prim_count_cpu > 0 and Int(psc[unsafe_offset=0].prim_ids_cpu) != Int(psc[unsafe_offset=0].prim_ids):
         psc[unsafe_offset=0].prim_ids_cpu.unsafe_free()
     free_bvh4(psc[unsafe_offset=0].bvh4)
-    if Int(psc[unsafe_offset=0].raster_to_camera) > 4:
-        psc[unsafe_offset=0].raster_to_camera.unsafe_free()
-    if Int(psc[unsafe_offset=0].camera_to_world) > 4:
-        psc[unsafe_offset=0].camera_to_world.unsafe_free()
+    psc[unsafe_offset=0].matrices.free()
     if Int(psc[unsafe_offset=0].film_filename) > 1:
         psc[unsafe_offset=0].film_filename.unsafe_free()
     if _is_real_ptr(psc[unsafe_offset=0].tex_prefetch):
@@ -4860,7 +4769,8 @@ def mojo_apply_overrides(
             tmp >>= 1
             log2_spp += 1
         var log4_spp = (log2_spp + Int32(1)) / Int32(2)
-        var dim = max(psc[unsafe_offset=0].film_w, psc[unsafe_offset=0].film_h)
+        var res = psc[unsafe_offset=0].resolution()
+        var dim = max(Int32(res.width), Int32(res.height))
         var log2_dim = Int32(0)
         var tmp_dim = dim
         while tmp_dim > Int32(1):
@@ -4871,27 +4781,7 @@ def mojo_apply_overrides(
         psc[unsafe_offset=0].n_base4_digits    = log2_dim + log4_spp
 
     if w_override > Int32(0) and h_override > Int32(0):
-        psc[unsafe_offset=0].film_w = w_override
-        psc[unsafe_offset=0].film_h = h_override
-        var cts = unsafe_alloc[Float32](16)
-        make_perspective_matrix(psc[unsafe_offset=0].camera_fov, Float32(0.01), cts)
-        var frame = Float32(w_override) / Float32(h_override)
-        var smin_x: Float32; var smax_x: Float32
-        var smin_y: Float32; var smax_y: Float32
-        if frame >= Float32(1):
-            smin_x = -frame; smax_x = frame; smin_y = Float32(-1); smax_y = Float32(1)
-        else:
-            smin_x = Float32(-1); smax_x = Float32(1)
-            smin_y = -Float32(1)/frame; smax_y = Float32(1)/frame
-        var str_mat = unsafe_alloc[Float32](16)
-        make_screen_to_raster(w_override, h_override,
-                              smin_x, smax_x, smin_y, smax_y, str_mat)
-        var rts = unsafe_alloc[Float32](16)
-        _ = matrix_invert(str_mat, rts)
-        var cts_inv = unsafe_alloc[Float32](16)
-        _ = matrix_invert(cts, cts_inv)
-        matrix_multiply(cts_inv, rts, psc[unsafe_offset=0].raster_to_camera)
-        cts.unsafe_free(); str_mat.unsafe_free(); rts.unsafe_free(); cts_inv.unsafe_free()
+        psc[unsafe_offset=0].set_resolution(Resolution(w_override, h_override))
 
         var log2_spp = psc[unsafe_offset=0].log2_spp
         var log4_spp = (log2_spp + Int32(1)) / Int32(2)

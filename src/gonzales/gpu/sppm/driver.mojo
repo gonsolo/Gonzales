@@ -12,7 +12,6 @@ from gonzales.scene.appearance.materials import LobeKind
 from gonzales.scene.shapes.primitives import Intersection
 from gonzales.scene.appearance.media import Medium, SSS_WALK_ROUNDS, Grid, NvdbGrid
 from gonzales.scene.accel.bvh import SceneView
-from gonzales.core.sampling import film_filter_of
 from gonzales.scene.appearance.footprint import camera_footprint
 from gonzales.scene.description.pbrt_parser import ParsedScene_Mojo
 from gonzales.integrators.sppm.sppm import SPPMPixel, SPPMPhoton, _vp_samples_for, _VP_SAMPLES, _photon_depth_cap, _ALPHA
@@ -91,7 +90,7 @@ def sppm_render_gpu(
     var fw = res.width
     var fh = res.height
     var n_pix = res.pixel_count()
-    var iso_scale = psc[unsafe_offset=0].film_iso / Float32(100)
+    var iso_scale = psc[unsafe_offset=0].iso_scale()
 
     print("SPPM (GPU): " + String(fw) + "x" + String(fh)
           + " " + String(n_passes) + " passes x "
@@ -143,13 +142,13 @@ def sppm_render_gpu(
             var r2c_buf = handle[].ctx.enqueue_create_buffer[DType.uint8](16 * size_of[Float32]())
             with r2c_buf.map_to_host() as host_buf:
                 var dst = host_buf.unsafe_ptr()
-                var src = psc[unsafe_offset=0].raster_to_camera.unsafe_bitcast[UInt8]()
+                var src = psc[unsafe_offset=0].camera().raster_data().unsafe_bitcast[UInt8]()
                 for i in range(16 * size_of[Float32]()):
                     dst[unsafe_offset=i] = src[unsafe_offset=i]
             var c2w_buf = handle[].ctx.enqueue_create_buffer[DType.uint8](16 * size_of[Float32]())
             with c2w_buf.map_to_host() as host_buf:
                 var dst = host_buf.unsafe_ptr()
-                var src = psc[unsafe_offset=0].camera_to_world.unsafe_bitcast[UInt8]()
+                var src = psc[unsafe_offset=0].camera().pose_data().unsafe_bitcast[UInt8]()
                 for i in range(16 * size_of[Float32]()):
                     dst[unsafe_offset=i] = src[unsafe_offset=i]
 
@@ -208,14 +207,13 @@ def sppm_render_gpu(
                     inter_cam_ptr,
                     Int64(n_pix),
                     Int64(vp_samples),
-                    psc[unsafe_offset=0].film_w,
+                    Int32(res.width),
                     r2c_ptr,
                     c2w_ptr,
                     init_r2,
                     cam_seed,
                     Int64(psc[unsafe_offset=0].max_depth),
-                    film_filter_of(psc[unsafe_offset=0].filter_type, psc[unsafe_offset=0].filter_sigma,
-                                   psc[unsafe_offset=0].filter_support_x, psc[unsafe_offset=0].filter_support_y),
+                    psc[unsafe_offset=0].filter.film_filter(),
                     gsd,
                     Int32(1) if jb else Int32(0),
                     grid_dim=grid_vps,
@@ -240,11 +238,10 @@ def sppm_render_gpu(
                 var pass_seed = psc[unsafe_offset=0].rng_seed ^ UInt64(pass_idx * 2654435761 + 1)
                 if retrace:
                     handle[].ctx.enqueue_function[sppm_retrace_vp_gpu](
-                        vps_ptr, inter_cam_ptr, Int64(n_pix), psc[unsafe_offset=0].film_w,
+                        vps_ptr, inter_cam_ptr, Int64(n_pix), Int32(res.width),
                         r2c_ptr, c2w_ptr, init_r2, cam_seed ^ UInt64(pass_idx * 0x94D049BB133111EB + 5),
                         Int64(psc[unsafe_offset=0].max_depth),
-                        film_filter_of(psc[unsafe_offset=0].filter_type, psc[unsafe_offset=0].filter_sigma,
-                                       psc[unsafe_offset=0].filter_support_x, psc[unsafe_offset=0].filter_support_y),
+                        psc[unsafe_offset=0].filter.film_filter(),
                         Int64(pass_idx), gsd, Int32(1) if jb else Int32(0),
                         grid_dim=grid_vps, block_dim=block_size)
                 var grid_emit = ceildiv(max(n_photons_per_pass, 1), block_size)

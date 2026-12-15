@@ -1669,9 +1669,9 @@ def gpu_upload_scene(
                     print("Warning: GONZALES_CLAMP_INDIRECT is no number:", clamp_env)
             ctx.enqueue_memset(r_shade_ctx_buf, UInt8(0))     # no Intel scene until the driver writes its context
             var r_filter_lut_buf = dev_buf(ctx, 2 * FILTER_LUT_N * 4)
-            if s.filter_type == Int32(0):
+            if s.filter.type == Int32(0):
                 var lut_host = unsafe_alloc[Float32](2 * FILTER_LUT_N)
-                fill_filter_lut(lut_host, s.filter_sigma, s.filter_support_x, s.filter_support_y)
+                fill_filter_lut(lut_host, s.filter.sigma, s.filter.support_x, s.filter.support_y)
                 ctx.enqueue_copy(r_filter_lut_buf, lut_host.unsafe_bitcast[UInt8]())
                 ctx.synchronize()
                 lut_host.unsafe_free()
@@ -1687,8 +1687,8 @@ def gpu_upload_scene(
             var sobol_gpu_buf = _gpu_upload_array[UInt32](ctx, sobol_matrices, N_SOBOL_GPU_WORDS)
 
             # raster_to_camera and camera_to_world (16 floats each)
-            var r2c_gpu_buf = _gpu_upload_array[Float32](ctx, s.raster_to_camera, 16)
-            var c2w_gpu_buf = _gpu_upload_array[Float32](ctx, s.camera_to_world, 16)
+            var r2c_gpu_buf = _gpu_upload_array[Float32](ctx, s.camera().raster_data(), 16)
+            var c2w_gpu_buf = _gpu_upload_array[Float32](ctx, s.camera().pose_data(), 16)
             var spectral = SpectralBuffers.upload(ctx, spectral_coeffs, spectral_res,
                 spectral_cie_x, spectral_cie_y, spectral_cie_z, spectral_d65)
 
@@ -1778,8 +1778,8 @@ def gpu_upload_scene(
                 sobol_buf=sobol_gpu_buf^,
                 r2c_buf=r2c_gpu_buf^,
                 c2w_buf=c2w_gpu_buf^,
-                filter=FilterParams(s.filter_sigma, s.filter_support_x, s.filter_support_y,
-                                    s.filter_norm_x, s.filter_norm_y, s.filter_type),
+                filter=FilterParams(s.filter.sigma, s.filter.support_x, s.filter.support_y,
+                                    s.filter.norm_x, s.filter.norm_y, s.filter.type),
                 lens=s.camera_lens(),
                 filter_glossy=Float32(0),
                 clamp=SIMD[DType.float32, 2](0, clamp_indirect),
@@ -1787,7 +1787,7 @@ def gpu_upload_scene(
                 curve_root=s.curve_root,
                 curve_bvh=CurveBvh.none(),
                 curve_bvh_bufs=List[DeviceBuffer[DType.uint8]](),
-                film=Resolution(s.film_w, s.film_h),
+                film=s.resolution(),
                 spectral=spectral^,
             ))
 
