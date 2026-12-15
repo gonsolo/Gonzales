@@ -7,8 +7,8 @@ from gonzales.core.spectrum import SampledWavelengths, sample_wavelengths
 # ── Multiple-importance sampling ───────────────────────────────────────────────
 # See: docs/04_sampling.md — Multiple Importance Sampling
 
-@always_inline
 # <<listing: power_heuristic>>
+@always_inline
 def power_heuristic(pdf_f: Float32, pdf_g: Float32) -> Float32:
     """Balance heuristic with β=2 (Veach 1997).
     Combines two sampling strategies f and g into a single weight:
@@ -21,13 +21,13 @@ def power_heuristic(pdf_f: Float32, pdf_g: Float32) -> Float32:
     if denom <= Float32(0.0):
         return Float32(0.0)
     return f2 / denom
+# <</listing>>
 
 # ── Directional sampling ───────────────────────────────────────────────────────
 # See: docs/04_sampling.md — Directional Distributions
-# <</listing>>
 
-@always_inline
 # <<listing: sample_cosine_hemisphere>>
+@always_inline
 def sample_cosine_hemisphere(u1: Float32, u2: Float32) -> Vec3f:
     """Cosine-weighted hemisphere sampling via Malley's method.
     Maps uniform (u1,u2) ∈ [0,1)² to a direction proportional to cos θ.
@@ -41,8 +41,8 @@ def sample_cosine_hemisphere(u1: Float32, u2: Float32) -> Vec3f:
     var y     = r * sphi
     var z_sq  = Float32(1.0) - u1
     var z     = sqrt(z_sq if z_sq > Float32(0.0) else Float32(0.0))
-# <</listing>>
     return Vec3f(x, y, z)
+# <</listing>>
 
 @always_inline
 def sample_cosine_hemisphere_world(
@@ -73,8 +73,8 @@ def sample_cosine_hemisphere_world(
         dir = dir * (Float32(1.0) / sqrt(dlen))
     return Tuple[Vec3f, Float32](dir, pdf)
 
-@always_inline
 # <<listing: sample_ggx_vndf>>
+@always_inline
 def sample_ggx_vndf(
     wo_local: Vec3f,           # outgoing direction in the stretched frame
     alpha_x: Float32,          # GGX roughness along tangent

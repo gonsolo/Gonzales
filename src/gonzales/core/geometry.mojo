@@ -52,8 +52,8 @@ comptime TERMINAL_SEGMENT_GRACE_ROUNDS = 1
 # Matches pbrt-v4 naming convention.
 # See: docs/01_geometry.md
 
-@fieldwise_init
 # <<listing: Point3f>>
+@fieldwise_init
 struct Point3f(TrivialRegisterPassable, Writable):
     """An affine point in 3D space (position, not a direction)."""
     var x: Float32
@@ -95,11 +95,11 @@ struct Point3f(TrivialRegisterPassable, Writable):
             self.y = v
         else:
             self.z = v
-
-@fieldwise_init
 # <</listing>>
-struct Vec3f(TrivialRegisterPassable, Writable):
+
 # <<listing: Vec3f>>
+@fieldwise_init
+struct Vec3f(TrivialRegisterPassable, Writable):
     """A free vector in 3D space (direction, displacement, or surface normal)."""
     var x: Float32
     var y: Float32
@@ -199,6 +199,7 @@ struct Vec3f(TrivialRegisterPassable, Writable):
     def __mul__(self, b: Vec3f) -> Vec3f:
         """Elementwise (Hadamard) product -- matches SIMD[f32,3]'s own `*`."""
         return Vec3f(self.x * b.x, self.y * b.y, self.z * b.z)
+# <</listing>>
 
 @always_inline
 def vec3f(s: Vec3f) -> Vec3f:
@@ -220,7 +221,6 @@ def store_vec3[O: Origin[mut=True]](dst: Pointer[Float32, O], slot: Int, v: Vec3
     dst[unsafe_offset=slot*3+1] = v[1]
     dst[unsafe_offset=slot*3+2] = v[2]
 
-# <</listing>>
 
 @fieldwise_init
 struct Point2f(TrivialRegisterPassable):
@@ -284,10 +284,10 @@ struct Bounds3f(TrivialRegisterPassable):
 # upsampler -- RGB(a,a,a) does not come back as `a` in every lane.
 # See: docs/02_spectra_and_color.md, "A coefficient is not a color"
 
+# <<listing: RGB>>
 @fieldwise_init
 struct RGB(TrivialRegisterPassable):
     """Linear-light RGB colour value. All arithmetic is in scene-linear space."""
-# <<listing: RGB>>
     var r: Float32
     var g: Float32
     var b: Float32
@@ -372,17 +372,17 @@ struct RGB(TrivialRegisterPassable):
     @always_inline
     def clamp(self, lo: Float32, hi: Float32) -> RGB:
         """Per-channel clamp — useful for tonemapping guard values."""
-# <</listing>>
         return RGB(
             max(lo, min(hi, self.r)),
             max(lo, min(hi, self.g)),
             max(lo, min(hi, self.b)),
         )
+# <</listing>>
 
 
+# <<listing: Frame>>
 @fieldwise_init
 struct Frame(TrivialRegisterPassable):
-# <<listing: Frame>>
     """Orthonormal shading frame. z = shading normal (hemisphere up).
     x = tangent, y = bitangent.
     See: docs/05_reflection_models.md
@@ -413,18 +413,18 @@ struct Frame(TrivialRegisterPassable):
     def to_world(self, v: Vec3f) -> Vec3f:
         """Reconstruct a world-space vector from local-frame coordinates."""
         return self.x * v.x + self.y * v.y + self.z * v.z
+# <</listing>>
 
 # ── Geometry helpers ───────────────────────────────────────────────────────────
 # See: docs/01_geometry.md
-# <</listing>>
 
+# <<listing: safe_sqrt>>
 @always_inline
 def safe_sqrt(x: Float32) -> Float32:
-# <<listing: safe_sqrt>>
     """sqrt(max(x, 0)) — avoids NaN from small negative values due to rounding."""
     return sqrt(x if x > Float32(0.0) else Float32(0.0))
-
 # <</listing>>
+
 
 @always_inline
 def fast_recip(x: Float32) -> Float32:
@@ -452,8 +452,8 @@ def fast_div(a: Float32, b: Float32) -> Float32:
     else:
         return a / b
 
-@always_inline
 # <<listing: reflect>>
+@always_inline
 def reflect(wo: Vec3f, n: Vec3f) -> Vec3f:
     """Specular reflection of wo about surface normal n.
     Equation: wi = 2(wo·n)n − wo.
@@ -461,11 +461,11 @@ def reflect(wo: Vec3f, n: Vec3f) -> Vec3f:
     See: docs/05_reflection_models.md — Specular Reflection.
     """
     return n * (Float32(2.0) * wo.dot(n)) - wo
-
-@always_inline
 # <</listing>>
-def refract(wi: Vec3f, n: Vec3f, eta: Float32) -> Tuple[Bool, Vec3f]:
+
 # <<listing: refract>>
+@always_inline
+def refract(wi: Vec3f, n: Vec3f, eta: Float32) -> Tuple[Bool, Vec3f]:
     """Snell's law refraction. eta = η_i / η_t.
     Returns (True, wt) on success, (False, _) on total internal reflection.
     See: docs/05_reflection_models.md — Specular Transmission.
@@ -477,8 +477,8 @@ def refract(wi: Vec3f, n: Vec3f, eta: Float32) -> Tuple[Bool, Vec3f]:
         return (False, Vec3f(0.0, 0.0, 0.0))   # total internal reflection
     var cos_theta_t = safe_sqrt(Float32(1.0) - sin2_theta_t)
     var wt = wi * (-eta) + n * (eta * cos_theta_i - cos_theta_t)
-# <</listing>>
     return (True, wt)
+# <</listing>>
 @always_inline
 def fast_sincos(phi: Float32) -> Tuple[Float32, Float32]:
     """(sin phi, cos phi). On the CPU: turns-based octant reduction + Taylor
@@ -581,10 +581,10 @@ def face_toward(n: Vec3f, w: Vec3f) -> Vec3f:
     return n
 
 
+# <<listing: Ray>>
 @fieldwise_init
 struct Ray(TrivialRegisterPassable):
     """A ray: a world-space origin point and a unit direction vector."""
     var origin: Point3f
-# <<listing: Ray>>
     var direction: Vec3f
 # <</listing>>

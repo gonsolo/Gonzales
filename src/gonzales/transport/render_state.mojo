@@ -67,9 +67,9 @@ struct SssWalk(TrivialRegisterPassable):
                        Vec3f(Float32(0)), Vec3f(Float32(0)), Float32(-1), Float32(1), Float32(1), Float32(1), Float32(0), Float32(0), Float32(0),
                        Float32(1))
 
+# <<listing: PathState>>
 @fieldwise_init
 struct PathState(TrivialRegisterPassable):
-# <<listing: PathState>>
     var ray: Ray
     # Path TRANSPORT is spectral: these carry radiance/weight at this path's
     # own 4 hero wavelengths, and RGB appears only at the boundaries (light
