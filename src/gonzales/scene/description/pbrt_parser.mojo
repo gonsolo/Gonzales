@@ -417,6 +417,9 @@ def _psc_handle_camera(handle: Pointer[PbrtScanner, MutUntrackedOrigin],
                       s: Pointer[SceneParseState, MutUntrackedOrigin]):
     var sbuf = unsafe_alloc[UInt8](64)
     _ = scanner_parse_quoted_string(handle, sbuf, 64)
+    if not _psc_streq(sbuf, "perspective"):
+        warn_unsupported("camera type", String(unsafe_from_utf8_ptr=sbuf.as_imm()),
+                         "renders through a perspective camera, so the framing and projection are wrong", "perspective")
     sbuf.unsafe_free()
     # Copy current CTM into cam2w_raw
     for i in range(16): s[unsafe_offset=0].cam2w_raw[i] = s[unsafe_offset=0].ctm[i]
