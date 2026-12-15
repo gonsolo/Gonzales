@@ -1,22 +1,20 @@
 # Introduction
 
-Gonzales is a physically based renderer written in Mojo. It implements
-a path tracer capable of rendering production-quality scenes — including
-Disney's Moana Island — with both CPU and GPU execution via Mojo's unified
-compute model.
+Gonzales is a physically based spectral renderer written in Mojo. It
+implements path tracing, SPPM, BDPT and VCM on the CPU and on NVIDIA and
+Intel GPUs, and renders scenes as large as Disney's Moana Island.
 
 ## Why Mojo?
 
 Most renderers are written in C++. Mojo offers an alternative with Python-like
-syntax, zero-cost abstractions, and first-class GPU support. The same kernel
-code targets CPU SIMD and GPU warps without separate codepaths — Mojo's
-`@parameter if has_accelerator()` compile-time dispatch selects the right
-backend at build time. This is what allows gonzales to run identical path
-tracing logic on both CPU and NVIDIA GPU from a single ~7,800-line codebase.
+syntax, zero-cost abstractions, and first-class GPU support. CPU and GPU are
+written in the same language and share materials, lights and sampling code;
+`comptime if has_accelerator()` leaves the GPU parts out of a build that has
+no GPU. The whole renderer is about 75,000 lines of Mojo.
 
 On the CPU side, `std.algorithm.parallelize` distributes tiles across all
-logical cores. On the GPU side, Mojo's `DeviceContext` and `@gpu` functions
-drive wavefront path tracing with no CUDA boilerplate.
+logical cores. On the GPU side, Mojo's `DeviceContext` launches ordinary Mojo
+functions as wavefront kernels on NVIDIA and Intel GPUs, without CUDA or SYCL.
 
 ## Architecture
 
