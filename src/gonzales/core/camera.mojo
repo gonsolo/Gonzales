@@ -232,7 +232,7 @@ struct Camera(TrivialRegisterPassable):
 
     @always_inline
     def reproject(self, world: Vec3f) -> Tuple[Bool, Float32, Float32, Float32]:
-        """The temporal filter's projection, without inverses (c2w transposed): (ok, pixel x, pixel y, distance);
+        """The temporal filter's projection, without stored inverses (inverts the 3x3 of c2w): (ok, pixel x, pixel y, distance);
         pixel centres are at integers."""
         var c2w = self._c2w
         var r2c = self._r2c
@@ -240,9 +240,12 @@ struct Camera(TrivialRegisterPassable):
         var wy = world.y - c2w[unsafe_offset=13]
         var wz = world.z - c2w[unsafe_offset=14]
         var dist = sqrt(wx*wx + wy*wy + wz*wz)
-        var P = Vec3f(wx*c2w[unsafe_offset=0] + wy*c2w[unsafe_offset=1] + wz*c2w[unsafe_offset=2],
-                      wx*c2w[unsafe_offset=4] + wy*c2w[unsafe_offset=5] + wz*c2w[unsafe_offset=6],
-                      wx*c2w[unsafe_offset=8] + wy*c2w[unsafe_offset=9] + wz*c2w[unsafe_offset=10])
+        var w = Vec3f(wx, wy, wz)
+        var a = Vec3f(c2w[unsafe_offset=0], c2w[unsafe_offset=1], c2w[unsafe_offset=2])
+        var b = Vec3f(c2w[unsafe_offset=4], c2w[unsafe_offset=5], c2w[unsafe_offset=6])
+        var c = Vec3f(c2w[unsafe_offset=8], c2w[unsafe_offset=9], c2w[unsafe_offset=10])
+        var idet = Float32(1) / dot(a, cross(b, c))   # inverse of the 3x3 part, also with scale or shear
+        var P = Vec3f(dot(cross(b, c), w) * idet, dot(cross(c, a), w) * idet, dot(cross(a, b), w) * idet)
         if P.z <= Float32(0):
             return (False, Float32(0), Float32(0), dist)
         # Raster -> camera is linear in (x, y, 1) up to a positive scale; invert it for P.
