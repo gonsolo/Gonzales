@@ -1149,12 +1149,12 @@ def _hair_sample_dir(
     var u_th = pcg.next_float()
     var u_phi_v = pcg.next_float()
     var u3 = pcg.next_float()
-    return _hair_sample_dir_u(hc, u_lobe, u_th, u_phi_v, u3)
+    return _hair_sample_dir_u(hc, u_lobe, Point2f(u_th, u_phi_v), u3)
 
 
 def _hair_sample_dir_u(
     hc: HairLobeConstants,
-    u_lobe: Float32, u_th_in: Float32, u_phi_v: Float32, u3_in: Float32,
+    u_lobe: Float32, u: Point2f, u3_in: Float32,
 ) -> Tuple[Vec3f, RGB, Float32, Float32]:
     """_hair_sample_dir with its four random numbers passed in, in the same
     order (lobe, theta, phi_v, logistic phi), so bxdf.mojo's lobe_sample can
@@ -1180,11 +1180,11 @@ def _hair_sample_dir_u(
         sin_tp_o_s = hc.sin_theta_o; cos_tp_o_s = hc.cos_theta_o
         uniform_phi_s = True
 
-    var u_th = max(u_th_in, Float32(1e-6))
+    var u_th = max(u.x, Float32(1e-6))
     var cos_th = Float32(1.0) + vm_p * log(u_th + (Float32(1.0) - u_th) * e2vm_p)
     cos_th = max(Float32(-1.0), min(Float32(1.0), cos_th))
     var sin_th = safe_sqrt(Float32(1.0) - cos_th * cos_th)
-    var cos_phi_v = cos(TWO_PI * u_phi_v)
+    var cos_phi_v = cos(TWO_PI * u.y)
     var sin_ti_s = max(Float32(-1.0), min(Float32(1.0), -cos_th * sin_tp_o_s + sin_th * cos_phi_v * cos_tp_o_s))
     var cos_ti_s = safe_sqrt(Float32(1.0) - sin_ti_s * sin_ti_s)
     cos_ti_s = max(cos_ti_s, Float32(1e-5))

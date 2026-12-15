@@ -88,7 +88,7 @@ def _check_density(name: String, c: BSDF, tab: LobeTables, n: Int, rev_tol: Floa
     var sampled_nd = Float64(0)
     var worst_rev = Float64(0)
     for _ in range(n):
-        var s = c.sample(rng.next_float(), rng.next_float(), rng.next_float(), rng.next_float(), tab_h, wl)
+        var s = c.sample(rng.next_float(), rng.next_2d(), rng.next_float(), tab_h, wl)
         if s.valid and not s.is_delta:
             sampled_nd += 1.0
             hist[_bin(s.wi[2])] += 1.0

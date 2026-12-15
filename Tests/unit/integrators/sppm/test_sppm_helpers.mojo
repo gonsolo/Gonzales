@@ -8,7 +8,7 @@ from std.math import abs, sqrt, log, exp
 from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, assert_false, TestSuite
 from gonzales.scene.shapes.motion import MotionTable
-from gonzales.core.geometry import RGB, Vec3f, dot, cross, reflect
+from gonzales.core.geometry import RGB, Vec3f, dot, cross, reflect, Point2f
 from gonzales.scene.shapes.primitives import PrimId, Intersection, TriangleMesh, encode_normal
 from gonzales.scene.appearance.media import Medium, sample_homogeneous_free_flight
 from gonzales.scene.appearance.lights import AreaLight
@@ -73,7 +73,7 @@ def test_cosine_hemisphere_sample_cos_theta_matches_sqrt_one_minus_u1() raises:
         Vec3f(0.267261, 0.534522, 0.801784),  # normalize(1,2,3)
     ]:
         for u1 in [Float32(0.0), Float32(0.3), Float32(0.7), Float32(0.999)]:
-            var d = _cosine_hemisphere_sample(n, u1, Float32(0.42))
+            var d = _cosine_hemisphere_sample(n, Point2f(u1, Float32(0.42)))
             var cos_theta = dot(d, n)
             assert_true(_close(cos_theta, sqrt(Float32(1.0) - u1)))
 
@@ -83,21 +83,21 @@ def test_cosine_hemisphere_sample_u1_zero_returns_the_normal_itself() raises:
     in-plane component)."""
     var n = Vec3f(0.0, 1.0, 0.0)
     for u2 in [Float32(0.0), Float32(0.37), Float32(0.9)]:
-        var d = _cosine_hemisphere_sample(n, Float32(0.0), u2)
+        var d = _cosine_hemisphere_sample(n, Point2f(Float32(0.0), u2))
         assert_true(_simd_close(d, n))
 
 def test_cosine_hemisphere_sample_is_always_unit_length() raises:
     var n = Vec3f(0.0, 0.0, 1.0)
     for u1 in [Float32(0.01), Float32(0.5), Float32(0.99)]:
         for u2 in [Float32(0.05), Float32(0.5), Float32(0.95)]:
-            var d = _cosine_hemisphere_sample(n, u1, u2)
+            var d = _cosine_hemisphere_sample(n, Point2f(u1, u2))
             assert_true(_close(_simd_len(d), Float32(1.0)))
 
 def test_cosine_hemisphere_sample_stays_in_hemisphere() raises:
     var n = Vec3f(0.0, 0.0, 1.0)
     for u1 in [Float32(0.0), Float32(0.2), Float32(0.6), Float32(0.999)]:
         for u2 in [Float32(0.1), Float32(0.5), Float32(0.9)]:
-            var d = _cosine_hemisphere_sample(n, u1, u2)
+            var d = _cosine_hemisphere_sample(n, Point2f(u1, u2))
             assert_true(dot(d, n) >= Float32(0.0))
 
 # ── sample_homogeneous_free_flight ───────────────────────────────────────────

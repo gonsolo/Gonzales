@@ -1,6 +1,6 @@
 from std.math import abs, sqrt
 from std.testing import assert_true, assert_false, TestSuite
-from gonzales.core.geometry import RGB, Vec3f, reflect, INV_PI
+from gonzales.core.geometry import RGB, Vec3f, reflect, INV_PI, Point2f
 from gonzales.transport.bxdf import (
     GeomContext, Material, BxDFFlags,
     bxdf_sample_conductor, bxdf_sample_dielectric, bxdf_sample_thin_dielectric,
@@ -48,7 +48,7 @@ def test_conductor_mirror_obeys_reflection_law() raises:
     var wo = Vec3f(1.0, 0.0, 1.0).normalize().to_simd()
     var gc = _make_gc(NORMAL_Z(), wo, TANGENT_X(), BITANGENT_Y())
     var mat = _make_material(RGB(Float32(0.9)), Float32(0.0), Float32(0.0))
-    var bs = bxdf_sample_conductor(gc, mat, Float32(0.5), Float32(0.5))
+    var bs = bxdf_sample_conductor(gc, mat, Point2f(0.5))
 
     var expected = reflect(Vec3f(wo[0], wo[1], wo[2]), Vec3f(0.0, 0.0, 1.0)).to_simd()
     assert_true(_simd_close(bs.wi, expected))
@@ -62,7 +62,7 @@ def test_conductor_mirror_fresnel_matches_schlick() raises:
     var gc = _make_gc(NORMAL_Z(), wo, TANGENT_X(), BITANGENT_Y())
     var albedo = RGB(Float32(0.5), Float32(0.7), Float32(0.9))
     var mat = _make_material(albedo, Float32(0.0), Float32(0.0))
-    var bs = bxdf_sample_conductor(gc, mat, Float32(0.5), Float32(0.5))
+    var bs = bxdf_sample_conductor(gc, mat, Point2f(0.5))
 
     var cos_i = wo[2]  # dot(wo, normal) with normal=(0,0,1)
     var one_m = Float32(1.0) - cos_i
@@ -76,7 +76,7 @@ def test_conductor_rough_sample_is_unit_and_valid() raises:
     staying on the same side of the normal as a reflection."""
     var gc = _make_gc(NORMAL_Z(), NORMAL_Z(), TANGENT_X(), BITANGENT_Y())
     var mat = _make_material(RGB(Float32(0.8)), Float32(0.3), Float32(0.3))
-    var bs = bxdf_sample_conductor(gc, mat, Float32(0.37), Float32(0.61))
+    var bs = bxdf_sample_conductor(gc, mat, Point2f(Float32(0.37), Float32(0.61)))
     assert_true(_close(_simd_len(bs.wi), Float32(1.0)))
     if Int(bs.is_valid) == 1:
         assert_true(bs.wi[2] > Float32(0.0))
@@ -203,14 +203,14 @@ def test_diffuse_pdf_matches_cosine_law() raises:
     evaluated at the actual sampled direction's angle to the normal —
     they're coupled by construction and must never drift apart."""
     var gc = _make_gc(NORMAL_Z(), NORMAL_Z(), TANGENT_X(), BITANGENT_Y())
-    var bs = bxdf_sample_diffuse(gc, RGB(Float32(0.5)), Float32(0.3), Float32(0.6))
+    var bs = bxdf_sample_diffuse(gc, RGB(Float32(0.5)), Point2f(Float32(0.3), Float32(0.6)))
     var cos_wi = bs.wi[2]  # dot(wi, normal) with normal=(0,0,1)
     assert_true(_close(bs.pdf, bxdf_pdf_diffuse(cos_wi)))
 
 def test_diffuse_f_is_albedo_over_pi_independent_of_direction() raises:
     var gc = _make_gc(NORMAL_Z(), NORMAL_Z(), TANGENT_X(), BITANGENT_Y())
     var alb = RGB(Float32(0.2), Float32(0.4), Float32(0.6))
-    var bs = bxdf_sample_diffuse(gc, alb, Float32(0.1), Float32(0.9))
+    var bs = bxdf_sample_diffuse(gc, alb, Point2f(Float32(0.1), Float32(0.9)))
     assert_true(_close(bs.f.r, alb.r * INV_PI))
     assert_true(_close(bs.f.g, alb.g * INV_PI))
     assert_true(_close(bs.f.b, alb.b * INV_PI))
@@ -219,7 +219,7 @@ def test_diffuse_f_is_albedo_over_pi_independent_of_direction() raises:
 
 def test_diffuse_transmit_degenerate_when_both_lobes_black() raises:
     var (bs, _, _, _, _) = bxdf_sample_diffuse_transmit(
-        NORMAL_Z(), RGB(Float32(0.0)), RGB(Float32(0.0)), Float32(0.5), Float32(0.3), Float32(0.6))
+        NORMAL_Z(), RGB(Float32(0.0)), RGB(Float32(0.0)), Float32(0.5), Point2f(Float32(0.3), Float32(0.6)))
     assert_true(bs.pdf == Float32(0.0))
     assert_true(Int(bs.is_valid) == 0)
 
@@ -228,7 +228,7 @@ def test_diffuse_transmit_picks_the_only_nonzero_lobe() raises:
     regardless of u_lobe, with lobe_w == 1 (no reweighting needed since
     there is only one possible lobe)."""
     var (_, bounce_normal, _, lobe_w, chosen) = bxdf_sample_diffuse_transmit(
-        NORMAL_Z(), RGB(Float32(0.0)), RGB(Float32(0.6)), Float32(0.999), Float32(0.3), Float32(0.6))
+        NORMAL_Z(), RGB(Float32(0.0)), RGB(Float32(0.6)), Float32(0.999), Point2f(Float32(0.3), Float32(0.6)))
     assert_false(chosen)
     assert_true(_close(lobe_w, Float32(1.0)))
     assert_true(_simd_close(bounce_normal, -NORMAL_Z()))
@@ -240,9 +240,9 @@ def test_diffuse_transmit_equal_lobes_give_weight_two() raises:
     var refl = RGB(Float32(0.4))
     var trans = RGB(Float32(0.4))
     var (_, _, _, w_a, chosen_a) = bxdf_sample_diffuse_transmit(
-        NORMAL_Z(), refl, trans, Float32(0.1), Float32(0.3), Float32(0.6))  # picks reflect
+        NORMAL_Z(), refl, trans, Float32(0.1), Point2f(Float32(0.3), Float32(0.6)))  # picks reflect
     var (_, _, _, w_b, chosen_b) = bxdf_sample_diffuse_transmit(
-        NORMAL_Z(), refl, trans, Float32(0.9), Float32(0.3), Float32(0.6))  # picks transmit
+        NORMAL_Z(), refl, trans, Float32(0.9), Point2f(Float32(0.3), Float32(0.6)))  # picks transmit
     assert_true(chosen_a)
     assert_false(chosen_b)
     assert_true(_close(w_a, Float32(2.0)))

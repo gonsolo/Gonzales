@@ -1,7 +1,7 @@
 from std.math import sqrt, log, exp, cos, sin
 from std.bit import count_trailing_zeros
 from gonzales.core.rng import mix_bits_u64
-from gonzales.core.geometry import Vec3f, Point3f, dot, cross, Frame, PI, TWO_PI, _is_real_ptr, fast_sincos, Ray
+from gonzales.core.geometry import Vec3f, Point3f, dot, cross, Frame, PI, TWO_PI, _is_real_ptr, fast_sincos, Ray, Point2f, Vec2f
 from gonzales.core.spectrum import SampledWavelengths, sample_wavelengths
 
 # ── Multiple-importance sampling ───────────────────────────────────────────────
@@ -28,37 +28,37 @@ def power_heuristic(pdf_f: Float32, pdf_g: Float32) -> Float32:
 
 # <<listing: sample_cosine_hemisphere>>
 @always_inline
-def sample_cosine_hemisphere(u1: Float32, u2: Float32) -> Vec3f:
+def sample_cosine_hemisphere(u: Point2f) -> Vec3f:
     """Cosine-weighted hemisphere sampling via Malley's method.
-    Maps uniform (u1,u2) ∈ [0,1)² to a direction proportional to cos θ.
+    Maps uniform u ∈ [0,1)² to a direction proportional to cos θ.
     PDF = cos(θ) / π.  z = cos θ (hemisphere axis).
     See: docs/04_sampling.md — Cosine-Weighted Hemisphere.
     """
-    var r     = sqrt(u1)
-    var phi   = TWO_PI * u2
+    var r     = sqrt(u.x)
+    var phi   = TWO_PI * u.y
     var (sphi, cphi) = fast_sincos(phi)
     var x     = r * cphi
     var y     = r * sphi
-    var z_sq  = Float32(1.0) - u1
+    var z_sq  = Float32(1.0) - u.x
     var z     = sqrt(z_sq if z_sq > Float32(0.0) else Float32(0.0))
     return Vec3f(x, y, z)
 # <</listing>>
 
 @always_inline
 def sample_cosine_hemisphere_world(
-    u1: Float32, u2: Float32,
+    u: Point2f,
     normal: Vec3f,
 ) -> Tuple[Vec3f, Float32]:
     """Cosine-weighted hemisphere sample in world space, coupled with its pdf.
     Returns (direction, pdf) where pdf = cos(θ)/π — they cannot drift apart.
     Uses a Duff et al. (2017) orthonormal frame from `normal`.
     """
-    var r   = sqrt(u1)
-    var phi = TWO_PI * u2
+    var r   = sqrt(u.x)
+    var phi = TWO_PI * u.y
     var (sphi, cphi) = fast_sincos(phi)
     var x   = r * cphi
     var y   = r * sphi
-    var z2  = Float32(1.0) - u1
+    var z2  = Float32(1.0) - u.x
     var z   = sqrt(z2 if z2 > Float32(0.0) else Float32(0.0))
     var pdf = z / PI  # cos(θ)/π — coupled, cannot diverge from the sampled direction
 
@@ -79,7 +79,7 @@ def sample_ggx_vndf(
     wo_local: Vec3f,           # outgoing direction in the stretched frame
     alpha_x: Float32,          # GGX roughness along tangent
     alpha_y: Float32,          # GGX roughness along bitangent
-    u1: Float32, u2: Float32,  # uniform random numbers
+    u: Point2f,                # uniform random numbers
 ) -> Vec3f:
     """Visible Normal Distribution Function sampling (Heitz 2018).
     Returns a half-vector wh in the anisotropic local frame such that
@@ -116,8 +116,8 @@ def sample_ggx_vndf(
     var bt2 = cross(vh, bt1)
 
     # 3. Sample point on visible hemisphere disk
-    var r_disk = sqrt(u1)
-    var phi    = TWO_PI * u2
+    var r_disk = sqrt(u.x)
+    var phi    = TWO_PI * u.y
     var (sphi, cphi) = fast_sincos(phi)
     var tx     = r_disk * cphi
     var ty_raw = r_disk * sphi
@@ -440,23 +440,23 @@ def filter_lut_lookup(lut: Pointer[Float32, MutUntrackedOrigin], u: Float32) -> 
     return lut[unsafe_offset=i] * (Float32(1.0) - t) + lut[unsafe_offset=i + 1] * t
 
 @always_inline
-def filter_sample_2d(u0: Float32, u1: Float32, filter_type: Int32, sigma: Float32,
+def filter_sample_2d(u: Point2f, filter_type: Int32, sigma: Float32,
                      radius_x: Float32, radius_y: Float32,
                      lut: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-                     ) -> Tuple[Float32, Float32]:
+                     ) -> Vec2f:
     """Film-plane offset from the pixel CENTRE for one camera sample, drawn in
     proportion to the scene's PixelFilter. THE one filter sampler: the path
     tracer's primary rays, SPPM's visible points and VCM's camera subpaths all
     call this, so they cannot disagree about how sharp an image is."""
     if filter_type == Int32(1):
-        return (triangle_sample_1d(u0, radius_x), triangle_sample_1d(u1, radius_y))
+        return Vec2f(triangle_sample_1d(u.x, radius_x), triangle_sample_1d(u.y, radius_y))
     elif filter_type == Int32(2):
-        return ((u0 - Float32(0.5)) * Float32(2.0) * radius_x,
-                (u1 - Float32(0.5)) * Float32(2.0) * radius_y)
+        return Vec2f((u.x - Float32(0.5)) * Float32(2.0) * radius_x,
+                     (u.y - Float32(0.5)) * Float32(2.0) * radius_y)
     if _is_real_ptr(lut):
-        return (filter_lut_lookup(lut, u0), filter_lut_lookup(lut.unsafe_offset(FILTER_LUT_N), u1))
-    return (gaussian_filter_sample_1d(u0, sigma, radius_x),
-            gaussian_filter_sample_1d(u1, sigma, radius_y))
+        return Vec2f(filter_lut_lookup(lut, u.x), filter_lut_lookup(lut.unsafe_offset(FILTER_LUT_N), u.y))
+    return Vec2f(gaussian_filter_sample_1d(u.x, sigma, radius_x),
+                 gaussian_filter_sample_1d(u.y, sigma, radius_y))
 
 # The film filter as ONE value: (type, sigma, radius_x, radius_y), type as a
 # float. One SIMD argument threads through every camera-ray kernel instead of
@@ -473,9 +473,9 @@ def film_filter_of(filter_type: Int32, sigma: Float32, radius_x: Float32,
     return FilmFilter(Float32(filter_type), sigma, radius_x, radius_y)
 
 @always_inline
-def film_filter_offset(u0: Float32, u1: Float32, ff: FilmFilter) -> Tuple[Float32, Float32]:
+def film_filter_offset(u: Point2f, ff: FilmFilter) -> Vec2f:
     """filter_sample_2d on a packed FilmFilter."""
-    return filter_sample_2d(u0, u1, ff[0].cast[DType.int32](), ff[1], ff[2], ff[3])
+    return filter_sample_2d(u, ff[0].cast[DType.int32](), ff[1], ff[2], ff[3])
 
 @always_inline
 def filter_eval_2d(dx: Float32, dy: Float32, filter_type: Int32, sigma: Float32,
@@ -603,18 +603,18 @@ struct ThinLens(TrivialRegisterPassable):
 
 
 @always_inline
-def sample_disk_concentric(u0: Float32, u1: Float32) -> Tuple[Float32, Float32]:
-    var ox = Float32(2) * u0 - Float32(1)
-    var oy = Float32(2) * u1 - Float32(1)
+def sample_disk_concentric(u: Point2f) -> Vec2f:
+    var ox = Float32(2) * u.x - Float32(1)
+    var oy = Float32(2) * u.y - Float32(1)
     if ox == Float32(0) and oy == Float32(0):
-        return (Float32(0), Float32(0))
+        return Vec2f(0)
     var r: Float32
     var theta: Float32
     if abs(ox) > abs(oy):
         r = ox; theta = Float32(PI / 4) * (oy / ox)
     else:
         r = oy; theta = Float32(PI / 2) - Float32(PI / 4) * (ox / oy)
-    return (r * cos(theta), r * sin(theta))
+    return Vec2f(r * cos(theta), r * sin(theta))
 
 
 @always_inline
@@ -622,7 +622,7 @@ def camera_ray_from_film_xy[Oc2w: Origin[mut=True] = MutUntrackedOrigin](
     filmX: Float32, filmY: Float32,
     r2c: Pointer[Float32, MutUntrackedOrigin],   # rasterToCamera  (16 Float32, col-major)
     c2w: Pointer[Float32, Oc2w],                 # cameraToWorld   (16 Float32, col-major)
-    lens: ThinLens = ThinLens.pinhole(), u_lens0: Float32 = Float32(0.5), u_lens1: Float32 = Float32(0.5),
+    lens: ThinLens = ThinLens.pinhole(), u_lens: Point2f = Point2f(0.5),
 ) -> Tuple[Vec3f, Point3f, Float32]:
     """The raster->camera->world transform alone: film-space (filmX, filmY)
     to a normalized world-space ray direction, the camera's world origin, and
@@ -665,8 +665,8 @@ def camera_ray_from_film_xy[Oc2w: Origin[mut=True] = MutUntrackedOrigin](
     var camLenPre = camLen * w_div
     var lx = Float32(0); var ly = Float32(0)
     if lens.radius > Float32(0) and cz > Float32(0):
-        var d = sample_disk_concentric(u_lens0, u_lens1)
-        lx = lens.radius * d[0]; ly = lens.radius * d[1]
+        var d = sample_disk_concentric(u_lens)
+        lx = lens.radius * d.x; ly = lens.radius * d.y
         var ft = lens.focal_distance / cz
         cx = cx * ft - lx; cy = cy * ft - ly; cz = cz * ft
         var fl = sqrt(cx*cx + cy*cy + cz*cz)
@@ -723,21 +723,19 @@ def gen_primary_ray_state[Oc2w: Origin[mut=True] = MutUntrackedOrigin](
     var seed_dim1 = mix_bits_u64(rng_seed * 2 + 1)
     var sobol_seed = mix_bits_u64((UInt64(seed_dim0) << 32) | UInt64(seed_dim1))
     var u3 = sobol_sample_n[4](Int(sobol_idx), 0, SIMD[DType.uint32, 4](seed_dim0, seed_dim1, sobol_dim_seed(sobol_seed, 2), UInt32(0)), sobol_matrices)
-    var u0 = u3[0]
-    var u1 = u3[1]
     # filter_norm_x/_y are no longer read: they normalised the old truncated
     # Gaussian, and filter_sample_2d computes pbrt's kernel from sigma and the
     # radii directly. Left in the signature so the GPU kernels that forward
     # them keep their argument layout.
-    var (deltaX, deltaY) = filter_sample_2d(u0, u1, filter_type, filter_sigma,
+    var delta = filter_sample_2d(Point2f(u3[0], u3[1]), filter_type, filter_sigma,
                                             filter_support_x, filter_support_y, filter_lut)
-    var filmX = Float32(px) + Float32(0.5) + deltaX
-    var filmY = Float32(py) + Float32(0.5) + deltaY
+    var filmX = Float32(px) + Float32(0.5) + delta.x
+    var filmY = Float32(py) + Float32(0.5) + delta.y
 
     var ul = SIMD[DType.float32, 2](Float32(0.5))
     if lens.radius > Float32(0):
         ul = sobol_sample_n[2](Int(sobol_idx), 3, SIMD[DType.uint32, 2](sobol_dim_seed(sobol_seed, 3), sobol_dim_seed(sobol_seed, 4)), sobol_matrices)
-    var (dir, org, _camLen) = camera_ray_from_film_xy(filmX, filmY, r2c, c2w, lens, ul[0], ul[1])
+    var (dir, org, _camLen) = camera_ray_from_film_xy(filmX, filmY, r2c, c2w, lens, Point2f(ul[0], ul[1]))
     var dx = dir.x; var dy = dir.y; var dz = dir.z
     var orgX = org.x; var orgY = org.y; var orgZ = org.z
 

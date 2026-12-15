@@ -13,7 +13,7 @@ from gonzales.core.spectrum import SampledWavelengths, SpectralHandle, SpectralS
 from gonzales.scene.appearance.nanovdb import nvdb_sample_index, nvdb_majorant_at, nvdb_leaf_base, nvdb_leaf_value
 from gonzales.core.rgb2spec import CIE_Y_INTEGRAL
 from gonzales.core.rng import PCG32
-from gonzales.core.geometry import Point3f, Vec3f, RGB, Frame, INV_FOUR_PI, TWO_PI, dot
+from gonzales.core.geometry import Point3f, Vec3f, RGB, Frame, INV_FOUR_PI, TWO_PI, dot, Point2f
 
 @fieldwise_init
 struct Medium(TrivialRegisterPassable):
@@ -1017,22 +1017,22 @@ def hg_phase(cos_theta: Float32, g: Float32) -> Float32:
     return INV_FOUR_PI * (Float32(1.0) - gg) / (denom * sqrt(denom))
 
 @always_inline
-def hg_sample(wo: Vec3f, g: Float32, u1: Float32, u2: Float32) -> SIMD[DType.float32, 4]:
+def hg_sample(wo: Vec3f, g: Float32, u: Point2f) -> SIMD[DType.float32, 4]:
     """Sample the HG phase function about `wo`; returns (wi.x, wi.y, wi.z, pdf).
     Falls back to the uniform-sphere sampler for |g| < 1e-3, both because the
     closed form is numerically unstable there and because that IS the isotropic
     case. Same inversion pbrt uses."""
     var cos_theta: Float32
     if abs(g) < Float32(1e-3):
-        cos_theta = Float32(1.0) - Float32(2.0) * u1
+        cos_theta = Float32(1.0) - Float32(2.0) * u.x
     else:
         var gg = g * g
-        var sq = (Float32(1.0) - gg) / (Float32(1.0) + g - Float32(2.0) * g * u1)
+        var sq = (Float32(1.0) - gg) / (Float32(1.0) + g - Float32(2.0) * g * u.x)
         cos_theta = -(Float32(1.0) + gg - sq * sq) / (Float32(2.0) * g)
     if cos_theta < Float32(-1.0): cos_theta = Float32(-1.0)
     if cos_theta > Float32(1.0): cos_theta = Float32(1.0)
     var sin_theta = sqrt(max(Float32(0.0), Float32(1.0) - cos_theta * cos_theta))
-    var phi = TWO_PI * u2
+    var phi = TWO_PI * u.y
     var f = Frame.from_z(wo)
     var lx = sin_theta * cos(phi)
     var ly = sin_theta * sin(phi)

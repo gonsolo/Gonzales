@@ -12,7 +12,7 @@ def test_lobe_weight_has_mean_one_and_stays_outward() raises:
         var sum = Float64(0)
         var count = 200000
         for _ in range(count):
-            var l = sss_leave(n, eta, pcg.next_float(), pcg.next_float())
+            var l = sss_leave(n, eta, pcg.next_2d())
             assert_true(dot(l.wi, n) >= Float32(0))
             sum += Float64(l.weight)
         assert_true(abs(sum / Float64(count) - Float64(1)) < Float64(0.01))

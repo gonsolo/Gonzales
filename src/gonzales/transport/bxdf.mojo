@@ -1,6 +1,6 @@
 from std.math import sqrt
 from gonzales.transport.layered import diel_f, diel_pdf, diel_sample, layered_f, layered_pdf, layered_sample
-from gonzales.core.geometry import RGB, Vec3f, dot, INV_PI, PI, Frame, INV_FOUR_PI
+from gonzales.core.geometry import RGB, Vec3f, dot, INV_PI, PI, Frame, INV_FOUR_PI, Point2f
 from gonzales.scene.appearance.media import Medium, hg_phase, medium_albedo_spectral
 from gonzales.scene.appearance.materials import LobeKind, MatKind, Material, fr_dielectric, MeasuredBRDF, sss_boundary_lobe
 from gonzales.scene.shapes.curves import Curve
@@ -344,12 +344,9 @@ struct GeomContext(TrivialRegisterPassable):
 @fieldwise_init
 struct SobolSamples8(TrivialRegisterPassable):
     var light: Float32   # light CDF selection
-    var bary1: Float32   # area light barycentric r1
-    var bary2: Float32   # area light barycentric r2
-    var env1:  Float32   # env-map u1 (BSDF-MIS cosine sample / CDF u)
-    var env2:  Float32   # env-map u2 (BSDF-MIS cosine sample / CDF v)
-    var scat1: Float32   # BSDF scatter u1
-    var scat2: Float32   # BSDF scatter u2
+    var bary:  Point2f   # area light barycentrics
+    var env:   Point2f   # env-map sample (BSDF-MIS cosine sample / CDF)
+    var scat:  Point2f   # BSDF scatter sample
     var rr:    Float32   # Russian roulette
 
 # ── Conductor (mirror + GGX microfacet) ──────────────────────────────────────
@@ -363,7 +360,7 @@ struct SobolSamples8(TrivialRegisterPassable):
 def bxdf_sample_conductor(
     gc: GeomContext,
     mat: Material,
-    u1: Float32, u2: Float32,
+    u: Point2f,
 ) -> BxDFSample:
     # roughU/V already hold the resolved GGX alpha (see _psc_handle_make_named_material's
     # remaproughness handling) — no squaring here.
@@ -384,24 +381,24 @@ def bxdf_sample_conductor(
         return BxDFSample(wi, fresnel_rgb, Float32(1.0), BxDFFlags.delta | BxDFFlags.reflect, Int8(1), Int8(0), Int8(0))
 
     # Two lobes: the single-scattering GGX one, and the Kulla-Conty
-    # compensation lobe that carries the energy GGX drops. u1 selects between
+    # compensation lobe that carries the energy GGX drops. u.x selects between
     # them and is then RESCALED back to [0,1) rather than a third random
     # number being drawn -- the sampler hands out a fixed Sobol pair per
-    # bounce (SobolSamples8.scat1/scat2), and stratification survives the
+    # bounce (SobolSamples8.scat), and stratification survives the
     # affine remap.
     var cos_o_s = dot(gc.wo, gc.normal)
     var alpha_iso = max(alpha_x, alpha_y)
     var p_ms = Float32(1.0) - ggx_albedo(cos_o_s, alpha_iso)
-    var u_sel = u1
+    var u_sel = u.x
     var wi: Vec3f
     if u_sel < p_ms:
         var ur = u_sel / max(p_ms, Float32(1e-6))
-        var cs = sample_cosine_hemisphere_world(min(ur, Float32(0.9999)), u2, gc.normal)
+        var cs = sample_cosine_hemisphere_world(Point2f(min(ur, Float32(0.9999)), u.y), gc.normal)
         wi = cs[0]
     else:
         var ur = (u_sel - p_ms) / max(Float32(1.0) - p_ms, Float32(1e-6))
         var wo_l = Vec3f(dot(gc.wo, gc.tangent), dot(gc.wo, gc.bitangent), dot(gc.wo, gc.normal))
-        var wh_l = sample_ggx_vndf(wo_l, alpha_x, alpha_y, min(ur, Float32(0.9999)), u2)
+        var wh_l = sample_ggx_vndf(wo_l, alpha_x, alpha_y, Point2f(min(ur, Float32(0.9999)), u.y))
         var wh_s = gc.tangent * wh_l.x + gc.bitangent * wh_l.y + gc.normal * wh_l.z
         var whlen = dot(wh_s, wh_s)
         if whlen > Float32(0.0):
@@ -639,9 +636,9 @@ def bxdf_pdf_diffuse(cos_wi: Float32) -> Float32:
 def bxdf_sample_diffuse(
     gc: GeomContext,
     alb: RGB,
-    u1: Float32, u2: Float32,
+    u: Point2f,
 ) -> BxDFSample:
-    var s = sample_cosine_hemisphere_world(u1, u2, gc.normal)
+    var s = sample_cosine_hemisphere_world(u, gc.normal)
     var wi = s[0]
     var pdf = s[1]
     var is_valid = Int8(1) if pdf > Float32(0.0) else Int8(0)
@@ -658,7 +655,7 @@ def bxdf_sample_diffuse(
 def bxdf_sample_diffuse_transmit(
     normal: Vec3f,   # faceforward shading normal (to the ray)
     refl: RGB, trans: RGB,
-    u_lobe: Float32, u1: Float32, u2: Float32,
+    u_lobe: Float32, u: Point2f,
 ) -> Tuple[BxDFSample, Vec3f, RGB, Float32, Bool]:
     var pr = refl.luma()
     var pt = trans.luma()
@@ -673,7 +670,7 @@ def bxdf_sample_diffuse_transmit(
     var lobe_alb = refl if choose_reflect else trans
     var lobe_w = total / (pr if choose_reflect else pt)
 
-    var s = sample_cosine_hemisphere_world(u1, u2, bounce_normal)
+    var s = sample_cosine_hemisphere_world(u, bounce_normal)
     var wi = s[0]
     var pdf = s[1]
     var is_valid = Int8(1) if pdf > Float32(0.0) else Int8(0)
@@ -827,11 +824,11 @@ struct BSDF(NeeLobe, TrivialRegisterPassable):
         return _lobe_eval[want_pdfs](self, wi, tab, s.coeffs, s.res, s.cie_x, s.cie_y, s.cie_z, s.d65, wl)
 
     @always_inline
-    def sample[want_rev: Bool = True](self, uc: Float32, u0: Float32, u1: Float32, u2: Float32, tab: LobeTables,
+    def sample[want_rev: Bool = True](self, uc: Float32, u: Point2f, u2: Float32, tab: LobeTables,
                wl: SampledWavelengths) -> LobeSample:
         """A scattering direction and its weight f*cos/pdf; `uc` picks the lobe, u2 only hair draws."""
         var s = tab.spectral
-        return _lobe_sample[want_rev](self, uc, u0, u1, u2, tab, s.coeffs, s.res, s.cie_x, s.cie_y, s.cie_z, s.d65, wl)
+        return _lobe_sample[want_rev](self, uc, u, u2, tab, s.coeffs, s.res, s.cie_x, s.cie_y, s.cie_z, s.d65, wl)
 
     @always_inline
     def scoped(self) -> Bool:
@@ -889,10 +886,10 @@ struct HairBSDF(NeeLobe, TrivialRegisterPassable):
         return _nee_weight_of(ls, self.bsdf, le, s.coeffs, s.res, s.cie_x, s.cie_y, s.cie_z, s.d65, wl, mis_policy_power())
 
     @always_inline
-    def sample[want_rev: Bool = True](self, uc: Float32, u0: Float32, u1: Float32, u2: Float32, tab: LobeTables,
+    def sample[want_rev: Bool = True](self, uc: Float32, u: Point2f, u2: Float32, tab: LobeTables,
                                       wl: SampledWavelengths) -> LobeSample:
         var s = tab.spectral
-        return _hair_lobe_sample[want_rev](self.bsdf, self.hc, uc, u0, u1, u2, tab, s.coeffs, s.res, s.cie_x,
+        return _hair_lobe_sample[want_rev](self.bsdf, self.hc, uc, u, u2, tab, s.coeffs, s.res, s.cie_x,
                                            s.cie_y, s.cie_z, s.d65, wl)
 
 
@@ -1260,7 +1257,7 @@ def _hair_mis_pdf(c: BSDF, tab: LobeTables, wo: Vec3f, wi: Vec3f) -> Float32:
 
 @always_inline
 def _hair_lobe_sample[want_rev: Bool](
-    c: BSDF, hc: HairLobeConstants, uc: Float32, u0: Float32, u1: Float32, u2: Float32, tab: LobeTables,
+    c: BSDF, hc: HairLobeConstants, uc: Float32, u: Point2f, u2: Float32, tab: LobeTables,
     spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
     spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
     spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
@@ -1269,7 +1266,7 @@ def _hair_lobe_sample[want_rev: Bool](
     wavelengths: SampledWavelengths,
 ) -> LobeSample:
     """The 3-lobe Marschner sampler; its density is the fibre cosine times pdf_over_cos, _lobe_eval's pdf_fwd."""
-    var (wi, f_rgb, pdf_oc, cos_ti) = _hair_sample_dir_u(hc, uc, u0, u1, u2)
+    var (wi, f_rgb, pdf_oc, cos_ti) = _hair_sample_dir_u(hc, uc, u, u2)
     var transmit = uc * hc.total_lum >= hc.lum0   # Cycles counts the R lobe as glossy, TT and TRT as transmission
     if pdf_oc * cos_ti <= Float32(0):
         return _lobe_sample_invalid()
@@ -1286,8 +1283,7 @@ def _hair_lobe_sample[want_rev: Bool](
 def _lobe_sample[want_rev: Bool = True](
     c:   BSDF,
     uc:  Float32,
-    u0:  Float32,
-    u1:  Float32,
+    u:   Point2f,
     u2:  Float32,
     tab: LobeTables,
     spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
@@ -1298,7 +1294,7 @@ def _lobe_sample[want_rev: Bool = True](
     wavelengths: SampledWavelengths,
 ) -> LobeSample:
     """THE lobe sampler: the same BSDF _lobe_eval takes, so the two see one
-    vertex. `uc` picks among lobes, (u0, u1) the direction, and u2 is a
+    vertex. `uc` picks among lobes, `u` the direction, and u2 is a
     fourth number only hair's logistic azimuth draws. Kinds not yet
     covered return valid=False; callers must not fall back to a sampler of
     their own, which is the drift this exists to end."""
@@ -1325,13 +1321,13 @@ def _lobe_sample[want_rev: Bool = True](
         var p_ms = Float32(1) - ggx_albedo(cos_o, c.param)
         var wi_g: Vec3f
         if uc < p_ms:
-            wi_g = sample_cosine_hemisphere_world(u0, u1, vn)[0]
+            wi_g = sample_cosine_hemisphere_world(u, vn)[0]
         else:
             var fr_g = Frame.from_z(Vec3f(vn[0], vn[1], vn[2]))
             var tx_g = Vec3f(fr_g.x.x, fr_g.x.y, fr_g.x.z)
             var ty_g = Vec3f(fr_g.y.x, fr_g.y.y, fr_g.y.z)
             var wo_l = Vec3f(dot(vwo, tx_g), dot(vwo, ty_g), cos_o)
-            var wh_l = sample_ggx_vndf(wo_l, c.param, c.param, min(u0, Float32(0.9999)), u1)
+            var wh_l = sample_ggx_vndf(wo_l, c.param, c.param, Point2f(min(u.x, Float32(0.9999)), u.y))
             var wh = tx_g * wh_l.x + ty_g * wh_l.y + vn * wh_l.z
             wh = wh * (Float32(1) / sqrt(max(dot(wh, wh), Float32(1e-20))))
             wi_g = wh * (Float32(2) * dot(vwo, wh)) - vwo
@@ -1354,7 +1350,7 @@ def _lobe_sample[want_rev: Bool = True](
         var tx_rs = Vec3f(fr_rs.x.x, fr_rs.x.y, fr_rs.x.z)
         var ty_rs = Vec3f(fr_rs.y.x, fr_rs.y.y, fr_rs.y.z)
         var wo_rs = Vec3f(dot(vwo, tx_rs), dot(vwo, ty_rs), dot(vwo, vn))
-        var ds = diel_sample(wo_rs, uc, u0, u1, ior_rs, c.param, not c.adjoint, True, True)
+        var ds = diel_sample(wo_rs, uc, u, ior_rs, c.param, not c.adjoint, True, True)
         if not ds.valid:
             return _lobe_sample_invalid()
         var wi_rs = tx_rs * ds.wi.x + ty_rs * ds.wi.y + vn * ds.wi.z
@@ -1370,7 +1366,7 @@ def _lobe_sample[want_rev: Bool = True](
         # cosine times pdf_over_cos, which is _lobe_eval's pdf_fwd exactly.
         var hc = _hair_precompute(tab.materials[unsafe_offset=Int(c.mat_idx)], tab.curves, Int(c.hair_curve_idx),
                                   c.hair_v, c.hair_h, vwo)
-        return _hair_lobe_sample[want_rev](c, hc, uc, u0, u1, u2, tab, spectral_coeffs, spectral_res,
+        return _hair_lobe_sample[want_rev](c, hc, uc, u, u2, tab, spectral_coeffs, spectral_res,
             spectral_cie_x, spectral_cie_y, spectral_cie_z, spectral_d65, wavelengths)
 
     if c.kind == LobeKind.measured:
@@ -1383,7 +1379,7 @@ def _lobe_sample[want_rev: Bool = True](
         var tx_m = Vec3f(fr_m.x.x, fr_m.x.y, fr_m.x.z)
         var ty_m = Vec3f(fr_m.y.x, fr_m.y.y, fr_m.y.z)
         var wo_l = Vec3f(dot(vwo, tx_m), dot(vwo, ty_m), dot(vwo, vn))
-        var (wi_l, f_m, pdf_m, ok_m) = bxdf_sample_measured(mb, wo_l, u0, u1, wavelengths, spectral_coeffs, spectral_res, spectral_cie_x, spectral_cie_y, spectral_cie_z, spectral_d65)
+        var (wi_l, f_m, pdf_m, ok_m) = bxdf_sample_measured(mb, wo_l, u, wavelengths, spectral_coeffs, spectral_res, spectral_cie_x, spectral_cie_y, spectral_cie_z, spectral_d65)
         if not ok_m or pdf_m <= Float32(0):
             return _lobe_sample_invalid()
         var wi_m = tx_m * wi_l[0] + ty_m * wi_l[1] + vn * wi_l[2]
@@ -1408,10 +1404,10 @@ def _lobe_sample[want_rev: Bool = True](
         var wo_l = Vec3f(dot(vwo, tx), dot(vwo, ty), dot(vwo, vn))
         var R = rgb_to_spectral_sample(spectral_coeffs, spectral_res, spectral_cie_x, spectral_cie_y, spectral_cie_z, spectral_d65, c.alb.r, c.alb.g, c.alb.b, wavelengths)
         var alpha_s = c.param if c.param > Float32(0) else mat_ly.coat_alpha()   # as _lobe_eval: param>0 forces the top alpha
-        var bs = layered_sample[True](wo_l, uc, u0, u1, R, mat_ly.emission.r, alpha_s, not c.adjoint,
+        var bs = layered_sample[True](wo_l, uc, u, R, mat_ly.emission.r, alpha_s, not c.adjoint,
                                       mat_ly.emission.g, max(mat_ly.roughU, mat_ly.roughV)) \
             if mat_ly.type == MatKind.coated_conductor \
-            else layered_sample(wo_l, uc, u0, u1, R, mat_ly.emission.r, alpha_s, not c.adjoint, mat_ly.emission.g)
+            else layered_sample(wo_l, uc, u, R, mat_ly.emission.r, alpha_s, not c.adjoint, mat_ly.emission.g)
         if not bs.valid or bs.pdf <= Float32(0):
             return _lobe_sample_invalid()
         var wi = tx * bs.wi.x + ty * bs.wi.y + vn * bs.wi.z
@@ -1439,7 +1435,7 @@ def _lobe_sample[want_rev: Bool = True](
     else:
         return _lobe_sample_invalid()
 
-    var s = sample_cosine_hemisphere_world(u0, u1, bounce_n)
+    var s = sample_cosine_hemisphere_world(u, bounce_n)
     var wi = s[0]
     var le = _lobe_eval[want_pdfs=True, want_rev=want_rev](c, wi, tab, spectral_coeffs, spectral_res,
         spectral_cie_x, spectral_cie_y, spectral_cie_z, spectral_d65, wavelengths)

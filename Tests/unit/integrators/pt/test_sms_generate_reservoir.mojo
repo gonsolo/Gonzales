@@ -11,7 +11,7 @@ from std.testing import assert_true, TestSuite
 from gonzales.scene.appearance.light_tree import light_tree_empty
 from gonzales.scene.shapes.motion import MotionTable
 from gonzales.scene.appearance.footprint import CameraFootprint
-from gonzales.core.geometry import RGB, Point3f, Vec3f
+from gonzales.core.geometry import RGB, Point3f, Vec3f, Point2f
 from gonzales.scene.appearance.materials import Material, MatKind, MeasuredBRDF
 from gonzales.transport.render_state import ShadowTask, SuppressTask, PathState, MIN_RAY_PDF_NONE, SssWalk
 from gonzales.scene.appearance.materials import GpuTexture, NormalSlopeMap
@@ -492,7 +492,7 @@ def test_shade_diffuse_nee_sms_wiring_accumulates_confidence_across_frames() rai
     var pcg0 = PCG32(UInt64(1), UInt64(1))
     _shade_diffuse_nee[False, False](
         path_arr, ctx, normal, hit_point, alb, Vec3f(0.0, 0.0, -1.0),
-        Float32(0.5), Float32(0.5), Float32(0.5), Float32(0.5), Float32(0.5),
+        Float32(0.5), Point2f(0.5), Point2f(0.5),
         pcg0, null_guide(), reservoir_io_null(), 0, io0)
     var m_after_frame0 = buf_b[unsafe_offset=0].state.m
     assert_true(buf_b[unsafe_offset=0].n_vertices == Int32(1))
@@ -510,7 +510,7 @@ def test_shade_diffuse_nee_sms_wiring_accumulates_confidence_across_frames() rai
     var pcg1 = PCG32(UInt64(2), UInt64(1))
     _shade_diffuse_nee[False, False](
         path_arr, ctx, normal, hit_point, alb, Vec3f(0.0, 0.0, -1.0),
-        Float32(0.5), Float32(0.5), Float32(0.5), Float32(0.5), Float32(0.5),
+        Float32(0.5), Point2f(0.5), Point2f(0.5),
         pcg1, null_guide(), reservoir_io_null(), 0, io1)
     var m_after_frame1 = buf_a[unsafe_offset=0].state.m
 
@@ -578,7 +578,7 @@ def test_shade_diffuse_nee_sms_io_inactive_at_bounce_1_uses_plain_mnee() raises:
     var pcg0 = PCG32(UInt64(1), UInt64(1))
     _shade_diffuse_nee[False, False](
         path_arr, ctx, normal, hit_point, alb, Vec3f(0.0, 0.0, -1.0),
-        Float32(0.5), Float32(0.5), Float32(0.5), Float32(0.5), Float32(0.5),
+        Float32(0.5), Point2f(0.5), Point2f(0.5),
         pcg0, null_guide(), reservoir_io_null(), 0, io0)
     # buf_b was never written to (sms_io_this_bounce forced null at bounce 1) --
     # still holds exactly its seeded value, unchanged.

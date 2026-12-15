@@ -787,7 +787,7 @@ def _sample_medium_core(
                     scatter_w, wo_v, medv, med_idx, pcg, sd)
         for inf_i in range(Int(sd.infiniteLightCount)):
             _volume_nee_light(path_ptr,
-                _sample_infinite_light_nee(sd.infiniteLights[unsafe_offset=inf_i], Point2f(pcg.next_float(), pcg.next_float()), scatter_pt),
+                _sample_infinite_light_nee(sd.infiniteLights[unsafe_offset=inf_i], pcg.next_2d(), scatter_pt),
                 scatter_w, wo_v, medv, med_idx, pcg, sd)
         # Sample the scatter direction from the medium's Henyey-Greenstein
         # phase function. `g` was parsed into Medium all along but never
@@ -796,10 +796,9 @@ def _sample_medium_core(
         # diffused light instead of forwarding it and rendered far too dark.
         # hg_sample falls back to the uniform sphere for |g| < 1e-3, so
         # isotropic media (bunny-cloud, explosion) are bit-for-bit unchanged.
-        var u1 = pcg.next_float()
-        var u2 = pcg.next_float()
+        var u = pcg.next_2d()
         path_ptr[].pcgState = pcg.state
-        var hs = hg_sample(-ray_dir, med.g, u1, u2)
+        var hs = hg_sample(-ray_dir, med.g, u)
         path_ptr[].ray = Ray(scatter_pt, Vec3f(hs[0], hs[1], hs[2]))
         path_ptr[].specularBounce = Int8(0)
         path_ptr[].lastBsdfPdf = hs[3]

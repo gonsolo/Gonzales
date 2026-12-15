@@ -27,7 +27,7 @@ docs/05_reflection_models.md.
 from std.sys import is_nvidia_gpu
 from std.math import sqrt, cos, sin, exp, abs, min, max, floor
 from std.memory import bitcast
-from gonzales.core.geometry import Vec3f, dot, cross, safe_sqrt, fast_div, fast_recip, PI, INV_PI
+from gonzales.core.geometry import Vec3f, dot, cross, safe_sqrt, fast_div, fast_recip, PI, INV_PI, Point2f
 from gonzales.scene.appearance.materials import fr_dielectric, ALPHA_EFFECTIVELY_SMOOTH
 from gonzales.core.spectrum import SpectralSample
 from gonzales.core.rng import PCG32
@@ -97,7 +97,7 @@ def tr_pdf(w: Vec3f, wm: Vec3f, alpha: Float32) -> Float32:
     return fast_div(tr_G1(w, alpha), abs(w.z)) * tr_D(wm, alpha) * abs(dot(w, wm))
 
 @always_inline
-def tr_sample_wm(w: Vec3f, u0: Float32, u1: Float32, alpha: Float32) -> Vec3f:
+def tr_sample_wm(w: Vec3f, u: Point2f, alpha: Float32) -> Vec3f:
     var wh = Vec3f(alpha * w.x, alpha * w.y, w.z).normalize()
     if wh.z < Float32(0):
         wh = -wh
@@ -105,8 +105,8 @@ def tr_sample_wm(w: Vec3f, u0: Float32, u1: Float32, alpha: Float32) -> Vec3f:
     if wh.z < Float32(0.99999):
         t1 = cross(Vec3f(Float32(0), Float32(0), Float32(1)), wh).normalize()
     var t2 = cross(wh, t1)
-    var r = sqrt(u0)
-    var (sn, cs) = sincos_2pi(u1)
+    var r = sqrt(u.x)
+    var (sn, cs) = sincos_2pi(u.y)
     var px = r * cs
     var py = r * sn
     var h = sqrt(max(Float32(0), Float32(1) - px * px))
@@ -160,7 +160,7 @@ def _no_sample() -> ISample:
 
 
 @always_inline
-def diel_sample(wo: Vec3f, uc: Float32, u0: Float32, u1: Float32, eta: Float32, alpha: Float32,
+def diel_sample(wo: Vec3f, uc: Float32, u: Point2f, eta: Float32, alpha: Float32,
                 radiance: Bool, allow_r: Bool, allow_t: Bool) -> ISample:
     """DielectricBxDF::Sample_f."""
     if eta == Float32(1) or tr_effectively_smooth(alpha):
@@ -181,7 +181,7 @@ def diel_sample(wo: Vec3f, uc: Float32, u0: Float32, u1: Float32, eta: Float32, 
         if radiance:
             ft = fast_div(ft, etap * etap)
         return ISample(True, SpectralSample(ft), wi, pt * inv_p, True, False)
-    var wm = tr_sample_wm(wo, u0, u1, alpha)
+    var wm = tr_sample_wm(wo, u, alpha)
     var R = fr_dielectric(dot(wo, wm), eta)
     var T = Float32(1) - R
     var pr = R if allow_r else Float32(0)
@@ -269,11 +269,11 @@ def diel_pdf(wo: Vec3f, wi: Vec3f, eta: Float32, alpha: Float32, allow_r: Bool, 
 
 
 @always_inline
-def diffuse_sample(wo: Vec3f, u0: Float32, u1: Float32, R: SpectralSample) -> ISample:
+def diffuse_sample(wo: Vec3f, u: Point2f, R: SpectralSample) -> ISample:
     """DiffuseBxDF::Sample_f (reflection only)."""
-    var r = sqrt(u0)
-    var (sn, cs) = sincos_2pi(u1)
-    var z = sqrt(max(Float32(0), Float32(1) - u0))
+    var r = sqrt(u.x)
+    var (sn, cs) = sincos_2pi(u.y)
+    var z = sqrt(max(Float32(0), Float32(1) - u.x))
     var wi = Vec3f(r * cs, r * sn, z)
     if wo.z < Float32(0):
         wi.z = -wi.z
@@ -300,14 +300,14 @@ def _schlick(f0: SpectralSample, c: Float32) -> SpectralSample:
     return f0 * (Float32(1) - m5) + SpectralSample(m5)
 
 @always_inline
-def cond_sample(wo: Vec3f, u0: Float32, u1: Float32, F0: SpectralSample, alpha: Float32) -> ISample:
+def cond_sample(wo: Vec3f, u: Point2f, F0: SpectralSample, alpha: Float32) -> ISample:
     """ConductorBxDF::Sample_f, with a Schlick Fresnel on the coat-relative f0."""
     if tr_effectively_smooth(alpha):
         var wr = Vec3f(-wo.x, -wo.y, wo.z)
         return ISample(True, _schlick(F0, wr.z) * fast_recip(abs(wr.z)), wr, Float32(1), True, True)
     if wo.z == Float32(0):
         return _no_sample()
-    var wm = tr_sample_wm(wo, u0, u1, alpha)
+    var wm = tr_sample_wm(wo, u, alpha)
     var wi = _reflect(wo, wm)
     if wo.z * wi.z <= Float32(0):
         return _no_sample()
@@ -336,10 +336,10 @@ def cond_pdf(wo: Vec3f, wi: Vec3f, alpha: Float32) -> Float32:
 
 # The base: Lambertian of reflectance R, or a conductor of coat-relative f0 R and roughness alpha_b.
 @always_inline
-def _base_sample[conductor: Bool](wo: Vec3f, u0: Float32, u1: Float32, R: SpectralSample, alpha_b: Float32) -> ISample:
+def _base_sample[conductor: Bool](wo: Vec3f, u: Point2f, R: SpectralSample, alpha_b: Float32) -> ISample:
     comptime if conductor:
-        return cond_sample(wo, u0, u1, R, alpha_b)
-    return diffuse_sample(wo, u0, u1, R)
+        return cond_sample(wo, u, R, alpha_b)
+    return diffuse_sample(wo, u, R)
 
 @always_inline
 def _base_f[conductor: Bool](wo: Vec3f, wi: Vec3f, R: SpectralSample, alpha_b: Float32) -> SpectralSample:
@@ -398,6 +398,11 @@ def _hash_dirs(a: Vec3f, b: Vec3f, salt: UInt64) -> PCG32:
 def _r(mut rng: PCG32) -> Float32:
     return min(rng.next_float(), _ONE_MINUS_EPS)
 
+def _r2(mut rng: PCG32) -> Point2f:
+    var x = _r(rng)
+    var y = _r(rng)
+    return Point2f(x, y)
+
 
 # ── LayeredBxDF<Dielectric, Diffuse or Conductor, twoSided=true>, albedo = 0 ─
 
@@ -419,10 +424,10 @@ def layered_f[conductor: Bool = False](wo_in: Vec3f, wi_in: Vec3f, R: SpectralSa
     var top_specular = _top_specular(eta, alpha)
     var base_specular = _base_specular[conductor](alpha_b)
 
-    var wos = diel_sample(wo, _r(rng), _r(rng), _r(rng), eta, alpha, radiance, False, True)
+    var wos = diel_sample(wo, _r(rng), _r2(rng), eta, alpha, radiance, False, True)
     if not wos.valid or wos.f.is_black() or wos.pdf == Float32(0) or wos.wi.z == Float32(0):
         return f
-    var wis = diel_sample(wi, _r(rng), _r(rng), _r(rng), eta, alpha, not radiance, False, True)
+    var wis = diel_sample(wi, _r(rng), _r2(rng), eta, alpha, not radiance, False, True)
     if not wis.valid or wis.f.is_black() or wis.pdf == Float32(0) or wis.wi.z == Float32(0):
         return f
 
@@ -440,7 +445,7 @@ def layered_f[conductor: Bool = False](wo_in: Vec3f, wi_in: Vec3f, R: SpectralSa
         beta *= _tr(w, thickness)
         if at_top:
             # Reflection back down at the (exit) top interface.
-            var bs = diel_sample(-w, _r(rng), _r(rng), _r(rng), eta, alpha, radiance, True, False)
+            var bs = diel_sample(-w, _r(rng), _r2(rng), eta, alpha, radiance, True, False)
             if not bs.valid or bs.f.is_black() or bs.pdf == Float32(0) or bs.wi.z == Float32(0):
                 break
             beta = beta * bs.f * fast_div(abs(bs.wi.z), bs.pdf)
@@ -453,7 +458,7 @@ def layered_f[conductor: Bool = False](wo_in: Vec3f, wi_in: Vec3f, R: SpectralSa
                     wt = _power(wis.pdf, _base_pdf[conductor](-w, -wis.wi, alpha_b))
                 f += beta * _base_f[conductor](-w, -wis.wi, R, alpha_b) * fast_div(abs(wis.wi.z) * wt * _tr(wis.wi, thickness), wis.pdf) * wis.f
             # ...then sample the base for the next direction...
-            var bs = _base_sample[conductor](-w, _r(rng), _r(rng), R, alpha_b)
+            var bs = _base_sample[conductor](-w, _r2(rng), R, alpha_b)
             if not bs.valid or bs.f.is_black() or bs.pdf == Float32(0) or bs.wi.z == Float32(0):
                 break
             beta = beta * bs.f * fast_div(abs(bs.wi.z), bs.pdf)
@@ -481,7 +486,7 @@ struct LayeredSample(TrivialRegisterPassable):
     var pdf_is_proportional: Bool
 
 
-def layered_sample[conductor: Bool = False](wo_in: Vec3f, uc: Float32, u0: Float32, u1: Float32, R: SpectralSample,
+def layered_sample[conductor: Bool = False](wo_in: Vec3f, uc: Float32, u: Point2f, R: SpectralSample,
                    eta: Float32, alpha: Float32, radiance: Bool, thickness: Float32,
                    alpha_b: Float32 = Float32(0)) -> LayeredSample:
     """LayeredBxDF::Sample_f. The returned pdf is only proportional (pbrt sets
@@ -491,7 +496,7 @@ def layered_sample[conductor: Bool = False](wo_in: Vec3f, uc: Float32, u0: Float
     if wo.z < Float32(0):
         wo = -wo
         flip = True
-    var bs = diel_sample(wo, uc, u0, u1, eta, alpha, radiance, True, True)
+    var bs = diel_sample(wo, uc, u, eta, alpha, radiance, True, True)
     if not bs.valid or bs.f.is_black() or bs.pdf == Float32(0) or bs.wi.z == Float32(0):
         return LayeredSample(False, SpectralSample(Float32(0)), Vec3f(Float32(0)), Float32(0), False, False)
     if bs.reflection:
@@ -499,7 +504,7 @@ def layered_sample[conductor: Bool = False](wo_in: Vec3f, uc: Float32, u0: Float
         return LayeredSample(True, bs.f, wr, bs.pdf, bs.specular, True)
     var w = bs.wi
     var specular_path = bs.specular
-    var rng = _hash_dirs(wo, Vec3f(uc, u0, u1), UInt64(2))
+    var rng = _hash_dirs(wo, Vec3f(uc, u.x, u.y), UInt64(2))
     var f = bs.f * abs(bs.wi.z)
     var pdf = bs.pdf
     var at_top = True
@@ -516,12 +521,11 @@ def layered_sample[conductor: Bool = False](wo_in: Vec3f, uc: Float32, u0: Float
         f = f * _tr(w, thickness)
         var s: ISample
         if not at_top:
-            s = _base_sample[conductor](-w, _r(rng), _r(rng), R, alpha_b)
+            s = _base_sample[conductor](-w, _r2(rng), R, alpha_b)
         else:
             var c0 = _r(rng)
-            var c1 = _r(rng)
-            var c2 = _r(rng)
-            s = diel_sample(-w, c0, c1, c2, eta, alpha, radiance, True, True)
+            var c12 = _r2(rng)
+            s = diel_sample(-w, c0, c12, eta, alpha, radiance, True, True)
         if not s.valid or s.f.is_black() or s.pdf == Float32(0) or s.wi.z == Float32(0):
             break
         f = f * s.f
@@ -550,14 +554,14 @@ def layered_pdf[conductor: Bool = False](wo_in: Vec3f, wi_in: Vec3f, eta: Float3
     if wo.z * wi.z > Float32(0):
         pdf_sum += diel_pdf(wo, wi, eta, alpha, True, False)
         # TRT: transmit through the top, reflect off the base, transmit back.
-        var wos = diel_sample(wo, _r(rng), _r(rng), _r(rng), eta, alpha, radiance, False, True)
-        var wis = diel_sample(wi, _r(rng), _r(rng), _r(rng), eta, alpha, not radiance, False, True)
+        var wos = diel_sample(wo, _r(rng), _r2(rng), eta, alpha, radiance, False, True)
+        var wis = diel_sample(wi, _r(rng), _r2(rng), eta, alpha, not radiance, False, True)
         if wos.valid and not wos.f.is_black() and wos.pdf > Float32(0) and wis.valid and not wis.f.is_black() and wis.pdf > Float32(0):
             if _top_specular(eta, alpha):
                 pdf_sum += _base_pdf[conductor](-wos.wi, -wis.wi, alpha_b)
             else:
                 var R1 = SpectralSample(Float32(1))
-                var rs = _base_sample[conductor](-wos.wi, _r(rng), _r(rng), R1, alpha_b)
+                var rs = _base_sample[conductor](-wos.wi, _r2(rng), R1, alpha_b)
                 if rs.valid and rs.pdf > Float32(0) and _base_specular[conductor](alpha_b):
                     pdf_sum += diel_pdf(-rs.wi, wi, eta, alpha, True, True)
                 elif rs.valid and rs.pdf > Float32(0):

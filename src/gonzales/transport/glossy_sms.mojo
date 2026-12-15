@@ -6,7 +6,7 @@ from std.sys import get_defined_int
 from std.sys.info import size_of
 from std.atomic import Atomic
 from gonzales.scene.shapes.motion import MotionTable
-from gonzales.core.geometry import Point3f, Vec3f, Ray, dot
+from gonzales.core.geometry import Point3f, Vec3f, Ray, dot, Point2f
 from gonzales.core.rng import PCG32
 from gonzales.core.spectrum import SampledWavelengths, SpectralSample
 from gonzales.scene.appearance.materials import Material, MatKind, LobeKind
@@ -164,7 +164,7 @@ def _glossy_sms_try(
     dir = dir * (Float32(1) / sqrt(max(dot(dir, dir), Float32(1e-30))))
     var valid = True
     if uc >= GLOSSY_SMS_STRAIGHT:
-        var s = bsdf.sample[want_rev=False](u0, u1, u2, Float32(0), tab, wl)
+        var s = bsdf.sample[want_rev=False](u0, Point2f(u1, u2), Float32(0), tab, wl)
         dir = s.wi
         valid = s.valid
     var n = sms_trace_chain(ctx, x0, dir, verts, motion=motion)[0]

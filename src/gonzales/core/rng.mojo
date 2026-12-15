@@ -1,5 +1,7 @@
 # ── Random Number Generation ────────────────────────────────────────
 
+from gonzales.core.geometry import Point2f
+
 struct PCG32:
     var state: UInt64
     var inc: UInt64
@@ -20,6 +22,11 @@ struct PCG32:
 
     def next_float(mut self) -> Float32:
         return Float32(self.next_uint() >> 8) * (1.0 / 16777216.0)
+
+    def next_2d(mut self) -> Point2f:
+        var x = self.next_float()
+        var y = self.next_float()
+        return Point2f(x, y)
 
 
 @always_inline

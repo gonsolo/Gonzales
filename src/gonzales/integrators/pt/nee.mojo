@@ -144,7 +144,7 @@ def _lobe_nee_with[L: NeeLobe, enqueue_shadow: Bool, defer_only: Bool = False](
         var res = _nee_sample_simple_light(ctx, li, hit_point, pcg, motion=ctx.motion.at(path_ptr[].time))
         _lobe_nee_one[L, enqueue_shadow, defer_only](path_ptr, ctx, bsdf, tab, hit_point, res[0].copy(), res[1], side_n)
     for inf_i in range(ctx.lights.infinite_count):
-        var u = u_env if inf_i == 0 and has_u_env else Point2f(pcg.next_float(), pcg.next_float())
+        var u = u_env if inf_i == 0 and has_u_env else pcg.next_2d()
         var ls_e = _sample_infinite_light_nee(ctx.lights.infinite_lights[unsafe_offset=inf_i], u, point3f(hit_point))
         _lobe_nee_one[L, enqueue_shadow, defer_only](path_ptr, ctx, bsdf, tab, hit_point, ls_e, ls_e.dist, side_n)
 
@@ -189,8 +189,7 @@ def _nee_infinite_light[enqueue_shadow: Bool, defer_only: Bool = False](
     normal: Vec3f,
     hit_point: Vec3f,
     alb: RGB,
-    u_env1: Float32,
-    u_env2: Float32,
+    u_env: Point2f,
     mut pcg: PCG32,
     guide_write: GuideGrid,
 ):
@@ -210,13 +209,13 @@ def _nee_infinite_light[enqueue_shadow: Bool, defer_only: Bool = False](
         # with NO such weight, double-counting unoccluded sky light and
         # washing out shadow contrast — see [[project_object_instancing]] for
         # the barcelona-pavilion/bunny-fur symptom this caused.)
-        var (dir_v, rgb_v, pdf_v) = _sample_infinite_light_textured(ilight, Point2f(u_env1, u_env2))
+        var (dir_v, rgb_v, pdf_v) = _sample_infinite_light_textured(ilight, u_env)
         env_dir = dir_v.to_simd()
         env_rgb = rgb_v
         pdf_light = pdf_v
     else:
         # ── Fallback: cosine-weighted hemisphere (no CDF) ─────────────────
-        var _env_s = sample_cosine_hemisphere_world(pcg.next_float(), pcg.next_float(), normal)
+        var _env_s = sample_cosine_hemisphere_world(pcg.next_2d(), normal)
         env_dir = _env_s[0]
         pdf_light = _env_s[1]
         env_rgb = ilight.scale
@@ -236,18 +235,18 @@ def _nee_infinite_light[enqueue_shadow: Bool, defer_only: Bool = False](
 
 @always_inline
 def _sample_light_point_and_normal(
-    ctx: ShadeContext, al: AreaLight, tri: Int, u1: Float32, u2: Float32, mut pcg: PCG32,
+    ctx: ShadeContext, al: AreaLight, tri: Int, u: Point2f, mut pcg: PCG32,
     ref_point: Vec3f,
 ) -> Tuple[Vec3f, Vec3f, Vec3f, Vec3f, Float32]:
     """Point + outward normal on an area light's surface for NEE, plus the
     surface's own (dp_du, dp_dv) tangent basis (used only by
     _nee_area_lights' MNEE glass-refraction focusing — meaningless for a
     curve's round tube, always zero for kind==1 since MNEE is gated off
-    there): a random triangle on a mesh light (kind==0, u1/u2 = barycentric
-    coords), or a random point on a curve's swept tube (kind==1, u1 =
-    position along the picked piece, u2 = angle around the tube). Which
+    there): a random triangle on a mesh light (kind==0, u = barycentric
+    coords), or a random point on a curve's swept tube (kind==1, u.x =
+    position along the picked piece, u.y = angle around the tube). Which
     triangle/piece is picked is its own uniform draw from pcg, independent
-    of (u1, u2) — mirrors the pre-existing mesh-light behaviour of picking
+    of u — mirrors the pre-existing mesh-light behaviour of picking
     a uniform random triangle rather than area-weighting by triangle.
     A light pick that chose the triangle passes it as `tri` (-1: by area). The last value is the area the point is
     uniform over, the picked triangle's or the whole light's."""
@@ -260,13 +259,13 @@ def _sample_light_point_and_normal(
         var axis_dir = Vec3f(Float32(0.0), Float32(0.0), Float32(1.0))
         if axis_len > Float32(1e-8):
             axis_dir = axis * (Float32(1.0) / axis_len)
-        var r = r0 + (r1 - r0) * u1
+        var r = r0 + (r1 - r0) * u.x
         var u_perp = _curve_perp_axis(axis_dir)
         var v_perp = cross(axis_dir, u_perp)
-        var theta = u2 * TWO_PI
+        var theta = u.y * TWO_PI
         var (stheta, ctheta) = fast_sincos(theta)
         var radial = u_perp * ctheta + v_perp * stheta
-        var point = q0 + axis_dir * (axis_len * u1) + radial * r
+        var point = q0 + axis_dir * (axis_len * u.x) + radial * r
         var zero3 = Vec3f(Float32(0.0), Float32(0.0), Float32(0.0))
         return (point, radial, zero3, zero3, al.total_area)
     else:
@@ -279,14 +278,14 @@ def _sample_light_point_and_normal(
         var lp0 = mesh_pos(lmesh, lv0)
         var lp1 = mesh_pos(lmesh, lv1)
         var lp2 = mesh_pos(lmesh, lv2)
-        var sqrt_r1 = sqrt(u1)
-        var point = lp0 * (Float32(1.0) - sqrt_r1) + lp1 * (sqrt_r1 * (Float32(1.0) - u2)) + lp2 * (sqrt_r1 * u2)
+        var sqrt_r1 = sqrt(u.x)
+        var point = lp0 * (Float32(1.0) - sqrt_r1) + lp1 * (sqrt_r1 * (Float32(1.0) - u.y)) + lp2 * (sqrt_r1 * u.y)
         # Winding oriented to the mesh's supplied normals (see
         # _emitter_face_normal) -- this normal gates NEE via cos_l > 0, so
         # getting it backwards makes the light illuminate nothing at all.
         # Barycentrics of the sampled point, matching `point` above.
-        var b_u = sqrt_r1 * (Float32(1.0) - u2)
-        var b_v = sqrt_r1 * u2
+        var b_u = sqrt_r1 * (Float32(1.0) - u.y)
+        var b_v = sqrt_r1 * u.y
         var lcross = _emitter_face_normal(lmesh, lv0, lv1, lv2, b_u, b_v, lp0, lp1, lp2, motion=MotionTable.none())
         var normal = lcross
         var lcross_len = dot(lcross, lcross)
@@ -338,13 +337,12 @@ def _sample_area_light_nee(
     if ctx.lights.area_light_count == 0:
         return invalid.copy()
     var u_light = pcg.next_float()
-    var r1 = pcg.next_float()
-    var r2 = pcg.next_float()
-    return _sample_area_light_nee_u(path_ptr, ctx, hit_point, u_light, r1, r2, pcg)
+    var r = pcg.next_2d()
+    return _sample_area_light_nee_u(path_ptr, ctx, hit_point, u_light, r, pcg)
 
 
 def _sample_area_light_nee_u(path_ptr: Pointer[PathState, MutUntrackedOrigin], ctx: ShadeContext, hit_point: Vec3f,
-                             u_light: Float32, r1: Float32, r2: Float32, mut pcg: PCG32) -> LightSample:
+                             u_light: Float32, r: Point2f, mut pcg: PCG32) -> LightSample:
     """_sample_area_light_nee with the light pick and the point on it given (Sobol dimensions)."""
     var invalid = LightSample(Vec3f(Float32(0.0), Float32(0.0), Float32(0.0)),
                                RGB(Float32(0.0)), Float32(0.0), Float32(0.0), False, False)
@@ -354,7 +352,7 @@ def _sample_area_light_nee_u(path_ptr: Pointer[PathState, MutUntrackedOrigin], c
     if pk.light < 0:
         return invalid.copy()
     var al = ctx.lights.area_lights[unsafe_offset=pk.light]
-    var (light_point, light_normal, _, _, area) = _sample_light_point_and_normal(ctx, al, pk.tri, r1, r2, pcg, hit_point)
+    var (light_point, light_normal, _, _, area) = _sample_light_point_and_normal(ctx, al, pk.tri, r, pcg, hit_point)
     var to_light = light_point - hit_point
     var dist_sq = dot(to_light, to_light)
     var dist = sqrt(dist_sq)
@@ -535,7 +533,7 @@ def _mnee_at_walk_exit(
     if pk.light < 0:
         return
     var al = ctx.lights.area_lights[unsafe_offset=pk.light]
-    var (light_point, _, du, dv, area) = _sample_light_point_and_normal(ctx, al, pk.tri, pcg.next_float(), pcg.next_float(), pcg, hit_point)
+    var (light_point, _, du, dv, area) = _sample_light_point_and_normal(ctx, al, pk.tri, pcg.next_2d(), pcg, hit_point)
     var to_light = light_point - hit_point
     var dist = sqrt(dot(to_light, to_light))
     if dist <= Float32(0.0001) or area <= Float32(0) or pk.pmf <= Float32(0):
@@ -551,12 +549,12 @@ def _glossy_sms_nee(
 ):
     """Glossy SMS at a glossy vertex: one light point, the specular chain a lobe seed solves to it, the reciprocal root
     estimate, and MIS against reaching the light through the same chain by sampling the lobe."""
-    var u_l = pcg.next_float(); var u1 = pcg.next_float(); var u2 = pcg.next_float()
+    var u_l = pcg.next_float(); var u = pcg.next_2d()
     var (idx, sel_pdf) = light_sampler_sample(ctx.lights.light_sampler, u_l)
     var al = ctx.lights.area_lights[unsafe_offset=idx]
     if al.kind != Int8(0) or al.total_area <= Float32(0):
         return
-    var (y, ln, du, dv, _) = _sample_light_point_and_normal(ctx, al, -1, u1, u2, pcg, hit_point)
+    var (y, ln, du, dv, _) = _sample_light_point_and_normal(ctx, al, -1, u, pcg, hit_point)
     var (ldu, ldv) = mnee_orthonormal_basis(du, dv)
     var tab = LobeTables(ctx.materials, ctx.curves, ctx.measured_brdfs, ctx.spectral, ctx.mediums)
     var wl = path_ptr[].wavelengths
@@ -833,8 +831,7 @@ def _nee_area_lights[enqueue_shadow: Bool, mnee: Bool = True, defer_only: Bool =
     hit_point: Vec3f,
     alb: RGB,
     u_light: Float32,
-    u_bary1: Float32,
-    u_bary2: Float32,
+    u_bary: Point2f,
     mut pcg: PCG32,
     guide_write: GuideGrid,
     # Selection-probability compensation for compound BxDFs with more than one
@@ -876,7 +873,7 @@ def _nee_area_lights[enqueue_shadow: Bool, mnee: Bool = True, defer_only: Bool =
     if pk.light < 0:
         return
     var al = ctx.lights.area_lights[unsafe_offset=pk.light]
-    var (light_point, light_normal, ldp_du_v, ldp_dv_v, area) = _sample_light_point_and_normal(ctx, al, pk.tri, u_bary1, u_bary2, pcg, hit_point)
+    var (light_point, light_normal, ldp_du_v, ldp_dv_v, area) = _sample_light_point_and_normal(ctx, al, pk.tri, u_bary, pcg, hit_point)
     var to_light = light_point - hit_point
     var dist_sq = dot(to_light, to_light)
     var dist = sqrt(dist_sq)

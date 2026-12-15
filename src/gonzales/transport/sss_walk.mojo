@@ -1,7 +1,7 @@
 """A subsurface walk: the hop from a boundary's entry to its exit, shared by every integrator."""
 from gonzales.scene.shapes.motion import MotionTable
 from gonzales.scene.accel.bvh import traverse_bvh2_core_defer_curves, SceneView
-from gonzales.core.geometry import Frame, Point3f, Vec3f, _is_real_ptr, cross, dot, face_toward, offset_point
+from gonzales.core.geometry import Frame, Point3f, Vec3f, _is_real_ptr, cross, dot, face_toward, offset_point, Point2f
 from gonzales.scene.shapes.geom_normal import _geom_normal
 from gonzales.scene.appearance.materials import Material, fr_dielectric, sss_boundary_lobe
 from gonzales.core.sampling import sample_cosine_hemisphere_world
@@ -48,11 +48,11 @@ def sss_walk_start(mat: Material, inter: Intersection, hit: Vec3f, geo_normal: V
 @always_inline
 def sss_entry_lobe(in_n: Vec3f, eta: Float32, mut pcg: PCG32) -> Vec3f:
     """A walk's first direction: a cosine lobe weighted by interior transmission, the mirror of its exit."""
-    var wi = sample_cosine_hemisphere_world(pcg.next_float(), pcg.next_float(), in_n)[0]
+    var wi = sample_cosine_hemisphere_world(pcg.next_2d(), in_n)[0]
     for _ in range(32):   # a lower cap leaves R^cap of the lobe unweighted by 1 - F: not reciprocal
         if pcg.next_float() >= fr_dielectric(abs(dot(wi, in_n)), Float32(1) / max(eta, Float32(1.0001))):
             break
-        wi = sample_cosine_hemisphere_world(pcg.next_float(), pcg.next_float(), in_n)[0]
+        wi = sample_cosine_hemisphere_world(pcg.next_2d(), in_n)[0]
     return wi
 
 
@@ -65,9 +65,9 @@ struct SssLeave(TrivialRegisterPassable):
 
 
 @always_inline
-def sss_leave(n_o: Vec3f, eta: Float32, u1: Float32, u2: Float32) -> SssLeave:
+def sss_leave(n_o: Vec3f, eta: Float32, u: Point2f) -> SssLeave:
     """Leaves a walk's exit along its boundary lobe, for every integrator."""
-    var (wi, pdf) = sample_cosine_hemisphere_world(u1, u2, n_o)
+    var (wi, pdf) = sample_cosine_hemisphere_world(u, n_o)
     var cos_out = abs(dot(wi, n_o))
     return SssLeave(wi, cos_out, pdf, sss_boundary_lobe(cos_out, eta))
 
@@ -326,22 +326,21 @@ def _sss_walk_step[steps: Int, T: WalkTracer](
                 bwd_fraction = Float32(1) / (Float32(1) + exp((opp - Float32(2) * x) / dl))
             var use_guided = pcg.next_float() < gf_next
             var backward = opp >= Float32(0) and pcg.next_float() < bwd_fraction
-            var r1 = pcg.next_float()
-            var r2 = pcg.next_float()
+            var r = pcg.next_2d()
             var nd: Vec3f
             var cos_n: Float32
             var hg_pdf: Float32
             if use_guided:
-                cos_n = dl - (dl + Float32(1)) * exp(-r1 * phase_log)
+                cos_n = dl - (dl + Float32(1)) * exp(-r.x * phase_log)
                 if backward:
                     cos_n = -cos_n
                 var fr = Frame.from_z(walk.n0)
                 var sn = sqrt(max(Float32(1) - cos_n * cos_n, Float32(0)))
-                var phi = Float32(6.283185307) * r2
+                var phi = Float32(6.283185307) * r.y
                 nd = Vec3f(fr.x.x, fr.x.y, fr.x.z) * (sn * cos(phi)) + Vec3f(fr.y.x, fr.y.y, fr.y.z) * (sn * sin(phi)) + walk.n0 * cos_n
                 hg_pdf = hg_phase(dot(-dir, nd), g_next)
             else:
-                var hs = hg_sample(-dir, g_next, r1, r2)
+                var hs = hg_sample(-dir, g_next, r)
                 nd = Vec3f(hs[0], hs[1], hs[2])
                 hg_pdf = hs[3]
                 cos_n = dot(nd, walk.n0)

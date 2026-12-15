@@ -10,7 +10,7 @@
 from std.math import sqrt, abs, max
 from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, TestSuite
-from gonzales.core.geometry import Vec3f
+from gonzales.core.geometry import Vec3f, Point2f
 from gonzales.paths.vcm.connect import _bdpt_world_to_raster
 from gonzales.core.transform import matrix_invert
 from gonzales.core.sampling import ThinLens, camera_ray_from_film_xy
@@ -87,7 +87,7 @@ def test_thin_lens_rays_project_back_to_their_film_position() raises:
             var fx0 = Float32(tx) + Float32(0.5)
             var fy0 = Float32(ty) + Float32(0.5)
             for k in range(4):
-                var (d, o, _) = camera_ray_from_film_xy(fx0, fy0, r2c, c2w, lens, Float32(0.1 + 0.25 * Float64(k)), Float32(0.9 - 0.2 * Float64(k)))
+                var (d, o, _) = camera_ray_from_film_xy(fx0, fy0, r2c, c2w, lens, Point2f(Float32(0.1 + 0.25 * Float64(k)), Float32(0.9 - 0.2 * Float64(k))))
                 var t = Float32(2 + 3 * k)
                 var p = Vec3f(o.x + d.x * t, o.y + d.y * t, o.z + d.z * t)
                 var pr = _bdpt_world_to_raster(p, w2c, c2r, FW, FH, o.x, o.y, lens.focal_distance)

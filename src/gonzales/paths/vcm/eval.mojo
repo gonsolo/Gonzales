@@ -120,7 +120,7 @@ def _vcm_nee_surface(
         var pol = _vcm_simple_light_policy(sd, li, ls, v, eta_x, dvcm, dvc, _vcm_cos_at(sd, v, ls.wi), wavelengths)
         total += _vcm_nee_one(sd, v, ctx, ls, pol, tab, pos, gn_geo, beta, cur_med_idx, scratch, wavelengths, spawn_eps, two_sided, long_path)
     for inf_i in range(Int(sd.infiniteLightCount)):
-        var ls = _sample_infinite_light_nee(sd.infiniteLights[unsafe_offset=inf_i], Point2f(pcg.next_float(), pcg.next_float()), pos)
+        var ls = _sample_infinite_light_nee(sd.infiniteLights[unsafe_offset=inf_i], pcg.next_2d(), pos)
         var (_c, r) = _scene_bounding_sphere(sd)
         var le = _lobe_eval[want_pdfs=True](v, ls.wi, sd, sd.spectral.coeffs, sd.spectral.res, sd.spectral.cie_x, sd.spectral.cie_y, sd.spectral.cie_z, sd.spectral.d65, wavelengths)
         # `scoped` decides: a kind with real densities gets the balance weight over all four strategies.

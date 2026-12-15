@@ -34,7 +34,7 @@
 # corruption risk documented elsewhere (modular/modular#6759, later
 # retracted by its own author as unreproducible, but avoided defensively).
 from std.math import sqrt, sin, cos, acos, abs, max, floor
-from gonzales.core.geometry import safe_sqrt, PI, dot, Vec3f
+from gonzales.core.geometry import safe_sqrt, PI, dot, Vec3f, Point2f
 from gonzales.scene.appearance.materials import MeasuredBRDF
 from gonzales.core.spectrum import SampledWavelengths, SpectralSample
 from gonzales.core.geometry import _atan2f
@@ -230,13 +230,13 @@ def _pl2d_sample2(
     xs: Int, ys: Int, stride_phi: Int, stride_theta: Int,
     phi_i: Pointer[Float32, MutUntrackedOrigin], n_phi: Int,
     theta_i: Pointer[Float32, MutUntrackedOrigin], n_theta: Int,
-    u0: Float32, u1: Float32, phi_o: Float32, theta_o: Float32,
+    u: Point2f, phi_o: Float32, theta_o: Float32,
 ) -> Tuple[Float32, Float32, Float32]:
     """PiecewiseLinear2D<2>::Sample -- returns (px, py, pdf). Used for vndf
     and luminance, which share Dimension=2/param-axis shape (differ only in
     which data/marg/cond arrays are passed)."""
     comptime ONE_MINUS_EPS = Float32(0.99999994)
-    var sx = u0; var sy = u1
+    var sx = u.x; var sy = u.y
     if sx > ONE_MINUS_EPS: sx = ONE_MINUS_EPS
     if sx < Float32(1.0) - ONE_MINUS_EPS: sx = Float32(1.0) - ONE_MINUS_EPS
     if sy > ONE_MINUS_EPS: sy = ONE_MINUS_EPS
@@ -616,7 +616,7 @@ def bxdf_pdf_measured(
 def bxdf_sample_measured(
     mb: MeasuredBRDF,
     wo_l: Vec3f,
-    u0: Float32, u1: Float32,
+    u: Point2f,
     wavelengths: SampledWavelengths,
     spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
     spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
@@ -658,13 +658,13 @@ def bxdf_sample_measured(
         mb.lum_data, mb.lum_marg, mb.lum_cond, Int(mb.lum_xs), Int(mb.lum_ys),
         Int(mb.stride2_phi), Int(mb.stride2_theta),
         mb.phi_i, Int(mb.n_phi_i), mb.theta_i, Int(mb.n_theta_i),
-        u0, u1, phi_o, theta_o,
+        u, phi_o, theta_o,
     )
     var (u_wm_x, u_wm_y, vndf_pdf) = _pl2d_sample2(
         mb.vndf_data, mb.vndf_marg, mb.vndf_cond, Int(mb.vndf_xs), Int(mb.vndf_ys),
         Int(mb.stride2_phi), Int(mb.stride2_theta),
         mb.phi_i, Int(mb.n_phi_i), mb.theta_i, Int(mb.n_theta_i),
-        lum_x, lum_y, phi_o, theta_o,
+        Point2f(lum_x, lum_y), phi_o, theta_o,
     )
 
     var phi_m = _measured_u2phi(u_wm_y)

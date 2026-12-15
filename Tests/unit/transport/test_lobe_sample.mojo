@@ -6,7 +6,7 @@
 from std.math import abs, sqrt, cos, sin
 from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, TestSuite
-from gonzales.core.geometry import RGB, Vec3f, PI
+from gonzales.core.geometry import RGB, Vec3f, PI, Point2f
 from gonzales.scene.appearance.materials import Material, MatKind, LobeKind, MeasuredBRDF
 from gonzales.scene.shapes.curves import Curve
 from gonzales.transport.bxdf import BSDF, LobeTables
@@ -73,7 +73,7 @@ def _check_consistency(name: String, c: BSDF, tab: LobeTables) raises:
     var uniform = Float64(0)
     var worst_pdf = Float32(0)
     for _ in range(N):
-        var s = c.sample(rng.next_float(), rng.next_float(), rng.next_float(), rng.next_float(), tab_h, wl)
+        var s = c.sample(rng.next_float(), rng.next_2d(), rng.next_float(), tab_h, wl)
         if s.valid and not s.is_delta:
             sampled += Float64(s.weight.v0)
             var le_s = c.f[want_pdfs=True](s.wi, tab_h, wl)
@@ -131,7 +131,7 @@ def test_ggx_mirror_is_delta() raises:
     var wl = sample_wavelengths(Float32(0.37))
     var c = _ctx(LobeKind.ggx, -1, RGB(Float32(0.9)), Float32(0.6), False)
     c.param = Float32(0)
-    var s = c.sample(Float32(0.5), Float32(0.5), Float32(0.5), Float32(0.5), tab_h, wl)
+    var s = c.sample(Float32(0.5), Point2f(0.5), Float32(0.5), tab_h, wl)
     assert_true(s.valid and s.is_delta, "a smooth conductor samples a delta mirror")
     # mirror of wo about +z
     assert_true(abs(s.wi[0] + c.wo[0]) < Float32(1e-5) and abs(s.wi[2] - c.wo[2]) < Float32(1e-5), "mirror direction")

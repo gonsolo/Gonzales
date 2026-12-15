@@ -166,7 +166,7 @@ def test_conductor_sample_white_furnace() raises:
             var gc = _gc(_wo_at(_mu_o_at(mi)))
             var total = Float32(0.0)
             for _ in range(N):
-                var bs = bxdf_sample_conductor(gc, mat, rng.next_float(), rng.next_float())
+                var bs = bxdf_sample_conductor(gc, mat, rng.next_2d())
                 if bs.is_valid != Int8(0):
                     total += bs.f.r
             var e = total / Float32(N)
@@ -194,7 +194,7 @@ def test_conductor_sample_matches_pdf() raises:
             var wo = _wo_at(_mu_o_at(mi))
             var gc = _gc(wo)
             for _ in range(2000):
-                var bs = bxdf_sample_conductor(gc, mat, rng.next_float(), rng.next_float())
+                var bs = bxdf_sample_conductor(gc, mat, rng.next_2d())
                 if bs.is_valid == Int8(0):
                     continue
                 var cos_i = dot(bs.wi, n)

@@ -188,15 +188,13 @@ def _bdpt_camera_path_init[use_gpu: Bool](
     """A camera subpath's start: the primary ray and its MIS carries."""
     # JITTER. This was `px + 0.5` -- the pixel CENTRE, identically for every
     # sample. VCM was the only integrator that did not jitter: the path tracer
-    var u_fx = pcg.next_float()
-    var u_fy = pcg.next_float()
-    var (dfx, dfy) = film_filter_offset(u_fx, u_fy, film_filter)
-    var fX = Float32(px) + Float32(0.5) + dfx
-    var fY = Float32(py) + Float32(0.5) + dfy
-    var ul0 = Float32(0.5); var ul1 = Float32(0.5)
+    var df = film_filter_offset(pcg.next_2d(), film_filter)
+    var fX = Float32(px) + Float32(0.5) + df.x
+    var fY = Float32(py) + Float32(0.5) + df.y
+    var ul = Point2f(0.5)
     if lens.radius > Float32(0):
-        ul0 = pcg.next_float(); ul1 = pcg.next_float()
-    var (rd0, ro0, _cl) = camera_ray_from_film_xy(fX, fY, r2c, c2w, lens, ul0, ul1)
+        ul = pcg.next_2d()
+    var (rd0, ro0, _cl) = camera_ray_from_film_xy(fX, fY, r2c, c2w, lens, ul)
     var cam_ray = motion.at(time).camera_ray(Ray(ro0, rd0))
     var rd = cam_ray.direction
     var ro = cam_ray.origin
@@ -242,7 +240,7 @@ def _vcm_scatter(
 ) -> LobeSample:
     """Scatter at a stored vertex through THE lobe sampler (bxdf.mojo's
     lobe_sample) and advance VCM's carries. `adjoint` on the light subpath."""
-    var s = (_vertex_ctx(v, adjoint)).sample(pcg.next_float(), pcg.next_float(), pcg.next_float(), pcg.next_float(), LobeTables(sd.materials, sd.curves, sd.measuredBrdfs, sd.spectral, sd.mediums), wavelengths)
+    var s = (_vertex_ctx(v, adjoint)).sample(pcg.next_float(), pcg.next_2d(), pcg.next_float(), LobeTables(sd.materials, sd.curves, sd.measuredBrdfs, sd.spectral, sd.mediums), wavelengths)
     if not s.valid:
         return s
     if s.is_delta:
@@ -408,7 +406,7 @@ def _vcm_sss_exit_scatter(
     mut ro: Point3f, mut rd: Vec3f, mut beta: SpectralSample, mut dvcm: Float32, mut dvc: Float32, mut dvm: Float32,
 ) -> Float32:
     """Leaves a walk's exit along its cosine-sampled lobe; returns cos_out. The reverse density is the entry choice 1 - F."""
-    var out = sss_leave(ex.n_o, eta, pcg.next_float(), pcg.next_float())
+    var out = sss_leave(ex.n_o, eta, pcg.next_2d())
     rd = vec3f(out.wi)
     ro = ex.x_o + rd * Float32(0.0002)
     var cos_out = out.cos_out
@@ -612,7 +610,7 @@ def _bdpt_camera_path_bounce[use_gpu: Bool, defer_walk: Bool = False](
                 # CACHE's per-path slot count, and the camera subpath stores
                 var eta_v = VcmStrategies.merge_density(sd, v, mis_vm_weight_factor)
                 var (dvcm_v, dvc_v, dvm_v, wi_v) = vcm_phase_scatter(
-                    -ray_dir, med.med.g, pcg.next_float(), pcg.next_float(),
+                    -ray_dir, med.med.g, pcg.next_2d(),
                     st.dvcm, st.dvc, st.dvm, mis_vc_weight_factor, eta_v)
                 st.dvcm = dvcm_v; st.dvc = dvc_v; st.dvm = dvm_v
                 st.prev_sig_t = ff.sig_t

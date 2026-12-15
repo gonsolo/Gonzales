@@ -15,7 +15,7 @@ Two rules cover every vertex:
 Delta dielectrics reset dVCM to 0. Volume vertices carry the same recursion with
 no cosine (Scenes/vcm_volume_mis_derivation.py).
 """
-from gonzales.core.geometry import PI, Vec3f
+from gonzales.core.geometry import PI, Vec3f, Point2f
 from gonzales.scene.appearance.media import hg_sample
 
 
@@ -64,11 +64,11 @@ def vcm_scatter_carries(
 
 @always_inline
 def vcm_phase_scatter(
-                        wo: Vec3f, g: Float32, u1: Float32, u2: Float32,
+                        wo: Vec3f, g: Float32, u: Point2f,
                         dvcm: Float32, dvc: Float32, dvm: Float32,
                         mis_vc_weight_factor: Float32, eta: Float32) -> Tuple[Float32, Float32, Float32, Vec3f]:
     """A volume vertex's scatter: the carries and the new direction. No cosine, and the phase function is symmetric."""
-    var hs = hg_sample(wo, g, u1, u2)
+    var hs = hg_sample(wo, g, u)
     var (a, b, c) = vcm_scatter_carries(dvcm, dvc, dvm, Float32(1) / hs[3], hs[3], hs[3], mis_vc_weight_factor, eta)
     return (a, b, c, Vec3f(hs[0], hs[1], hs[2]))
 

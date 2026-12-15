@@ -12,7 +12,7 @@ from std.testing import assert_true, TestSuite
 from gonzales.scene.appearance.light_tree import light_tree_empty
 from gonzales.scene.shapes.motion import MotionTable
 from gonzales.scene.appearance.footprint import CameraFootprint
-from gonzales.core.geometry import RGB, Point3f, Vec3f
+from gonzales.core.geometry import RGB, Point3f, Vec3f, Point2f
 from gonzales.scene.appearance.materials import Material, MeasuredBRDF
 from gonzales.transport.render_state import ShadowTask, SuppressTask, PathState, MIN_RAY_PDF_NONE, SssWalk
 from gonzales.scene.appearance.materials import GpuTexture, NormalSlopeMap
@@ -295,7 +295,7 @@ def _run_two_bounce(gi_active: Bool) -> SpectralSample:
     var pcg0 = PCG32(UInt64(1), UInt64(1))
     _shade_diffuse_nee[False, False](path_arr, ctx0, x1_normal, x1_hit, x1_alb,
         Vec3f(0.0, 0.0, 1.0),
-        Float32(0.5), Float32(0.5), Float32(0.5), Float32(0.5), Float32(0.5),
+        Float32(0.5), Point2f(0.5), Point2f(0.5),
         pcg0, null_guide(), reservoir_io_null(), -1)
 
     # Mimics shade_diffuse's own continuation-sampling epilogue
@@ -320,7 +320,7 @@ def _run_two_bounce(gi_active: Bool) -> SpectralSample:
     var pcg1 = PCG32(UInt64(2), UInt64(1))
     _shade_diffuse_nee[False, False](path_arr, ctx1, x2_normal, x2_hit, x2_alb,
         Vec3f(0.0, 0.0, 1.0),
-        Float32(0.5), Float32(0.5), Float32(0.5), Float32(0.5), Float32(0.5),
+        Float32(0.5), Point2f(0.5), Point2f(0.5),
         pcg1, null_guide(), reservoir_io_null(), -1)
 
     var result = path_arr[unsafe_offset=0].estimate

@@ -150,8 +150,7 @@ def _bdpt_light_path_init[use_gpu: Bool](
         var side_pdf = area_light_side_pdf(al)
 
         # Cosine-weighted emission direction
-        var du1 = pcg.next_float(); var du2 = pcg.next_float()
-        var pdir = _cosine_hemisphere_sample(ln, du1, du2)
+        var pdir = _cosine_hemisphere_sample(ln, pcg.next_2d())
 
         # Light vertex (the emission point, s=1 strategy connects here directly).
         # beta = 1/p_A = area × n_lights (area sampling PDF correction only).
@@ -211,7 +210,7 @@ def _bdpt_light_path_init[use_gpu: Bool](
         var dl = distant_light_at(motion, sd.distantLights, light_pick - n_area - n_sphere)
         var (center, radius) = _scene_bounding_sphere(sd)
         var dir = Vec3f(dl.direction.x, dl.direction.y, dl.direction.z)
-        var disk_pt = _sample_disk_perpendicular(dir, center, radius, Point2f(pcg.next_float(), pcg.next_float()))
+        var disk_pt = _sample_disk_perpendicular(dir, center, radius, pcg.next_2d())
         # Phi_light = emission(irradiance) × disk_area; p_i = 1/n_lights;
         # pdf_pos = 1/disk_area; pdf_dir = 1 (delta) → flux = emission × disk_area × n_lights.
         flux = spec_illum(sd.spectral.coeffs, sd.spectral.res, sd.spectral.cie_x, sd.spectral.cie_y, sd.spectral.cie_z, sd.spectral.d65, dl.emission.r, dl.emission.g, dl.emission.b, wavelengths) * (inv_pick * PI * radius * radius)
@@ -228,11 +227,11 @@ def _bdpt_light_path_init[use_gpu: Bool](
         var (center, radius) = _scene_bounding_sphere(sd)
         # _sample_infinite_light_dir returns env_dir in the NEE convention
         # ("direction FROM a shading point TOWARD the light" — same as
-        var (env_dir, env_rgb, pdf_dir) = _sample_infinite_light_dir(il, Point2f(pcg.next_float(), pcg.next_float()))
+        var (env_dir, env_rgb, pdf_dir) = _sample_infinite_light_dir(il, pcg.next_2d())
         if pdf_dir <= Float32(0):
             return _null_light_path_state()   # infinite-light dir sample had zero pdf
         var emit_dir = -env_dir
-        var disk_pt = _sample_disk_perpendicular(emit_dir, center, radius, Point2f(pcg.next_float(), pcg.next_float()))
+        var disk_pt = _sample_disk_perpendicular(emit_dir, center, radius, pcg.next_2d())
         if not il.portal_emits(disk_pt, emit_dir):
             return _null_light_path_state()
         # Same derivation as distant, but pdf_dir is the CDF's solid-angle pdf
@@ -412,7 +411,7 @@ def _bdpt_light_path_bounce[use_gpu: Bool, defer_walk: Bool = False](
                 # 0 for them -- this function's own docstring: they have no
                 var eta_v = VcmStrategies.merge_density(sd, v, mis_vm_weight_factor)
                 var (dvcm_v, dvc_v, dvm_v, wi_v) = vcm_phase_scatter(
-                    -ray_dir, med.med.g, pcg.next_float(), pcg.next_float(),
+                    -ray_dir, med.med.g, pcg.next_2d(),
                     st.dvcm, st.dvc, st.dvm, mis_vc_weight_factor, eta_v)
                 st.dvcm = dvcm_v; st.dvc = dvc_v; st.dvm = dvm_v
                 st.prev_sig_t = ff.sig_t

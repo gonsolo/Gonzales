@@ -75,7 +75,7 @@ def shade_diffuse_transmission[use_gpu: Bool, enqueue_shadow: Bool](
 
     var pcg = PCG32(path_ptr[].pcgState, path_ptr[].pcgInc)
     var (bs, bounce_normal, lobe_alb, lobe_w, _) = bxdf_sample_diffuse_transmit(
-        normal, refl, trans, pcg.next_float(), pcg.next_float(), pcg.next_float())
+        normal, refl, trans, pcg.next_float(), pcg.next_2d())
     if bs.is_valid == Int8(0):
         path_ptr[].active = 0
         path_ptr[].pcgState = pcg.state
@@ -94,7 +94,7 @@ def shade_diffuse_transmission[use_gpu: Bool, enqueue_shadow: Bool](
     # up to 2 glass surfaces between hit_point and the light — parameterized by
     # the chosen lobe's normal/albedo and its selection-weight compensation.
     _nee_area_lights[enqueue_shadow](path_ptr, ctx, bounce_normal, hit_point, lobe_alb,
-        pcg.next_float(), pcg.next_float(), pcg.next_float(), pcg, null_guide(), lobe_w)
+        pcg.next_float(), pcg.next_2d(), pcg, null_guide(), lobe_w)
 
     # ── Distant/point/sphere/infinite NEE, via the shared Light interface +
     # BxDF interface (_nee_weight_simple, mat_kind=0=diffuse — this lobe's
@@ -117,7 +117,7 @@ def shade_diffuse_transmission[use_gpu: Bool, enqueue_shadow: Bool](
                                      lobe_alb, Float32(0.0), Int32(0), wo_dt, pcg,
                                      null_guide(), lobe_w)
     for inf_i in range(ctx.lights.infinite_count):
-        var ls_e = _sample_infinite_light_nee(ctx.lights.infinite_lights[unsafe_offset=inf_i], Point2f(pcg.next_float(), pcg.next_float()), point3f(hit_point))
+        var ls_e = _sample_infinite_light_nee(ctx.lights.infinite_lights[unsafe_offset=inf_i], pcg.next_2d(), point3f(hit_point))
         var w_e = _nee_weight_simple_spectral(ls_e, LobeKind.lambertian, lobe_alb, Float32(0), bounce_normal, wo_dt, ctx.spectral.coeffs, ctx.spectral.res, ctx.spectral.cie_x, ctx.spectral.cie_y, ctx.spectral.cie_z, ctx.spectral.d65, path_ptr[].wavelengths, LobeTables(ctx.materials, ctx.curves, ctx.measured_brdfs, ctx.spectral, ctx.mediums)) * lobe_w
         if not w_e.is_black():
             var contrib_e = path_ptr[].throughput * w_e
@@ -171,13 +171,13 @@ def _shade_principled[enqueue_shadow: Bool, defer_only: Bool](
     var ps = min(max(spec_e / max(spec_e + kd * alb.luma(), Float32(1e-6)), Float32(0.1)), Float32(0.9))
 
     var ss = _draw_sobol_8(path_ptr, ctx.sobol_matrices)
-    var ls_area = _sample_area_light_nee_u(path_ptr, ctx, hit_point, ss.light, ss.bary1, ss.bary2, pcg)
+    var ls_area = _sample_area_light_nee_u(path_ptr, ctx, hit_point, ss.light, ss.bary, pcg)
     _principled_nee[enqueue_shadow, defer_only](path_ptr, ctx, hit_point, ls_area, ls_area.dist * Float32(0.9999), normal, wo, Rd, f0, a, ps)
     for li in range(_nee_simple_light_count(ctx)):
         var res = _nee_sample_simple_light(ctx, li, hit_point, pcg, motion=ctx.motion.at(path_ptr[].time))
         _principled_nee[enqueue_shadow, defer_only](path_ptr, ctx, hit_point, res[0].copy(), res[1], normal, wo, Rd, f0, a, ps)
     for inf_i in range(ctx.lights.infinite_count):
-        var ls_inf = _sample_infinite_light_nee(ctx.lights.infinite_lights[unsafe_offset=inf_i], Point2f(ss.env1, ss.env2) if inf_i == 0 else Point2f(pcg.next_float(), pcg.next_float()), point3f(hit_point))
+        var ls_inf = _sample_infinite_light_nee(ctx.lights.infinite_lights[unsafe_offset=inf_i], ss.env if inf_i == 0 else pcg.next_2d(), point3f(hit_point))
         _principled_nee[enqueue_shadow, defer_only](path_ptr, ctx, hit_point, ls_inf, ls_inf.dist, normal, wo, Rd, f0, a, ps)
 
     if walk_w > Float32(0):
@@ -195,11 +195,11 @@ def _shade_principled[enqueue_shadow: Bool, defer_only: Bool](
         var frame = Frame.from_z(normal)
         var tx = Vec3f(frame.x.x, frame.x.y, frame.x.z)
         var ty = Vec3f(frame.y.x, frame.y.y, frame.y.z)
-        var hl = sample_ggx_vndf(Vec3f(dot(wo, tx), dot(wo, ty), mu_o), a, a, ss.scat1, ss.scat2)
+        var hl = sample_ggx_vndf(Vec3f(dot(wo, tx), dot(wo, ty), mu_o), a, a, ss.scat)
         var h = tx * hl.x + ty * hl.y + normal * hl.z
         wi = h * (Float32(2) * dot(wo, h)) - wo
     else:
-        var cs = sample_cosine_hemisphere_world(ss.scat1, ss.scat2, normal)
+        var cs = sample_cosine_hemisphere_world(ss.scat, normal)
         wi = cs[0]
     var cos_i = dot(normal, wi)
     if cos_i <= Float32(0):
@@ -285,7 +285,7 @@ def _sss_walk_enter(
     var cos_ni = dot(normal, wo)
     var gn = face_toward(geo_normal, wo)
     var a_ggx = max(alpha_coat, Float32(1e-4))
-    var hl = sample_ggx_vndf(Vec3f(dot(wo, tx), dot(wo, ty), cos_ni), a_ggx, a_ggx, pcg.next_float(), pcg.next_float())
+    var hl = sample_ggx_vndf(Vec3f(dot(wo, tx), dot(wo, ty), cos_ni), a_ggx, a_ggx, pcg.next_2d())
     path_ptr[].pcgState = pcg.state
     var h = tx * hl.x + ty * hl.y + normal * hl.z
     var neta = Float32(1) / min(max(ior, Float32(1.01)), Float32(3.8))
@@ -379,7 +379,7 @@ def _shade_sss_exit[enqueue_shadow: Bool](
     _lobe_nee[enqueue_shadow](path_ptr, ctx, white, hit_point, pcg)
     if interior:
         _mnee_at_walk_exit(path_ptr, ctx, n, hit_point, path_ptr[].sss.eta, pcg)
-    var out = sss_leave(n, path_ptr[].sss.eta, pcg.next_float(), pcg.next_float())
+    var out = sss_leave(n, path_ptr[].sss.eta, pcg.next_2d())
     path_ptr[].pcgState = pcg.state
     if out.pdf <= Float32(0) or dot(out.wi, gn) <= Float32(0):
         path_ptr[].active = 0
@@ -441,7 +441,7 @@ def shade_coated_diffuse[use_gpu: Bool, enqueue_shadow: Bool, defer_only: Bool =
     var bsdf = BSDF(LobeKind.layered, True, False, normal, wo, alb, Int32(inter.primId.materialIndex), coat_alpha,
                     Float32(0), Int32(-1), Float32(0), Float32(0), True, False)
     _lobe_nee[enqueue_shadow, defer_only](path_ptr, ctx, bsdf, hit_point, pcg)
-    var s = bsdf.sample[want_rev=False](pcg.next_float(), pcg.next_float(), pcg.next_float(), Float32(0),
+    var s = bsdf.sample[want_rev=False](pcg.next_float(), pcg.next_2d(), Float32(0),
                                         LobeTables(ctx.materials, ctx.curves, ctx.measured_brdfs, ctx.spectral, ctx.mediums), path_ptr[].wavelengths)
     _lobe_bounce[False](path_ptr, ctx, s, hit_point, geo_normal, alb, pcg, diffuse=True)
 
@@ -567,7 +567,7 @@ def shade_dielectric[use_gpu: Bool, enqueue_shadow: Bool](
 
     var pcg = PCG32(path_ptr[].pcgState, path_ptr[].pcgInc)
     var (bs, normal, new_dielectric_ior, new_previous_dielectric_ior) = bxdf_sample_dielectric(
-        geom_normal, ray_dir, ior, force_entering, _draw_sobol_8(path_ptr, ctx.sobol_matrices).scat1,
+        geom_normal, ray_dir, ior, force_entering, _draw_sobol_8(path_ptr, ctx.sobol_matrices).scat.x,
         path_ptr[].current_dielectric_ior, path_ptr[].previous_dielectric_ior)
     var is_reflect = (Int(bs.flags) & Int(BxDFFlags.reflect)) != 0
     # ── Spatially varying subsurface reflectance ──────────────────────────
@@ -655,9 +655,9 @@ def _shade_rough_dielectric[enqueue_shadow: Bool](
     var bsdf = BSDF(LobeKind.rough_dielectric, True, False, n, wo, RGB(Float32(1)), Int32(mat_idx),
                     max(mat.roughU, mat.roughV), Float32(0), Int32(-1), Float32(0), Float32(0), False, False)
     var ss = _draw_sobol_8(path_ptr, ctx.sobol_matrices)
-    var ls_area = _sample_area_light_nee_u(path_ptr, ctx, hit_raw, ss.light, ss.bary1, ss.bary2, pcg)
-    _lobe_nee_with[BSDF, enqueue_shadow](path_ptr, ctx, bsdf, hit_raw, ls_area, Point2f(ss.env1, ss.env2), True, pcg, n)
-    var s = bsdf.sample[want_rev=False](ss.rr, ss.scat1, ss.scat2, Float32(0),
+    var ls_area = _sample_area_light_nee_u(path_ptr, ctx, hit_raw, ss.light, ss.bary, pcg)
+    _lobe_nee_with[BSDF, enqueue_shadow](path_ptr, ctx, bsdf, hit_raw, ls_area, ss.env, True, pcg, n)
+    var s = bsdf.sample[want_rev=False](ss.rr, ss.scat, Float32(0),
                                         LobeTables(ctx.materials, ctx.curves, ctx.measured_brdfs, ctx.spectral, ctx.mediums), path_ptr[].wavelengths)
     if s.valid and s.transmit:
         # The radiance f carried 1/etap^2, which eta_scale undoes for Russian roulette (pbrt's etaScale); the
@@ -769,7 +769,7 @@ def shade_conductor[use_gpu: Bool, enqueue_shadow: Bool](
         _lobe_nee[enqueue_shadow](path_ptr, ctx, bsdf, hit_point, pcg)
         if gsms:
             _glossy_sms_nee(path_ptr, ctx, bsdf, hit_point, pcg)
-    var s = bsdf.sample(pcg.next_float(), pcg.next_float(), pcg.next_float(), Float32(0),
+    var s = bsdf.sample(pcg.next_float(), pcg.next_2d(), Float32(0),
                         LobeTables(ctx.materials, ctx.curves, ctx.measured_brdfs, ctx.spectral, ctx.mediums), path_ptr[].wavelengths)
     _lobe_bounce[False](path_ptr, ctx, s, hit_point, geo_normal, mat_eff.albedo, pcg)
     if gsms and s.valid:   # a chain this direction starts is glossy SMS's too (_glossy_sms_bsdf_weight)
@@ -890,7 +890,7 @@ def shade_measured[use_gpu: Bool, enqueue_shadow: Bool](
                     Float32(0), Int32(-1), Float32(0), Float32(0), True, False)
     _lobe_nee[enqueue_shadow](path_ptr, ctx, bsdf, hit_point, pcg)
 
-    var s = bsdf.sample(Float32(0), pcg.next_float(), pcg.next_float(), Float32(0),
+    var s = bsdf.sample(Float32(0), pcg.next_2d(), Float32(0),
                         LobeTables(ctx.materials, ctx.curves, ctx.measured_brdfs, ctx.spectral, ctx.mediums), path_ptr[].wavelengths)
     _lobe_bounce[True](path_ptr, ctx, s, hit_point, hit_normal, RGB(Float32(0)), pcg)
 
@@ -917,9 +917,9 @@ def shade_hair[use_gpu: Bool, enqueue_shadow: Bool](
                                 Float32(0), Float32(0), Int32(curve_idx), inter.u, inter.v, False, False), mat, tab)
     var pcg = PCG32(path_ptr[].pcgState, path_ptr[].pcgInc)
     var ss = _draw_sobol_8(path_ptr, ctx.sobol_matrices)
-    var ls_area = _sample_area_light_nee_u(path_ptr, ctx, hit_base, ss.light, ss.bary1, ss.bary2, pcg)
-    _lobe_nee_with[HairBSDF, enqueue_shadow](path_ptr, ctx, bsdf, hit_base, ls_area, Point2f(ss.env1, ss.env2), True, pcg)
-    var s = bsdf.sample[want_rev=False](ss.rr, ss.scat1, ss.scat2, pcg.next_float(), tab, path_ptr[].wavelengths)
+    var ls_area = _sample_area_light_nee_u(path_ptr, ctx, hit_base, ss.light, ss.bary, pcg)
+    _lobe_nee_with[HairBSDF, enqueue_shadow](path_ptr, ctx, bsdf, hit_base, ls_area, ss.env, True, pcg)
+    var s = bsdf.sample[want_rev=False](ss.rr, ss.scat, pcg.next_float(), tab, path_ptr[].wavelengths)
     # Albedo AOV: the TT lobe's colour, the closest hair has to a diffuse one.
     _lobe_bounce[False](path_ptr, ctx, s, hit_base, cf[3], bsdf.hc.A1, pcg, curve_offset_eps(cf[4]))
 
@@ -932,10 +932,8 @@ def _shade_diffuse_nee[use_gpu: Bool, enqueue_shadow: Bool, mnee: Bool = True, d
     alb: RGB,
     wo: Vec3f,
     u_light: Float32,
-    u_bary1: Float32,
-    u_bary2: Float32,
-    u_env1: Float32,
-    u_env2: Float32,
+    u_bary: Point2f,
+    u_env: Point2f,
     mut pcg: PCG32,
     guide_write: GuideGrid = null_guide(),
     restir_io: ReservoirIO = reservoir_io_null(),
@@ -975,12 +973,12 @@ def _shade_diffuse_nee[use_gpu: Bool, enqueue_shadow: Bool, mnee: Bool = True, d
     # is unaffected.
     var sms_io_this_bounce = sms_io if path_ptr[].bounce == Int32(0) else sms_reservoir_io_null()
     comptime if defer_only:
-        _nee_area_lights[enqueue_shadow, mnee, True](path_ptr, ctx, normal, hit_point, alb, u_light, u_bary1, u_bary2, pcg, guide_write)
+        _nee_area_lights[enqueue_shadow, mnee, True](path_ptr, ctx, normal, hit_point, alb, u_light, u_bary, pcg, guide_write)
     else:
         if ctx.use_restir and path_ptr[].bounce == Int32(0):
             di_temporal_step(path_ptr, ctx, hit_point, normal, alb, pcg, restir_io, pixel_idx)
         else:
-            _nee_area_lights[enqueue_shadow, mnee](path_ptr, ctx, normal, hit_point, alb, u_light, u_bary1, u_bary2, pcg, guide_write,
+            _nee_area_lights[enqueue_shadow, mnee](path_ptr, ctx, normal, hit_point, alb, u_light, u_bary, pcg, guide_write,
                 sms_io=sms_io_this_bounce, pixel_idx=pixel_idx)
 
         # ── ReSTIR GI (Phase 4.1's remaining half) ───────────────────────────────
@@ -1028,7 +1026,7 @@ def _shade_diffuse_nee[use_gpu: Bool, enqueue_shadow: Bool, mnee: Bool = True, d
 
     # ── Infinite (env-map) light NEE ──────────────────────────────────────────
     for inf_i in range(ctx.lights.infinite_count):
-        _nee_infinite_light[enqueue_shadow, defer_only](path_ptr, ctx, ctx.lights.infinite_lights[unsafe_offset=inf_i], normal, hit_point, alb, u_env1, u_env2, pcg, guide_write)
+        _nee_infinite_light[enqueue_shadow, defer_only](path_ptr, ctx, ctx.lights.infinite_lights[unsafe_offset=inf_i], normal, hit_point, alb, u_env, pcg, guide_write)
 
 
 # Unified NEE core — comptime-specialized for CPU (use_gpu=False) and GPU (use_gpu=True).
@@ -1069,16 +1067,13 @@ def shade_diffuse[use_gpu: Bool, enqueue_shadow: Bool, mnee: Bool = True, defer_
     # Per-dimension scrambling is derived from pcgInc (unique per path).
     var ss = _draw_sobol_8(path_ptr, ctx.sobol_matrices)
     var u_light = ss.light
-    var u_bary1 = ss.bary1
-    var u_bary2 = ss.bary2
-    var u_env1  = ss.env1
-    var u_env2  = ss.env2
-    var u_scat1 = ss.scat1
-    var u_scat2 = ss.scat2
+    var u_bary  = ss.bary
+    var u_env   = ss.env
+    var u_scat  = ss.scat
     var u_rr    = ss.rr
 
     _shade_diffuse_nee[use_gpu, enqueue_shadow, mnee, defer_only](path_ptr, ctx, normal, hit_point, alb, gc.wo,
-        u_light, u_bary1, u_bary2, u_env1, u_env2, pcg, guide_write, restir_io, pixel_idx, sms_io)
+        u_light, u_bary, u_env, pcg, guide_write, restir_io, pixel_idx, sms_io)
 
     # ── Scatter direction: 50/50 mixture of guide and cosine-weighted BSDF ──────
     # The guide is active when its energy pointer is a real allocation (Int > 1).
@@ -1090,7 +1085,7 @@ def shade_diffuse[use_gpu: Bool, enqueue_shadow: Bool, mnee: Bool = True, defer_
 
     if guide_is_active(ctx.guide):
         var cell = guide_pos_to_cell(ctx.guide, Point3f(hit_point[0], hit_point[1], hit_point[2]))
-        var bsdf_s = sample_cosine_hemisphere_world(u_scat1, u_scat2, normal)
+        var bsdf_s = sample_cosine_hemisphere_world(u_scat, normal)
         var bsdf_dir = bsdf_s[0]
         var pdf_b = bsdf_s[1]  # cos(theta)/π at bsdf_dir
         # Only apply 50/50 mixture when this cell has training data.
@@ -1128,7 +1123,7 @@ def shade_diffuse[use_gpu: Bool, enqueue_shadow: Bool, mnee: Bool = True, defer_
             cos_theta = pdf_b * PI
             pdf_mix = pdf_b
     else:
-        var bsdf_s = sample_cosine_hemisphere_world(u_scat1, u_scat2, normal)
+        var bsdf_s = sample_cosine_hemisphere_world(u_scat, normal)
         dir = bsdf_s[0]
         cos_theta = bsdf_s[1] * PI  # cos_theta = pdf * π
         pdf_mix = bsdf_s[1]

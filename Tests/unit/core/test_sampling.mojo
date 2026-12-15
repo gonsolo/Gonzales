@@ -4,7 +4,7 @@ from gonzales.core.sampling import (
     power_heuristic, sample_cosine_hemisphere, reverse_bits32, encode_morton2, fast_owen_scramble, sobol_get_sample_index, sobol_index_pixel_part, sobol_index_sample_part, sobol_perm_lookup,
 )
 from gonzales.core.rng import mix_bits_u64
-from gonzales.core.geometry import fast_sincos
+from gonzales.core.geometry import fast_sincos, Point2f
 
 comptime EPS: Float32 = 1e-5
 
@@ -35,7 +35,7 @@ def test_power_heuristic_both_zero_hits_denom_guard() raises:
 
 def test_sample_cosine_hemisphere_z_matches_sqrt_one_minus_u1() raises:
     for u1 in [Float32(0.0), Float32(0.5), Float32(0.99)]:
-        var v = sample_cosine_hemisphere(u1, Float32(0.25))
+        var v = sample_cosine_hemisphere(Point2f(u1, Float32(0.25)))
         assert_true(_close(v.z, sqrt(Float32(1.0) - u1)))
 
 def test_sample_cosine_hemisphere_is_unit_length() raises:
@@ -43,12 +43,12 @@ def test_sample_cosine_hemisphere_is_unit_length() raises:
     must land on the unit sphere for any (u1,u2) in range."""
     for u1 in [Float32(0.1), Float32(0.4), Float32(0.9)]:
         for u2 in [Float32(0.05), Float32(0.5), Float32(0.95)]:
-            var v = sample_cosine_hemisphere(u1, u2)
+            var v = sample_cosine_hemisphere(Point2f(u1, u2))
             var len_sq = v.x * v.x + v.y * v.y + v.z * v.z
             assert_true(_close(len_sq, Float32(1.0)))
 
 def test_sample_cosine_hemisphere_stays_in_upper_hemisphere() raises:
-    var v = sample_cosine_hemisphere(Float32(0.3), Float32(0.7))
+    var v = sample_cosine_hemisphere(Point2f(Float32(0.3), Float32(0.7)))
     assert_true(v.z >= Float32(0.0))
 
 # ── reverse_bits32 ───────────────────────────────────────────────────────────

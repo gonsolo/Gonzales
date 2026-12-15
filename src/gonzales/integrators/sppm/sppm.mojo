@@ -249,15 +249,15 @@ struct SPPMPhoton(TrivialRegisterPassable):
 
 
 @always_inline
-def _cosine_hemisphere_sample(n: Vec3f, u1: Float32, u2: Float32) -> Vec3f:
+def _cosine_hemisphere_sample(n: Vec3f, u: Point2f) -> Vec3f:
     """Cosine-weighted random direction in the hemisphere around normal n
     (Frisvad tangent frame, same construction used for area-light emission
     sampling in _sppm_photon_pass)."""
-    var r_samp = sqrt(u1)
-    var theta = Float32(2.0) * PI * u2
+    var r_samp = sqrt(u.x)
+    var theta = Float32(2.0) * PI * u.y
     var lx = r_samp * cos(theta)
     var lz_loc = r_samp * sin(theta)
-    var ly = sqrt(max(Float32(0.0), Float32(1.0) - u1))
+    var ly = sqrt(max(Float32(0.0), Float32(1.0) - u.x))
     var sgn = Float32(1.0) if n[2] >= Float32(0.0) else Float32(-1.0)
     var a_tf = Float32(-1.0) / (sgn + n[2])
     var b_tf = n[0] * n[1] * a_tf
@@ -447,8 +447,7 @@ def sample_sphere_light_emission(
     var sz = sqrt(max(Float32(0), Float32(1) - cz * cz))
     var sphi = Float32(2) * PI * us2
     var sn = Vec3f(sz * cos(sphi), sz * sin(sphi), cz)
-    var du1 = pcg.next_float(); var du2 = pcg.next_float()
-    var dir = _cosine_hemisphere_sample(sn, du1, du2)
+    var dir = _cosine_hemisphere_sample(sn, pcg.next_2d())
     return (si, sph.center.to_simd() + sn * sph.radius, sn, dir)
 
 
@@ -612,7 +611,7 @@ def _photon_walk[tex_gpu: Bool](ref sd: SceneView, mat: Material, inter: Interse
     var ex = sss_hop[tex_gpu, adjoint=True](sd, mat, inter, hit.to_simd(), g_w, refracted, wl, pcg, outside_ior, motion=motion)
     if not ex.ok:
         return (vec3f(refracted), hit, False)
-    var out = sss_leave(ex.n_o, ex.eta, pcg.next_float(), pcg.next_float())
+    var out = sss_leave(ex.n_o, ex.eta, pcg.next_2d())
     flux *= ex.weight * SpectralSample(out.weight)
     var wi = vec3f(out.wi)
     return (wi, ex.x_o + wi * Float32(0.0002), True)
@@ -734,15 +733,13 @@ def _sppm_trace_visible_point[use_gpu: Bool](
     # visibly sharper than both the path tracer and pbrt. Still diversifies
     # which point on a dielectric-obscured surface (the caustic floor seen
     # through water) each of the vp_samples independent samples lands on.
-    var u_fx = pcg.next_float()
-    var u_fy = pcg.next_float()
-    var (dfx, dfy) = film_filter_offset(u_fx, u_fy, film_filter)
-    var fX = Float32(px) + Float32(0.5) + dfx
-    var fY = Float32(py) + Float32(0.5) + dfy
-    var ul0 = Float32(0.5); var ul1 = Float32(0.5)
+    var df = film_filter_offset(pcg.next_2d(), film_filter)
+    var fX = Float32(px) + Float32(0.5) + df.x
+    var fY = Float32(py) + Float32(0.5) + df.y
+    var ul = Point2f(0.5)
     if sd.lens.radius > Float32(0):
-        ul0 = pcg.next_float(); ul1 = pcg.next_float()
-    var (rd0, ro0, _) = camera_ray_from_film_xy(fX, fY, r2c, c2w, sd.lens, ul0, ul1)
+        ul = pcg.next_2d()
+    var (rd0, ro0, _) = camera_ray_from_film_xy(fX, fY, r2c, c2w, sd.lens, ul)
     vp.time = time
     var motion = sd.motion.at(vp.time)
     var cam_ray = motion.camera_ray(Ray(ro0, rd0))
@@ -970,7 +967,7 @@ def _sppm_trace_visible_point[use_gpu: Bool](
                         vp.env += vp.beta * RGB(gr, gg, gb)
                         if gsms_dbg == Int32(1):
                             dbg += vp.beta * RGB(gr, gg, gb)
-                    var s_v = bsdf_g.sample(pcg.next_float(), pcg.next_float(), pcg.next_float(), pcg.next_float(),
+                    var s_v = bsdf_g.sample(pcg.next_float(), pcg.next_2d(), pcg.next_float(),
                         LobeTables(sd.materials, sd.curves, sd.measuredBrdfs, sd.spectral, sd.mediums), vp.wavelengths)
                     gs_pdf = s_v.pdf_fwd if gsms and s_v.valid and not s_v.is_delta else Float32(0)
                     gs_x0 = hit.to_simd()
@@ -996,7 +993,7 @@ def _sppm_trace_visible_point[use_gpu: Bool](
                     glossy_pdf = Float32(-1) if s_v.is_delta else s_v.pdf_fwd
                     continue
                 var hc = _hair_precompute(mat, sd.curves, Int(sh.curve_idx), sh.curve_v, sh.curve_h, (-rd).to_simd())
-                var hs = _hair_sample_dir_u(hc, pcg.next_float(), pcg.next_float(), pcg.next_float(), pcg.next_float())
+                var hs = _hair_sample_dir_u(hc, pcg.next_float(), pcg.next_2d(), pcg.next_float())
                 if hs[2] <= Float32(0):
                     break
                 vp.beta *= hs[1] * (Float32(1) / hs[2])
@@ -1024,7 +1021,7 @@ def _sppm_trace_visible_point[use_gpu: Bool](
                         var bt_s = Vec3f(frm_s.y.x, frm_s.y.y, frm_s.y.z)
                         var wo_l = Vec3f(dot(wo_s, tg_s), dot(wo_s, bt_s), dot(wo_s, gn))
                         var u_m = pcg.next_float()
-                        var wh_l = sample_ggx_vndf(wo_l, coat_alpha, coat_alpha, min(u_m, Float32(0.9999)), pcg.next_float())
+                        var wh_l = sample_ggx_vndf(wo_l, coat_alpha, coat_alpha, Point2f(min(u_m, Float32(0.9999)), pcg.next_float()))
                         m_s = tg_s * wh_l.x + bt_s * wh_l.y + gn * wh_l.z
                         var wi_s = m_s * (Float32(2.0) * dot(m_s, wo_s)) - wo_s
                         var cos_i = dot(wi_s, gn)
@@ -1073,7 +1070,7 @@ def _sppm_trace_visible_point[use_gpu: Bool](
                 bitangent=Vec3f(frm_c.y.x, frm_c.y.y, frm_c.y.z),
                 alb=eff_alb, pixel_uv=Float32(0),
             )
-            var bs_c = bxdf_sample_conductor(gc_c, mat, pcg.next_float(), pcg.next_float())
+            var bs_c = bxdf_sample_conductor(gc_c, mat, pcg.next_2d())
             if bs_c.is_valid == Int8(0):
                 break
             vp.beta *= bs_c.f
@@ -1278,9 +1275,7 @@ def _sppm_trace_photon[use_gpu: Bool, tex_gpu: Bool](
 
         # Sample cosine-weighted emission direction from the light hemisphere
         # (same Frisvad-frame construction as _cosine_hemisphere_sample).
-        var du1 = pcg.next_float()
-        var du2 = pcg.next_float()
-        var pdir = _cosine_hemisphere_sample(ln, du1, du2)
+        var pdir = _cosine_hemisphere_sample(ln, pcg.next_2d())
 
         # Photon flux: total_light_power / n_emit
         # total_power = emission * pi * total_area / p_pick (the light's pick probability)
@@ -1307,7 +1302,7 @@ def _sppm_trace_photon[use_gpu: Bool, tex_gpu: Bool](
         var dl = distant_light_at(motion, sd.distantLights, light_pick - n_area - n_sphere)
         var (center, radius) = _scene_bounding_sphere(sd)
         var dir = Vec3f(dl.direction.x, dl.direction.y, dl.direction.z)
-        var disk_pt = _sample_disk_perpendicular(dir, center, radius, Point2f(pcg.next_float(), pcg.next_float()))
+        var disk_pt = _sample_disk_perpendicular(dir, center, radius, pcg.next_2d())
         flux = spec_illum(spectral_coeffs, spectral_res, spectral_cie_x, spectral_cie_y, spectral_cie_z, spectral_d65, dl.emission.r, dl.emission.g, dl.emission.b, ph_wavelengths) * (inv_pick * PI * radius * radius) / Float32(n_emit)
         ro = disk_pt
         rd = dir
@@ -1317,11 +1312,11 @@ def _sppm_trace_photon[use_gpu: Bool, tex_gpu: Bool](
         # _sample_infinite_light_dir returns env_dir in the NEE convention
         # ("direction FROM a shading point TOWARD the light"). A photon
         # leaving the light travels the opposite way — negate for emission.
-        var (env_dir, env_rgb, pdf_dir) = _sample_infinite_light_dir(il, Point2f(pcg.next_float(), pcg.next_float()))
+        var (env_dir, env_rgb, pdf_dir) = _sample_infinite_light_dir(il, pcg.next_2d())
         if pdf_dir <= Float32(0):
             return
         var emit_dir = -env_dir
-        var disk_pt = _sample_disk_perpendicular(emit_dir, center, radius, Point2f(pcg.next_float(), pcg.next_float()))
+        var disk_pt = _sample_disk_perpendicular(emit_dir, center, radius, pcg.next_2d())
         if not il.portal_emits(disk_pt, emit_dir):
             return
         flux = spec_illum(spectral_coeffs, spectral_res, spectral_cie_x, spectral_cie_y, spectral_cie_z, spectral_d65, env_rgb.r, env_rgb.g, env_rgb.b, ph_wavelengths) * (inv_pick * PI * radius * radius / pdf_dir) / Float32(n_emit)
@@ -1425,7 +1420,7 @@ def _sppm_trace_photon[use_gpu: Bool, tex_gpu: Bool](
                 # Scatter: the albedo the gather and the path tracer use, sigma_s/sigma_t per wavelength.
                 flux *= medv.albedo(ph_wavelengths)
                 # Sample new isotropic direction (uniform sphere)
-                var hs = medv.sample_phase((-rd).to_simd(), pcg.next_float(), pcg.next_float())
+                var hs = medv.sample_phase((-rd).to_simd(), pcg.next_2d())
                 rd = vec3f(Vec3f(hs[0], hs[1], hs[2]))
                 ro = sp + rd * Float32(0.0001)
                 continue
@@ -1463,7 +1458,7 @@ def _sppm_trace_photon[use_gpu: Bool, tex_gpu: Bool](
                                curve=Int32(inter.primId.id1) if inter.primId.type == PrimKind.curve else Int32(-1)),
                     photons, max_photons, counter)
             var sh = surface_hit[tex_gpu](sd, inter, mat, hit, ray_dir, Float32(-1.0), motion=motion)
-            var s_l = sh.bsdf(mat, mat_idx, adjoint=True).sample(pcg.next_float(), pcg.next_float(), pcg.next_float(),
+            var s_l = sh.bsdf(mat, mat_idx, adjoint=True).sample(pcg.next_float(), pcg.next_2d(),
                 pcg.next_float(), LobeTables(sd.materials, sd.curves, sd.measuredBrdfs, sd.spectral, sd.mediums), ph_wavelengths)
             if not s_l.valid:
                 break
@@ -1981,7 +1976,7 @@ def _sppm_nee_at(
                 ld += w * tr_s
 
     for inf_i in range(Int(sd.infiniteLightCount)):
-        var ls_e = _sample_infinite_light_nee(sd.infiniteLights[unsafe_offset=inf_i], Point2f(pcg.next_float(), pcg.next_float()), vp.pos)
+        var ls_e = _sample_infinite_light_nee(sd.infiniteLights[unsafe_offset=inf_i], pcg.next_2d(), vp.pos)
         var w_e = _sppm_nee_weight(vp, sd, vn, wo, ls_e, _vp_base_alpha(vp.alpha), shares)
         if not w_e.is_black():
             var s_org_e = shadow_org_back if (two_sided_vp and dot(vp.geo_normal.to_simd(), ls_e.wi) < Float32(0)) else shadow_org

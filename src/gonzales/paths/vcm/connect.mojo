@@ -142,8 +142,8 @@ def _bdpt_connect_to_camera(
         # The vertex position is itself random, so a hash of it serves as the lens sample.
         var pb = bitcast[DType.uint32, 4](SIMD[DType.float32, 4](lp[0], lp[1], lp[2], Float32(0)))
         var pcg = PCG32(UInt64(pb[0]) | (UInt64(pb[1]) << 32), UInt64(pb[2]) << 1 | UInt64(k) << 33 | UInt64(1))
-        var d = sample_disk_concentric(pcg.next_float(), pcg.next_float())
-        lx = sd.lens.radius * d[0]; ly = sd.lens.radius * d[1]
+        var d = sample_disk_concentric(pcg.next_2d())
+        lx = sd.lens.radius * d.x; ly = sd.lens.radius * d.y
     var cam_pos = Vec3f(c2w[unsafe_offset=0]*lx + c2w[unsafe_offset=4]*ly + c2w[unsafe_offset=12],
                         c2w[unsafe_offset=1]*lx + c2w[unsafe_offset=5]*ly + c2w[unsafe_offset=13],
                         c2w[unsafe_offset=2]*lx + c2w[unsafe_offset=6]*ly + c2w[unsafe_offset=14])

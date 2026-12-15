@@ -1,7 +1,7 @@
 """What the path tracer's material shaders share: hit geometry, spectra, shadow rays, Russian roulette."""
 from std.sys import size_of
 from std.math import sqrt, abs
-from gonzales.core.geometry import offset_point, offset_eps, RGB, Point3f, Vec3f, dot, face_toward, cross, Frame, INV_PI, _is_real_ptr, _atan2f
+from gonzales.core.geometry import offset_point, offset_eps, RGB, Point3f, Vec3f, dot, face_toward, cross, Frame, INV_PI, _is_real_ptr, _atan2f, Point2f
 from gonzales.scene.appearance.materials import Material
 from gonzales.transport.render_state import PathState, ShadowTask, SHADOW_SLOTS
 from gonzales.scene.appearance.materials import GpuTexture
@@ -842,15 +842,12 @@ def _draw_sobol_8(
         seeds[k] = sobol_dim_seed(path_ptr[].sobol_seed, _sdim + k)
     var u = sobol_sample_n[8](_sidx, _sdim, seeds, sobol_matrices)
     var u_light = u[0]
-    var u_bary1 = u[1]
-    var u_bary2 = u[2]
-    var u_env1  = u[3]
-    var u_env2  = u[4]
-    var u_scat1 = u[5]
-    var u_scat2 = u[6]
+    var u_bary  = Point2f(u[1], u[2])
+    var u_env   = Point2f(u[3], u[4])
+    var u_scat  = Point2f(u[5], u[6])
     var u_rr    = u[7]
     path_ptr[].sampler_dim += Int32(8)
-    return SobolSamples8(u_light, u_bary1, u_bary2, u_env1, u_env2, u_scat1, u_scat2, u_rr)
+    return SobolSamples8(u_light, u_bary, u_env, u_scat, u_rr)
 
 # ── Hair BSDF helpers ────────────────────────────────────────────────────────
 # Live in bvh.mojo, not here — sppm.mojo/bdpt_*.mojo need them too (for

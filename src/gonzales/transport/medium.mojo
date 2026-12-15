@@ -1,5 +1,5 @@
 """A medium as a shading point sees it: free flight, extinction and the phase function, in one place."""
-from gonzales.core.geometry import RGB, Vec3f, dot
+from gonzales.core.geometry import RGB, Vec3f, dot, Point2f
 from gonzales.core.rng import PCG32
 from gonzales.core.spectrum import SampledWavelengths, SpectralHandle, SpectralSample
 from gonzales.scene.accel.bvh import SceneView
@@ -93,5 +93,5 @@ struct MediumView(TrivialRegisterPassable):
         return hg_phase(dot(wo, wi), self.med.g)
 
     @always_inline
-    def sample_phase(self, wo: Vec3f, u1: Float32, u2: Float32) -> SIMD[DType.float32, 4]:
-        return hg_sample(wo, self.med.g, u1, u2)
+    def sample_phase(self, wo: Vec3f, u: Point2f) -> SIMD[DType.float32, 4]:
+        return hg_sample(wo, self.med.g, u)
