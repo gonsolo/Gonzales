@@ -2403,9 +2403,9 @@ struct GpuGuidedRenderer(GuidedRenderer):
 # The film as an image: normalized, denoised or not, through the camera sensor.
 def _gpu_resolve[O: Origin[mut=True]](handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin],
                  rgb: Pointer[Float32, O], n_pixels: Int, spp: Int, denoise: Bool, min_passes: Int = 1):
-    gpu_atrous_denoise(handle, rgb, Int64(n_pixels), Int32(spp), psc[unsafe_offset=0].film_iso, psc[unsafe_offset=0].film_max_comp,
+    gpu_atrous_denoise(handle, rgb, Int64(n_pixels), Int32(spp), psc[unsafe_offset=0].sensor.iso(), psc[unsafe_offset=0].sensor.max_component(),
                        apply_denoise=denoise, min_passes=min_passes)
-    apply_film_sensor(rgb, n_pixels, psc[unsafe_offset=0].film_exposuretime, psc[unsafe_offset=0].film_wb)
+    apply_film_sensor(rgb, n_pixels, psc[unsafe_offset=0].sensor.exposure_time(), psc[unsafe_offset=0].sensor.white_balance())
 
 # The normal and depth layers of the output files come from a host first-hit pass over the whole frame. It reads only
 # the scene, so it runs on its own thread while the GPU renders instead of after it.
@@ -3233,9 +3233,9 @@ def parse_and_render(
         var denoised = List[Float32](capacity=n_pixels * 3)
         for _ in range(n_pixels * 3): beauty.append(Float32(0)); albedo.append(Float32(0)); denoised.append(Float32(0))
         normalize_film(results.unsafe_ptr(), Int32(n_pixels),
-                            psc[unsafe_offset=0].film_iso, psc[unsafe_offset=0].film_max_comp,
+                            psc[unsafe_offset=0].sensor.iso(), psc[unsafe_offset=0].sensor.max_component(),
                             beauty.unsafe_ptr(), albedo.unsafe_ptr())
-        apply_film_sensor(beauty.unsafe_ptr(), n_pixels, psc[unsafe_offset=0].film_exposuretime, psc[unsafe_offset=0].film_wb)
+        apply_film_sensor(beauty.unsafe_ptr(), n_pixels, psc[unsafe_offset=0].sensor.exposure_time(), psc[unsafe_offset=0].sensor.white_balance())
         if no_denoise:
             # --no-denoise: write the normalized beauty directly (raw render).
             for i in range(n_pixels * 3): denoised[i] = beauty[i]
@@ -3676,10 +3676,10 @@ def render_interactive(
             var t_a = perf_counter_ns()
             gpu_atrous_denoise(handle, denoised.unsafe_ptr(), Int64(n_pixels),
                                     Int32(1 if move_step != Float32(0) else frame_count),
-                                    psc[unsafe_offset=0].film_iso, psc[unsafe_offset=0].film_max_comp,
+                                    psc[unsafe_offset=0].sensor.iso(), psc[unsafe_offset=0].sensor.max_component(),
                                     apply_denoise=(headless and not env_on["GONZALES_NO_DENOISE"]()) or (not headless and viewer_denoise_enabled(v) != Int32(0)), min_passes=5)
             var t_b = perf_counter_ns()
-            apply_film_sensor(denoised.unsafe_ptr(), n_pixels, psc[unsafe_offset=0].film_exposuretime, psc[unsafe_offset=0].film_wb)
+            apply_film_sensor(denoised.unsafe_ptr(), n_pixels, psc[unsafe_offset=0].sensor.exposure_time(), psc[unsafe_offset=0].sensor.white_balance())
             t_denoise += Int(t_b - t_a); t_sensor += Int(perf_counter_ns() - t_b)
         else:
             var sp_one = psc[unsafe_offset=0].tile_sampler_params(sobol, Int32(1), Int32(0))   # one sample, its own seed
@@ -3796,9 +3796,9 @@ def render_interactive(
             var albedo_frame = List[Float32](capacity=n_pixels * 3)
             for _ in range(n_pixels * 3): beauty_frame.append(Float32(0)); albedo_frame.append(Float32(0))
             normalize_film(results.unsafe_ptr(), Int32(n_pixels),
-                                psc[unsafe_offset=0].film_iso, psc[unsafe_offset=0].film_max_comp,
+                                psc[unsafe_offset=0].sensor.iso(), psc[unsafe_offset=0].sensor.max_component(),
                                 beauty_frame.unsafe_ptr(), albedo_frame.unsafe_ptr())
-            apply_film_sensor(beauty_frame.unsafe_ptr(), n_pixels, psc[unsafe_offset=0].film_exposuretime, psc[unsafe_offset=0].film_wb)
+            apply_film_sensor(beauty_frame.unsafe_ptr(), n_pixels, psc[unsafe_offset=0].sensor.exposure_time(), psc[unsafe_offset=0].sensor.white_balance())
             frame_count += 1
             var w = Float32(1) / Float32(frame_count)
             if frame_count == 1:
@@ -3848,7 +3848,7 @@ def render_interactive(
               "make-room", ptex_t[1] // 1000000, "poll", ptex_t[2] // 1000000)
     if headless:
         _ = write_image_cropped(denoised.unsafe_ptr(), res, Point2i(0, 0), res,
-                                 psc[unsafe_offset=0].film_filename, Int32(32), Int32(32))
+                                 psc[unsafe_offset=0].sensor.filename(), Int32(32), Int32(32))
 
     _ = c2w_buf^   # view_cam reads it
     # results, beauty, albedo, denoised, cam_buf, sp_int freed automatically
@@ -4106,7 +4106,7 @@ def session_resolve(s: SessionPtr, rgb: Pointer[Float32, MutUntrackedOrigin], de
         ref psc = s[].psc[unsafe_offset=0]
         var n = s[].renderer.n_pixels
         var spp = max(s[].spp, 1)
-        gpu_atrous_denoise(handle, rgb, Int64(n), Int32(spp), psc.film_iso, psc.film_max_comp, apply_denoise=denoise)
+        gpu_atrous_denoise(handle, rgb, Int64(n), Int32(spp), psc.sensor.iso(), psc.sensor.max_component(), apply_denoise=denoise)
         var scale = psc.iso_scale() / Float32(spp)
         with s[].vcm[].accum_merge.map_to_host() as host:
             var m = host.unsafe_ptr().unsafe_bitcast[Float32]()
@@ -4114,7 +4114,7 @@ def session_resolve(s: SessionPtr, rgb: Pointer[Float32, MutUntrackedOrigin], de
                 var v = m[unsafe_offset=i]
                 if v == v:
                     rgb[unsafe_offset=i] += v * scale
-        apply_film_sensor(rgb, n, psc.film_exposuretime, psc.film_wb)
+        apply_film_sensor(rgb, n, psc.sensor.exposure_time(), psc.sensor.white_balance())
     else:
         _gpu_resolve(handle, s[].psc, rgb, s[].renderer.n_pixels, max(s[].spp, 1), denoise)
     s[].resolves += 1

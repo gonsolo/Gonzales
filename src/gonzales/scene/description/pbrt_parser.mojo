@@ -1,7 +1,7 @@
 from std.collections import Array
 from std.ffi import external_call
 from gonzales.core.camera import Camera, camera_pixel_scale
-from gonzales.scene.description.view_settings import CameraMatrices, CameraOptics, FilmFrame, PixelFilter
+from gonzales.scene.description.view_settings import CameraMatrices, CameraOptics, FilmFrame, FilmSensor, PixelFilter
 from gonzales.core.env import env_str, env_int, env_on, DebugSwitches
 from std.time import perf_counter_ns
 from std.memory.alloc import unsafe_alloc
@@ -86,11 +86,7 @@ struct ParsedScene_Mojo:
     var prim_count_cpu:     Int32
     var frame:            FilmFrame
     var optics:           CameraOptics
-    var film_iso:         Float32
-    var film_exposuretime: Float32
-    var film_wb:          SIMD[DType.float32, 16]  # 3x3 row-major in lanes 0..8; sensor white balance
-    var film_max_comp:    Float32
-    var film_filename:    Pointer[UInt8, MutUntrackedOrigin]      # null-terminated
+    var sensor:           FilmSensor
     var filter:           PixelFilter
     var samples_per_pixel: Int32
     var log2_spp:         Int32
@@ -209,14 +205,10 @@ struct ParsedScene_Mojo:
                            self._transform_times[0], self._transform_times[1], Float32(0))
 
     def iso_scale(self) -> Float32:
-        return self.film_iso / Float32(100)
+        return self.sensor.iso_scale()
 
     def sample_clamp(self) -> Float32:
-        """pbrt's per-sample `maxcomponentvalue` in pre-iso radiance (the kernels apply iso later); 0 = off."""
-        var scale = self.iso_scale()
-        if self.film_max_comp <= Float32(0) or scale <= Float32(0):
-            return Float32(0)
-        return self.film_max_comp / scale
+        return self.sensor.sample_clamp()
 
     def resolution(self) -> Resolution:
         return self.frame.resolution()
@@ -3988,16 +3980,13 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
     psc[unsafe_offset=0].optics = CameraOptics(
         s[unsafe_offset=0].camera_fov, s[unsafe_offset=0].lens_radius, s[unsafe_offset=0].focal_distance,
         s[unsafe_offset=0].camera_medium)
-    psc[unsafe_offset=0].film_iso         = s[unsafe_offset=0].film_iso
-    psc[unsafe_offset=0].film_exposuretime = s[unsafe_offset=0].film_exposuretime
     var film_wb = _film_white_balance_matrix(s[unsafe_offset=0].film_whitebalance)
     if named_sensor_is_supported(s[unsafe_offset=0].film_sensor):
         var sensor_fit = named_sensor_srgb_matrix(s[unsafe_offset=0].film_sensor, s[unsafe_offset=0].film_whitebalance)
         if sensor_fit[0]:
             film_wb = sensor_fit[1]
-    psc[unsafe_offset=0].film_wb          = film_wb
-    psc[unsafe_offset=0].film_max_comp    = s[unsafe_offset=0].film_max_comp
-    psc[unsafe_offset=0].film_filename    = fname
+    psc[unsafe_offset=0].sensor = FilmSensor(
+        s[unsafe_offset=0].film_iso, s[unsafe_offset=0].film_exposuretime, film_wb, s[unsafe_offset=0].film_max_comp, fname)
     psc[unsafe_offset=0].filter = PixelFilter(
         s[unsafe_offset=0].filter_sigma, s[unsafe_offset=0].filter_support_x, s[unsafe_offset=0].filter_support_y,
         norm_x, norm_y, fweight, s[unsafe_offset=0].filter_type)
@@ -4643,8 +4632,7 @@ def mojo_parsed_free(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]):
         psc[unsafe_offset=0].prim_ids_cpu.unsafe_free()
     free_bvh4(psc[unsafe_offset=0].bvh4)
     psc[unsafe_offset=0].matrices.free()
-    if Int(psc[unsafe_offset=0].film_filename) > 1:
-        psc[unsafe_offset=0].film_filename.unsafe_free()
+    psc[unsafe_offset=0].sensor.free()
     if _is_real_ptr(psc[unsafe_offset=0].tex_prefetch):
         psc[unsafe_offset=0].tex_prefetch[unsafe_offset=0].free_rest()
         _ = psc[unsafe_offset=0].tex_prefetch.unsafe_take_pointee()

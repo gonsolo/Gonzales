@@ -91,7 +91,7 @@ def write_render_outputs[Ob: Origin[mut=True], On: Origin[mut=True], Oa: Origin[
     """The film file with its layers, then the sidecars, all under the film's
     crop window (pbrt's ceil()-based bounds, as write_image_cropwindow)."""
     var res = psc[unsafe_offset=0].resolution()
-    var film = psc[unsafe_offset=0].film_filename
+    var film = psc[unsafe_offset=0].sensor.filename()
     if denoised:
         _ = learned_denoise(image, noisy, albedo, normals, res)
     var frac = psc[unsafe_offset=0].frame.crop()
@@ -230,7 +230,7 @@ def finish_render[Op: Origin[mut=True], Oa: Origin[mut=True]](
     var noisy_ref: Pointer[Float32, MutUntrackedOrigin]
     var noisy_owned: Pointer[Float32, MutUntrackedOrigin]
     if has_extra:
-        var max_comp = psc[unsafe_offset=0].film_max_comp
+        var max_comp = psc[unsafe_offset=0].sensor.max_component()
         noisy_owned = unsafe_alloc[Float32](n_pix * 3)
         for i in range(n_pix):
             var og = RGB(out[unsafe_offset=i*3+0] + extra_ptr[unsafe_offset=i*3+0],
@@ -257,8 +257,8 @@ def finish_render[Op: Origin[mut=True], Oa: Origin[mut=True]](
             noisy_owned[unsafe_offset=i] = pixels[unsafe_offset=i]
         noisy_ref = noisy_owned
     # Exposure time and the sensor white-balance/colour matrix, as the path tracer's driver applies them.
-    apply_film_sensor(out, n_pix, psc[unsafe_offset=0].film_exposuretime, psc[unsafe_offset=0].film_wb)
-    apply_film_sensor(noisy_owned, n_pix, psc[unsafe_offset=0].film_exposuretime, psc[unsafe_offset=0].film_wb)
+    apply_film_sensor(out, n_pix, psc[unsafe_offset=0].sensor.exposure_time(), psc[unsafe_offset=0].sensor.white_balance())
+    apply_film_sensor(noisy_owned, n_pix, psc[unsafe_offset=0].sensor.exposure_time(), psc[unsafe_offset=0].sensor.white_balance())
     var ret = write_render_outputs(psc, out, noisy_ref, not no_denoise, albedo, normals, depth)
     noisy_owned.unsafe_free()
     normals.unsafe_free(); depth.unsafe_free(); out.unsafe_free()
@@ -277,11 +277,11 @@ def write_partial_image(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], pixe
         var c = RGB(pixels[unsafe_offset=i*3], pixels[unsafe_offset=i*3+1], pixels[unsafe_offset=i*3+2])
         if has_extra:
             c = RGB(c.r + extra[unsafe_offset=i*3], c.g + extra[unsafe_offset=i*3+1], c.b + extra[unsafe_offset=i*3+2])
-            c = c.sensor_clamped(psc[unsafe_offset=0].film_max_comp)
+            c = c.sensor_clamped(psc[unsafe_offset=0].sensor.max_component())
         out[unsafe_offset=i*3] = c.r; out[unsafe_offset=i*3+1] = c.g; out[unsafe_offset=i*3+2] = c.b
     if has_extra:
-        apply_film_sensor(out, n_pix, psc[unsafe_offset=0].film_exposuretime, psc[unsafe_offset=0].film_wb)
-    var name = _sidecar_name(psc[unsafe_offset=0].film_filename, ".partial.exr")
+        apply_film_sensor(out, n_pix, psc[unsafe_offset=0].sensor.exposure_time(), psc[unsafe_offset=0].sensor.white_balance())
+    var name = _sidecar_name(psc[unsafe_offset=0].sensor.filename(), ".partial.exr")
     var frac = psc[unsafe_offset=0].frame.crop()
     var ret = write_image_cropwindow(out, res, frac.min.x, frac.min.y, frac.max.x, frac.max.y, name, Int32(32), Int32(32))
     name.unsafe_free(); out.unsafe_free()

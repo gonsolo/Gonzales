@@ -155,3 +155,52 @@ struct PixelFilter(TrivialRegisterPassable):
 
     def film_filter(self) -> FilmFilter:
         return film_filter_of(self.type, self.sigma, self.support_x, self.support_y)
+
+
+struct FilmSensor(TrivialRegisterPassable):
+    """pbrt's PixelSensor settings and the output file name (a null-terminated string this struct owns)."""
+    var _iso:           Float32
+    var _exposure_time: Float32
+    var _white_balance: SIMD[DType.float32, 16]   # 3x3 row-major in lanes 0..8
+    var _max_component: Float32
+    var _filename:      Pointer[UInt8, MutUntrackedOrigin]
+
+    def __init__(out self, iso: Float32, exposure_time: Float32, white_balance: SIMD[DType.float32, 16],
+                 max_component: Float32, filename: Pointer[UInt8, MutUntrackedOrigin]):
+        self._iso = iso
+        self._exposure_time = exposure_time
+        self._white_balance = white_balance
+        self._max_component = max_component
+        self._filename = filename
+
+    def iso(self) -> Float32:
+        return self._iso
+
+    def iso_scale(self) -> Float32:
+        return self._iso / Float32(100)
+
+    def exposure_time(self) -> Float32:
+        return self._exposure_time
+
+    def white_balance(self) -> SIMD[DType.float32, 16]:
+        return self._white_balance
+
+    def max_component(self) -> Float32:
+        return self._max_component
+
+    def sample_clamp(self) -> Float32:
+        """pbrt's per-sample `maxcomponentvalue` in pre-iso radiance (the kernels apply iso later); 0 = off."""
+        var scale = self.iso_scale()
+        if self._max_component <= Float32(0) or scale <= Float32(0):
+            return Float32(0)
+        return self._max_component / scale
+
+    def filename(self) -> Pointer[UInt8, MutUntrackedOrigin]:
+        return self._filename
+
+    def set_filename(mut self, filename: Pointer[UInt8, MutUntrackedOrigin]):
+        self._filename = filename
+
+    def free(mut self):
+        if Int(self._filename) > 1:
+            self._filename.unsafe_free()

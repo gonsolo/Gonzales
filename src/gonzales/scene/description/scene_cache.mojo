@@ -29,7 +29,7 @@ from gonzales.scene.shapes.displaced_patches import LEVELS, Levels, SubdivSurfac
 from gonzales.scene.shapes.patches import BezierPatch
 
 comptime _MAGIC: Int = 0x474E5A53434143
-comptime _FORMAT: Int = 19   # 14: distant and point lights, normal slope maps; 15: alpha masks; 16: TriangleMesh.patches; 17: light tree; 18: subdiv; 19: spot lights
+comptime _FORMAT: Int = 20   # 14: distant and point lights, normal slope maps; 15: alpha masks; 16: TriangleMesh.patches; 17: light tree; 18: subdiv; 19: spot lights; 20: FilmSensor
 
 comptime _Ptr = Pointer[UInt8, MutUntrackedOrigin]
 
@@ -228,7 +228,7 @@ def scene_cache_save(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], cache_p
     _put[ParsedScene_Mojo](f, psc, 1)
 
     _put[Float32](f, s.camera().raster_data(), 16); _put[Float32](f, s.camera().pose_data(), 16)
-    _put_cstr(f, s.film_filename)
+    _put_cstr(f, s.sensor.filename())
     _put[Material](f, s.materials, Int(s.material_count))
 
     _put[AreaLight](f, s.area_lights, Int(s.area_light_count))
@@ -385,7 +385,7 @@ def scene_cache_load(cache_path: _Ptr, scene_path: _Ptr) -> Pointer[ParsedScene_
     s.moving_instances = _static(0); s.moving_count = 0; s.motions = unsafe_alloc[InstanceMotion](1)
     var raster_to_camera = _get[Float32](f, 16)
     s.matrices = CameraMatrices(raster_to_camera, _get[Float32](f, 16))
-    s.film_filename = _get_cstr(f)
+    s.sensor.set_filename(_get_cstr(f))
     s.materials = _get[Material](f, Int(s.material_count))
 
     s.area_lights = _get[AreaLight](f, Int(s.area_light_count))

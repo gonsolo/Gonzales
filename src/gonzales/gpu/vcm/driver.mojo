@@ -612,7 +612,7 @@ def vcm_render_gpu(
                 print("VCM bounce launches: light " + String(v.iters[0]) + " camera " + String(v.iters[1]) + ", "
                       + String(VCM_WALK_STEPS) + " walk steps each")
             comptime if _VCM_VISIT_INSTRUMENT:   # benchmark only: the kernels count merge visits only then
-                var visit_sidecar = _sidecar_name(psc[unsafe_offset=0].film_filename, ".mergevisits.exr")
+                var visit_sidecar = _sidecar_name(psc[unsafe_offset=0].sensor.filename(), ".mergevisits.exr")
                 with v.visit_accum.map_to_host() as vhost:
                     var vsrc = vhost.unsafe_ptr().unsafe_bitcast[Float32]()
                     _ = _write_channels(visit_sidecar, vsrc, res, Int32(3),
