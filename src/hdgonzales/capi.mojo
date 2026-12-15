@@ -7,7 +7,7 @@ from gonzales.core.env import env_str, env_on, env_warn_unknown
 from std.time import perf_counter_ns
 from std.runtime import initialize_runtime
 from max.gpu.host import DeviceContext
-from gonzales.core.geometry import RGB, _is_real_ptr, Resolution
+from gonzales.core.geometry import RGB, Point3f, _is_real_ptr, Resolution
 from gonzales.scene.appearance.materials import MatKind
 from gonzales.scene.description.parse_types import SceneParseState, NamedMaterial, set_static_ctm
 from gonzales.scene.description.pbrt_parser import ParsedScene_Mojo, finalize_scene, mojo_apply_overrides
@@ -269,15 +269,7 @@ def gz_scene_add_point(s: ScenePtr, x: Float32, y: Float32, z: Float32, r: Float
 def gz_scene_add_sphere_light(s: ScenePtr, x: Float32, y: Float32, z: Float32, radius: Float32,
                               r: Float32, g: Float32, b: Float32) abi("C"):
     """(r, g, b) is the radiance."""
-    s[unsafe_offset=0].spheres_cx.append(x)
-    s[unsafe_offset=0].spheres_cy.append(y)
-    s[unsafe_offset=0].spheres_cz.append(z)
-    s[unsafe_offset=0].spheres_r.append(radius)
-    s[unsafe_offset=0].spheres_mat.append(Int32(-1))
-    s[unsafe_offset=0].spheres_inside_med.append(Int32(-1))
-    s[unsafe_offset=0].spheres_outside_med.append(Int32(-1))
-    s[unsafe_offset=0].spheres_al.append(True)
-    s[unsafe_offset=0].spheres_rgb.append(RGB(r, g, b))
+    s[unsafe_offset=0].spheres.add(Point3f(x, y, z), radius, Int32(-1), Int32(-1), Int32(-1), True, RGB(r, g, b))
 
 @export
 def gz_scene_add_hair(s: ScenePtr, sigma_r: Float32, sigma_g: Float32, sigma_b: Float32,

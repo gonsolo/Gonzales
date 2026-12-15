@@ -786,16 +786,7 @@ def _mit_process_sphere(tags: List[MitsubaTag], shape_idx: Int, end: Int,
     var mat_idx_result = _mit_resolve_material_idx(tags, shape_idx, end, s_ptr)
     var em = _mit_resolve_emitter(tags, shape_idx, end)
 
-    s_ptr[unsafe_offset=0].spheres_cx.append(cx)
-    s_ptr[unsafe_offset=0].spheres_cy.append(cy)
-    s_ptr[unsafe_offset=0].spheres_cz.append(cz)
-    s_ptr[unsafe_offset=0].spheres_r.append(radius)
-    s_ptr[unsafe_offset=0].spheres_mat.append(mat_idx_result)
-    s_ptr[unsafe_offset=0].spheres_inside_med.append(Int32(-1))
-    s_ptr[unsafe_offset=0].spheres_motion.append(Int32(-1))
-    s_ptr[unsafe_offset=0].spheres_outside_med.append(Int32(-1))
-    s_ptr[unsafe_offset=0].spheres_al.append(em[0])
-    s_ptr[unsafe_offset=0].spheres_rgb.append(em[1])
+    s_ptr[unsafe_offset=0].spheres.add(Point3f(cx, cy, cz), radius, mat_idx_result, Int32(-1), Int32(-1), em[0], em[1])
 
 def _mit_process_shape(tags: List[MitsubaTag], shape_idx: Int, end: Int,
                        s_ptr: Pointer[SceneParseState, MutUntrackedOrigin]):

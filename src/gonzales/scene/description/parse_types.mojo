@@ -1,5 +1,5 @@
 from std.collections import Array
-from gonzales.core.geometry import RGB, Vec3f
+from gonzales.core.geometry import RGB, Vec3f, Point3f
 from gonzales.scene.shapes.displacement import DisplacedMesh, Rmip
 from gonzales.scene.description.disp_build import DispMesh
 from std.os.path import exists
@@ -235,6 +235,75 @@ struct MeshAccum(Copyable, Movable):
         self.subdiv_idx    = -1
         self.patch_cp      = List[Float32]()
 
+struct ParsedSpheres(Movable):
+    """The analytic spheres of a scene being parsed: one record each, kept in step by add()."""
+    var _center:     List[Point3f]
+    var _radius:     List[Float32]
+    var _material:   List[Int32]
+    var _emissive:   List[Bool]
+    var _emission:   List[RGB]
+    var _inside:     List[Int32]
+    var _outside:    List[Int32]
+    var _motion:     List[Int32]   # index into motion_mats, -1 static
+
+    def __init__(out self):
+        self._center = List[Point3f]()
+        self._radius = List[Float32]()
+        self._material = List[Int32]()
+        self._emissive = List[Bool]()
+        self._emission = List[RGB]()
+        self._inside = List[Int32]()
+        self._outside = List[Int32]()
+        self._motion = List[Int32]()
+
+    def add(mut self, center: Point3f, radius: Float32, material: Int32, inside_medium: Int32, outside_medium: Int32,
+            emissive: Bool, emission: RGB):
+        self._center.append(center)
+        self._radius.append(radius)
+        self._material.append(material)
+        self._emissive.append(emissive)
+        self._emission.append(emission)
+        self._inside.append(inside_medium)
+        self._outside.append(outside_medium)
+        self._motion.append(Int32(-1))
+
+    def count(self) -> Int:
+        return len(self._radius)
+
+    def center(self, i: Int) -> Point3f:
+        return self._center[i]
+
+    def radius(self, i: Int) -> Float32:
+        return self._radius[i]
+
+    def material(self, i: Int) -> Int32:
+        return self._material[i]
+
+    def set_material(mut self, i: Int, material: Int32):
+        self._material[i] = material
+
+    def inside_medium(self, i: Int) -> Int32:
+        return self._inside[i]
+
+    def outside_medium(self, i: Int) -> Int32:
+        return self._outside[i]
+
+    def has_medium(self, i: Int) -> Bool:
+        return self._inside[i] >= Int32(0) or self._outside[i] >= Int32(0)
+
+    def is_emissive(self, i: Int) -> Bool:
+        return self._emissive[i]
+
+    def emission(self, i: Int) -> RGB:
+        return self._emission[i]
+
+    def motion(self, i: Int) -> Int32:
+        return self._motion[i]
+
+    def set_motion(mut self, i: Int, motion: Int32):
+        self._motion[i] = motion
+
+
 struct SceneParseState(Movable):
     # Current transform matrix and stack
     var ctm:       Array[Float32, 16]
@@ -265,7 +334,7 @@ struct SceneParseState(Movable):
     var curves_mat: List[Int32]
     var curves_flat: List[Int32]   # 1 for pbrt's "flat" ribbon curves, 0 for round ones
     # Per-curve area-light flag/emission — mirrors MeshAccum.is_area_light/
-    # al_rgb (triangles) and spheres_al/spheres_rgb (spheres), set from the
+    # al_rgb (triangles) and the spheres record (spheres), set from the
     # enclosing AttributeBegin/AreaLightSource block the same way.
     var curves_al:     List[Bool]
     var curves_al_rgb: List[RGB]
@@ -288,18 +357,9 @@ struct SceneParseState(Movable):
     var inf_portal:   List[Float32]   # 12 floats per light (4 world-space corners), 0 if inf_has_portal[i]==0
 
     # Analytical sphere primitives
-    var spheres_cx:  List[Float32]
-    var spheres_cy:  List[Float32]
-    var spheres_cz:  List[Float32]
-    var spheres_r:   List[Float32]
-    var spheres_mat: List[Int32]
-    var spheres_al:  List[Bool]
-    var spheres_rgb: List[RGB]
-    var spheres_inside_med:  List[Int32]
-    var spheres_motion:      List[Int32]   # index into motion_mats, -1 static
+    var spheres: ParsedSpheres
     var point_motion_pairs:  List[Int32]   # (point light, motion record) of the moving ones
     var distant_motion_pairs: List[Int32]  # (distant light, motion record) of the moving ones
-    var spheres_outside_med: List[Int32]
 
     # Homogeneous / heterogeneous media
     var med_names:   List[String]
@@ -536,18 +596,9 @@ struct SceneParseState(Movable):
         self.inf_has_portal = List[Int32]()
         self.inf_portal   = List[Float32]()
 
-        self.spheres_cx  = List[Float32]()
-        self.spheres_cy  = List[Float32]()
-        self.spheres_cz  = List[Float32]()
-        self.spheres_r   = List[Float32]()
-        self.spheres_mat = List[Int32]()
-        self.spheres_al  = List[Bool]()
-        self.spheres_rgb = List[RGB]()
-        self.spheres_inside_med  = List[Int32]()
-        self.spheres_motion      = List[Int32]()
+        self.spheres = ParsedSpheres()
         self.point_motion_pairs  = List[Int32]()
         self.distant_motion_pairs = List[Int32]()
-        self.spheres_outside_med = List[Int32]()
 
         self.med_names    = List[String]()
         self.med_sa       = List[Float32]()

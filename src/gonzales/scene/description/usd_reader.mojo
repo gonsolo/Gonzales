@@ -7,7 +7,7 @@ from std.ffi import external_call
 from std.math import sqrt
 from std.python import Python, PythonObject
 from gonzales.core.env import env_str
-from gonzales.core.geometry import RGB
+from gonzales.core.geometry import RGB, Point3f
 from gonzales.core.transform import matrix_invert, transform_normals, transform_points
 from gonzales.scene.appearance.materials import MatKind
 from gonzales.scene.description.parse_types import SceneParseState, NamedMaterial, set_static_ctm
@@ -241,16 +241,10 @@ def _usd_lights(s: Pointer[SceneParseState, MutUntrackedOrigin], d: PythonObject
     var sph = _f32(sph_obj)
     for i in range(Int(py=len(sph_obj))):
         var q = sph.unsafe_offset(7 * i)
-        s[unsafe_offset=0].spheres_cx.append(q[unsafe_offset=0])
-        s[unsafe_offset=0].spheres_cy.append(q[unsafe_offset=1])
-        s[unsafe_offset=0].spheres_cz.append(q[unsafe_offset=2])
-        s[unsafe_offset=0].spheres_r.append(q[unsafe_offset=3])
-        s[unsafe_offset=0].spheres_mat.append(light_mat)
-        s[unsafe_offset=0].spheres_inside_med.append(s[unsafe_offset=0].cur_attr.inside_medium)
-        s[unsafe_offset=0].spheres_motion.append(Int32(-1))
-        s[unsafe_offset=0].spheres_outside_med.append(s[unsafe_offset=0].cur_attr.outside_medium)
-        s[unsafe_offset=0].spheres_al.append(True)
-        s[unsafe_offset=0].spheres_rgb.append(RGB(q[unsafe_offset=4], q[unsafe_offset=5], q[unsafe_offset=6]))
+        s[unsafe_offset=0].spheres.add(
+            Point3f(q[unsafe_offset=0], q[unsafe_offset=1], q[unsafe_offset=2]), q[unsafe_offset=3], light_mat,
+            s[unsafe_offset=0].cur_attr.inside_medium, s[unsafe_offset=0].cur_attr.outside_medium,
+            True, RGB(q[unsafe_offset=4], q[unsafe_offset=5], q[unsafe_offset=6]))
 
     var dist_obj = d["distant"]
     var dist = _f32(dist_obj)

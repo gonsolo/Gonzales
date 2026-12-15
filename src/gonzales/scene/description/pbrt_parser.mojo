@@ -1046,13 +1046,6 @@ def handle_sphere_shape(handle: Pointer[PbrtScanner, MutUntrackedOrigin],
     var sx = sqrt(s[unsafe_offset=0].ctm[0]*s[unsafe_offset=0].ctm[0] + s[unsafe_offset=0].ctm[1]*s[unsafe_offset=0].ctm[1] + s[unsafe_offset=0].ctm[2]*s[unsafe_offset=0].ctm[2])
     if sx < Float32(1e-6): sx = Float32(1.0)
     radius *= sx
-    s[unsafe_offset=0].spheres_cx.append(cx)
-    s[unsafe_offset=0].spheres_cy.append(cy)
-    s[unsafe_offset=0].spheres_cz.append(cz)
-    s[unsafe_offset=0].spheres_r.append(radius)
-    s[unsafe_offset=0].spheres_mat.append(s[unsafe_offset=0].cur_attr.mat_idx)
-    s[unsafe_offset=0].spheres_inside_med.append(s[unsafe_offset=0].cur_attr.inside_medium)
-    s[unsafe_offset=0].spheres_motion.append(Int32(-1))
 
     # If this sphere is the inside boundary of a "cloud" medium whose scene
     # file never gave it explicit p0/p1 bounds, size the medium's baked
@@ -1068,9 +1061,9 @@ def handle_sphere_shape(handle: Pointer[PbrtScanner, MutUntrackedOrigin],
             _resolve_pending_cloud_grid(s, g_idx,
                 cx - radius, cy - radius, cz - radius,
                 cx + radius, cy + radius, cz + radius)
-    s[unsafe_offset=0].spheres_outside_med.append(s[unsafe_offset=0].cur_attr.outside_medium)
-    s[unsafe_offset=0].spheres_al.append(s[unsafe_offset=0].cur_attr.is_alight)
-    s[unsafe_offset=0].spheres_rgb.append(s[unsafe_offset=0].cur_attr.al_rgb)
+    s[unsafe_offset=0].spheres.add(
+        Point3f(cx, cy, cz), radius, s[unsafe_offset=0].cur_attr.mat_idx, s[unsafe_offset=0].cur_attr.inside_medium,
+        s[unsafe_offset=0].cur_attr.outside_medium, s[unsafe_offset=0].cur_attr.is_alight, s[unsafe_offset=0].cur_attr.al_rgb)
 
 def _resolve_pending_cloud_grid(
     s: Pointer[SceneParseState, MutUntrackedOrigin], grid_idx: Int32,
@@ -2149,13 +2142,13 @@ def _psc_make_moving(s: Pointer[SceneParseState, MutUntrackedOrigin], mesh_start
     moving instance; its spheres, at their start, move by the motion relative to the start."""
     var mesh_end = len(s[unsafe_offset=0].meshes)
     var curve_end = len(s[unsafe_offset=0].curves_mat)
-    var sphere_end = len(s[unsafe_offset=0].spheres_cx)
+    var sphere_end = s[unsafe_offset=0].spheres.count()
     if sphere_end > sphere_start:
         var inv_s = unsafe_alloc[Float32](16)
         _ = matrix_invert(s[unsafe_offset=0].ctm.unsafe_ptr(), inv_s)
         var k = _psc_push_motion(s, inv_s)
         for i in range(sphere_start, sphere_end):
-            s[unsafe_offset=0].spheres_motion[i] = k
+            s[unsafe_offset=0].spheres.set_motion(i, k)
         inv_s.unsafe_free()
     if mesh_end == mesh_start and curve_end == curve_start:
         if sphere_end == sphere_start:
@@ -2257,7 +2250,7 @@ def parse_scene_file(handle: Pointer[PbrtScanner, MutUntrackedOrigin],
             var moving = s[unsafe_offset=0].object_depth == 0 and ctm_moving(s[unsafe_offset=0])
             var mesh_start = len(s[unsafe_offset=0].meshes)
             var curve_start = len(s[unsafe_offset=0].curves_mat)
-            var sphere_start = len(s[unsafe_offset=0].spheres_cx)
+            var sphere_start = s[unsafe_offset=0].spheres.count()
             handle_shape(handle, s)
             if moving:
                 _psc_make_moving(s, mesh_start, curve_start, sphere_start)
@@ -2647,8 +2640,8 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
             needs_default_mat = True
             break
     if not needs_default_mat:
-        for i in range(len(s[unsafe_offset=0].spheres_mat)):
-            if s[unsafe_offset=0].spheres_mat[i] == Int32(-1):
+        for i in range(s[unsafe_offset=0].spheres.count()):
+            if s[unsafe_offset=0].spheres.material(i) == Int32(-1):
                 needs_default_mat = True
                 break
     if not needs_default_mat:
@@ -3056,8 +3049,8 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
     for mi in range(n_meshes):
         if s[unsafe_offset=0].meshes[mi].inside_medium >= Int32(0) or s[unsafe_offset=0].meshes[mi].outside_medium >= Int32(0):
             n_with_mi += 1
-    for si in range(len(s[unsafe_offset=0].spheres_cx)):
-        if s[unsafe_offset=0].spheres_inside_med[si] >= Int32(0) or s[unsafe_offset=0].spheres_outside_med[si] >= Int32(0):
+    for si in range(s[unsafe_offset=0].spheres.count()):
+        if s[unsafe_offset=0].spheres.has_medium(si):
             n_with_mi += 1
 
     if n_with_mi > 0:
@@ -3094,17 +3087,17 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
             dup_idx += 1
             iface_idx += 1
 
-        for si in range(len(s[unsafe_offset=0].spheres_cx)):
-            var ins = s[unsafe_offset=0].spheres_inside_med[si]
-            var out = s[unsafe_offset=0].spheres_outside_med[si]
+        for si in range(s[unsafe_offset=0].spheres.count()):
+            var ins = s[unsafe_offset=0].spheres.inside_medium(si)
+            var out = s[unsafe_offset=0].spheres.outside_medium(si)
             if ins < Int32(0) and out < Int32(0): continue
-            var orig_mat = Int(s[unsafe_offset=0].spheres_mat[si])
+            var orig_mat = Int(s[unsafe_offset=0].spheres.material(si))
             if orig_mat < 0: continue
             mats[unsafe_offset=dup_idx] = mats[unsafe_offset=orig_mat]
             mats[unsafe_offset=dup_idx].medium_interface_idx = Int32(iface_idx)
             mats[unsafe_offset=dup_idx].sss_boundary = _ins_is_sss(ins)
             iface_buf[unsafe_offset=iface_idx] = MediumInterface(ins, out)
-            s[unsafe_offset=0].spheres_mat[si] = Int32(dup_idx)
+            s[unsafe_offset=0].spheres.set_material(si, Int32(dup_idx))
             dup_idx += 1
             iface_idx += 1
 
@@ -4186,29 +4179,28 @@ def finalize_scene(s: Pointer[SceneParseState, MutUntrackedOrigin],
     psc[unsafe_offset=0].infinite_count = Int32(ni)
 
     # ---- Analytical spheres ----
-    var ns = len(s[unsafe_offset=0].spheres_cx)
+    var ns = s[unsafe_offset=0].spheres.count()
     if ns > 0:
         var sph_buf = unsafe_alloc[Sphere](ns)
         for i in range(ns):
-            var em = RGB(s[unsafe_offset=0].spheres_rgb[i].r, s[unsafe_offset=0].spheres_rgb[i].g, s[unsafe_offset=0].spheres_rgb[i].b)
-            var al_flag = Int8(1) if s[unsafe_offset=0].spheres_al[i] else Int8(0)
-            var sph_mat_idx = s[unsafe_offset=0].spheres_mat[i]
-            if sph_mat_idx == Int32(-1) and not s[unsafe_offset=0].spheres_al[i]:
+            var sph_mat_idx = s[unsafe_offset=0].spheres.material(i)
+            var emissive = s[unsafe_offset=0].spheres.is_emissive(i)
+            if sph_mat_idx == Int32(-1) and not emissive:
                 sph_mat_idx = default_mat_idx
             sph_buf[unsafe_offset=i] = Sphere(
-                Point3f(s[unsafe_offset=0].spheres_cx[i], s[unsafe_offset=0].spheres_cy[i], s[unsafe_offset=0].spheres_cz[i]),
-                s[unsafe_offset=0].spheres_r[i],
+                s[unsafe_offset=0].spheres.center(i),
+                s[unsafe_offset=0].spheres.radius(i),
                 sph_mat_idx,
-                al_flag,
+                Int8(1) if emissive else Int8(0),
                 Int8(0), Int8(0), Int8(0),
-                em)
+                s[unsafe_offset=0].spheres.emission(i))
         psc[unsafe_offset=0].spheres = sph_buf
     else:
         psc[unsafe_offset=0].spheres = Pointer[Sphere, MutUntrackedOrigin].unsafe_dangling()
     psc[unsafe_offset=0].sphere_count = Int32(ns)
     var sph_motion = unsafe_alloc[Int32](max(ns, 1))
     for i in range(ns):
-        sph_motion[unsafe_offset=i] = s[unsafe_offset=0].spheres_motion[i]
+        sph_motion[unsafe_offset=i] = s[unsafe_offset=0].spheres.motion(i)
     psc[unsafe_offset=0].sphere_motion = sph_motion
 
     # ---- Native curves (hair/fur) ----
