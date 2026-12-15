@@ -5,12 +5,12 @@ from std.testing import assert_true, TestSuite
 from std.sys import has_accelerator
 from gonzales.gpu.displacement import intersect_displaced_batch_gpu
 from max.gpu.host import DeviceContext, DeviceBuffer
-from gonzales.core.geometry import Vec3f
+from gonzales.core.geometry import Vec3f, Point2f
 from gonzales.core.rng import PCG32
 from gonzales.gpu.scene import _gpu_upload_owned
 from gonzales.scene.shapes.displacement import DisplacedMesh, DisplacedTri, Rmip, rmip_build, displaced_tri, intersect_displaced
 
-comptime F2 = SIMD[DType.float32, 2]
+comptime F2 = Point2f
 comptime N = 512
 
 

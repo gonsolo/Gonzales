@@ -1,6 +1,6 @@
 # Geometric normal of a hit (triangle, instanced triangle or analytic sphere).
 # Lives apart from sppm.mojo so shading.mojo's shadow-ray media walk can use it.
-from gonzales.core.geometry import Point3f, Vec3f, cross, dot, _is_real_ptr
+from gonzales.core.geometry import Point3f, Vec3f, Point2f, cross, dot, _is_real_ptr
 from gonzales.scene.shapes.primitives import Intersection, TriangleMesh, Instance, Sphere, sphere_outward_normal, mesh_vi
 from gonzales.scene.shapes.primitives import mesh_normal, mesh_pos
 from gonzales.scene.shapes.displacement import displaced_hit_normal
@@ -57,7 +57,7 @@ def _geom_normal(
         var dn = displaced_hit_normal(m.disp, bv, inter.u, inter.v)
         if dot(dn, dn) > Float32(0): n = dn
     elif _is_real_ptr(m.patches):
-        var pn = patch_hit_normal(m.patches, bv, inter.u, inter.v)
+        var pn = patch_hit_normal(m.patches, bv, Point2f(inter.u, inter.v))
         if dot(pn, pn) > Float32(0): n = pn
     elif _is_real_ptr(m.subdiv):
         var sn = subdiv_tri_normal(m.subdiv, bv, inter.u, inter.v, inter.tHit)
@@ -112,7 +112,7 @@ def _shading_normal_at(
         var dn = displaced_hit_normal(m.disp, bv, inter.u, inter.v)
         if dot(dn, dn) > Float32(0): gn = dn; displaced = True
     elif _is_real_ptr(m.patches):
-        var pn = patch_hit_normal(m.patches, bv, inter.u, inter.v)
+        var pn = patch_hit_normal(m.patches, bv, Point2f(inter.u, inter.v))
         if dot(pn, pn) > Float32(0): gn = pn; displaced = True
     elif _is_real_ptr(m.subdiv):
         var sn = subdiv_tri_normal(m.subdiv, bv, inter.u, inter.v, inter.tHit)

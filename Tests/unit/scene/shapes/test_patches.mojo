@@ -2,7 +2,7 @@ from std.ffi import external_call
 from std.math import sqrt, cos, sin, abs, max
 from std.memory import Layout, alloc, dealloc
 from std.testing import assert_true, TestSuite
-from gonzales.core.geometry import Vec3f, dot
+from gonzales.core.geometry import Vec3f, Point2f, dot
 from gonzales.scene.shapes.patches import BezierPatch, intersect_patch, patch_eval
 
 
@@ -57,7 +57,7 @@ def test_patches_watertight_from_inside() raises:
         if r[0] < 0:
             misses += 1
             continue
-        var on = patch_eval(patches[r[0]], r[2], r[3])[0]
+        var on = patch_eval(patches[r[0]], Point2f(r[2], r[3]))[0]
         var p = d * r[1]
         var e = p - on
         worst = max(worst, sqrt(dot(e, e)))

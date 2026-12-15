@@ -6,7 +6,7 @@
 from std.bit import count_leading_zeros
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
 from std.math import max, min, sqrt, abs, floor, ceil, log2, pow
-from gonzales.core.geometry import Vec3f, Point2f, Vec2f, bilinear_tap, cross, dot
+from gonzales.core.geometry import Vec3f, Point2f, Vec2f, Bounds2f, Interval, bilinear_tap, cross, dot
 from std.sys import get_defined_int
 
 comptime _SLAB_CHECK = get_defined_int["GZ_SLAB_CHECK", 0]() != 0
@@ -111,11 +111,27 @@ def _texel(d: DispSurface, off: Int, w: Int, x: Int, y: Int) -> Float32:
     return Float32(Int(d.chain[unsafe_offset=off + (y + 1) * (w + 2) + x + 1]))
 
 
-def face_height(d: DispSurface, f: Int, u: Float32, v: Float32) -> Float32:
+@always_inline
+def _face_corner(d: DispSurface, pi: Int) -> Point2f:
+    """Patch pi's square in its face starts here; d.sq holds (u0, v0, size)."""
+    return Point2f(d.sq[unsafe_offset=3 * pi], d.sq[unsafe_offset=3 * pi + 1])
+
+
+@always_inline
+def _face_point(corner: Point2f, size: Float32, st: Point2f) -> Point2f:
+    return Point2f(corner.x + st.x * size, corner.y + st.y * size)
+
+
+@always_inline
+def _face_rect(corner: Point2f, size: Float32, r: Bounds2f) -> Bounds2f:
+    return Bounds2f(_face_point(corner, size, r.min), _face_point(corner, size, r.max))
+
+
+def face_height(d: DispSurface, f: Int, uv: Point2f) -> Float32:
     """The bilinear height (in bytes) at (u, v) of face f's finest level, its border texels included."""
     var off = Int(d.chain_off[unsafe_offset=f]); var w = 1 << Int(d.hdr[unsafe_offset=3 * f + 1]); var h = 1 << Int(d.hdr[unsafe_offset=3 * f + 2])
-    var x = min(max(u * Float32(w) - Float32(0.5), Float32(-0.5)), Float32(w) - Float32(0.5))   # into the border: faces agree on edges
-    var y = min(max(v * Float32(h) - Float32(0.5), Float32(-0.5)), Float32(h) - Float32(0.5))
+    var x = min(max(uv.x * Float32(w) - Float32(0.5), Float32(-0.5)), Float32(w) - Float32(0.5))   # into the border: faces agree on edges
+    var y = min(max(uv.y * Float32(h) - Float32(0.5), Float32(-0.5)), Float32(h) - Float32(0.5))
     var x0 = min(Int(floor(x)), w - 1); var y0 = min(Int(floor(y)), h - 1)
     var x1 = x0 + 1; var y1 = y0 + 1
     var fx = x - Float32(x0); var fy = y - Float32(y0)
@@ -125,29 +141,28 @@ def face_height(d: DispSurface, f: Int, u: Float32, v: Float32) -> Float32:
 
 
 @always_inline
-def _plane_range(d: DispSurface, node: Int, X0: Float32, X1: Float32, Y0: Float32, Y1: Float32,
-                 xc: Float32, yc: Float32, hw: Float32, hh: Float32) -> Tuple[Float32, Float32]:
-    """A node's plane +- residual over the texel-position rectangle [X0, X1] x [Y0, Y1] (inside its cell)."""
+def _plane_range(d: DispSurface, node: Int, r: Bounds2f, c: Point2f, half: Vec2f) -> Interval:
+    """A node's plane +- residual over the texel-position rectangle r (inside its cell)."""
     var a = Float32(Int(d.pyr[unsafe_offset=node]))
     var bx = Float32(2) * d.pyr[unsafe_offset=node + 1].cast[DType.int8]().cast[DType.float32]()
     var by = Float32(2) * d.pyr[unsafe_offset=node + 2].cast[DType.int8]().cast[DType.float32]()
-    var r = Float32(Int(d.pyr[unsafe_offset=node + 3]))
-    var ex0 = bx * (X0 - xc) / hw; var ex1 = bx * (X1 - xc) / hw
-    var ey0 = by * (Y0 - yc) / hh; var ey1 = by * (Y1 - yc) / hh
+    var res = Float32(Int(d.pyr[unsafe_offset=node + 3]))
+    var ex0 = bx * (r.min.x - c.x) / half.x; var ex1 = bx * (r.max.x - c.x) / half.x
+    var ey0 = by * (r.min.y - c.y) / half.y; var ey1 = by * (r.max.y - c.y) / half.y
     var mn = Float32(Int(d.pyr[unsafe_offset=node + 4])); var mx = Float32(Int(d.pyr[unsafe_offset=node + 5]))   # the cell's exact range
-    return (max(a + min(ex0, ex1) + min(ey0, ey1) - r, mn), min(a + max(ex0, ex1) + max(ey0, ey1) + r, mx))
+    return Interval(max(a + min(ex0, ex1) + min(ey0, ey1) - res, mn), min(a + max(ex0, ex1) + max(ey0, ey1) + res, mx))
 
 
-def height_range(d: DispSurface, f: Int, u0: Float32, u1: Float32, v0: Float32, v1: Float32) -> Tuple[Float32, Float32]:
-    """Bounds (in bytes) of the bilinear heights over [u0, u1] x [v0, v1] of face f: exact up to 4 texels, else the planes and
+def height_range(d: DispSurface, f: Int, uv: Bounds2f) -> Interval:
+    """Bounds (in bytes) of the bilinear heights over the rectangle uv of face f: exact up to 4 texels, else the planes and
     residuals of the covering nodes (src/oiio/disp.cc)."""
     var ul = Int(d.hdr[unsafe_offset=3 * f + 1]); var vl = Int(d.hdr[unsafe_offset=3 * f + 2])
     var w = 1 << ul; var h = 1 << vl
     # Texels whose cells touch the rectangle, border texels included.
-    var x0 = min(max(Int(floor(u0 * Float32(w) - Float32(0.5))), -1), w)
-    var x1 = min(max(Int(floor(u1 * Float32(w) - Float32(0.5))) + 1, -1), w)
-    var y0 = min(max(Int(floor(v0 * Float32(h) - Float32(0.5))), -1), h)
-    var y1 = min(max(Int(floor(v1 * Float32(h) - Float32(0.5))) + 1, -1), h)
+    var x0 = min(max(Int(floor(uv.min.x * Float32(w) - Float32(0.5))), -1), w)
+    var x1 = min(max(Int(floor(uv.max.x * Float32(w) - Float32(0.5))) + 1, -1), w)
+    var y0 = min(max(Int(floor(uv.min.y * Float32(h) - Float32(0.5))), -1), h)
+    var y1 = min(max(Int(floor(uv.max.y * Float32(h) - Float32(0.5))) + 1, -1), h)
     var off = Int(d.chain_off[unsafe_offset=f])
     if x1 - x0 <= 4 and y1 - y0 <= 4:   # the covering texels: bilinear heights stay inside their four texels' range
         var lo = Float32(1e30); var hi = Float32(-1e30)
@@ -155,9 +170,9 @@ def height_range(d: DispSurface, f: Int, u0: Float32, u1: Float32, v0: Float32, 
             for x in range(x0, x1 + 1):
                 var t = _texel(d, off, w, min(max(x, -1), w), min(max(y, -1), h))
                 lo = min(lo, t); hi = max(hi, t)
-        return (lo, hi)
+        return Interval(lo, hi)
     var edge = _border_range(d, off, w, h, x0, x1, y0, y1)
-    var X0 = u0 * Float32(w); var X1 = u1 * Float32(w); var Y0 = v0 * Float32(h); var Y1 = v1 * Float32(h)
+    var tex = Bounds2f(Point2f(uv.min.x * Float32(w), uv.min.y * Float32(h)), Point2f(uv.max.x * Float32(w), uv.max.y * Float32(h)))
     var node = Int(d.hdr[unsafe_offset=3 * f])
     var k = 2
     var cw = 1; var ch = 1; var tw = Float32(1); var th = Float32(1)
@@ -165,23 +180,24 @@ def height_range(d: DispSurface, f: Int, u0: Float32, u1: Float32, v0: Float32, 
     while True:
         cw = max(w >> k, 1); ch = max(h >> k, 1)
         tw = Float32(w // cw); th = Float32(h // ch)
-        cx0 = min(Int(X0 / tw), cw - 1); cx1 = max(min(Int(ceil(X1 / tw)) - 1, cw - 1), cx0)
-        cy0 = min(Int(Y0 / th), ch - 1); cy1 = max(min(Int(ceil(Y1 / th)) - 1, ch - 1), cy0)
+        cx0 = min(Int(tex.min.x / tw), cw - 1); cx1 = max(min(Int(ceil(tex.max.x / tw)) - 1, cw - 1), cx0)
+        cy0 = min(Int(tex.min.y / th), ch - 1); cy1 = max(min(Int(ceil(tex.max.y / th)) - 1, ch - 1), cy0)
         if (cx1 - cx0 <= 1 and cy1 - cy0 <= 1) or (cw == 1 and ch == 1):
             break
         node += NODE_B * cw * ch
         k += 1
-    var lo = edge[0]; var hi = edge[1]
+    var lo = edge.lo; var hi = edge.hi
     for cy in range(cy0, cy1 + 1):
         for cx in range(cx0, cx1 + 1):
             var bx0 = Float32(cx) * tw; var by0 = Float32(cy) * th
-            var r = _plane_range(d, node + NODE_B * (cy * cw + cx), max(X0, bx0), min(X1, bx0 + tw), max(Y0, by0), min(Y1, by0 + th),
-                                 bx0 + Float32(0.5) * tw, by0 + Float32(0.5) * th, Float32(0.5) * tw, Float32(0.5) * th)
-            lo = min(lo, r[0]); hi = max(hi, r[1])
-    return (lo, hi)
+            var cell = Bounds2f(Point2f(bx0, by0), Point2f(bx0 + tw, by0 + th))
+            var r = _plane_range(d, node + NODE_B * (cy * cw + cx), tex.intersect(cell),
+                                 Point2f(bx0 + Float32(0.5) * tw, by0 + Float32(0.5) * th), Vec2f(Float32(0.5) * tw, Float32(0.5) * th))
+            lo = min(lo, r.lo); hi = max(hi, r.hi)
+    return Interval(lo, hi)
 
 
-def _border_range(d: DispSurface, off: Int, w: Int, h: Int, x0: Int, x1: Int, y0: Int, y1: Int) -> Tuple[Float32, Float32]:
+def _border_range(d: DispSurface, off: Int, w: Int, h: Int, x0: Int, x1: Int, y0: Int, y1: Int) -> Interval:
     """The border texels (from the neighbouring faces) next to a texel range that reaches the face's edge; empty if none."""
     var lo = Float32(1e30); var hi = Float32(-1e30)
     if x0 < 0 or x1 >= w:
@@ -196,19 +212,19 @@ def _border_range(d: DispSurface, off: Int, w: Int, h: Int, x0: Int, x1: Int, y0
                 var t = _texel(d, off, w, x, -1); lo = min(lo, t); hi = max(hi, t)
             if y1 >= h:
                 var t = _texel(d, off, w, x, h); lo = min(lo, t); hi = max(hi, t)
-    return (lo, hi)
+    return Interval(lo, hi)
 
 
 @always_inline
-def _imul(a0: Float32, a1: Float32, b0: Float32, b1: Float32) -> Tuple[Float32, Float32]:
+def _imul(a0: Float32, a1: Float32, b0: Float32, b1: Float32) -> Interval:
     var p = a0 * b0; var q = a0 * b1; var r = a1 * b0; var s = a1 * b1
-    return (min(min(p, q), min(r, s)), max(max(p, q), max(r, s)))
+    return Interval(min(min(p, q), min(r, s)), max(max(p, q), max(r, s)))
 
 
 @always_inline
-def _unit_comp(a: Float32, b: Float32, m: Float32, big: Float32) -> Tuple[Float32, Float32]:
+def _unit_comp(a: Float32, b: Float32, m: Float32, big: Float32) -> Interval:
     """Bounds of N_k / |N| for N_k in [a, b] and |N| in [m, big]."""
-    return (max(min(a / m, a / big), Float32(-1)), min(max(b / m, b / big), Float32(1)))
+    return Interval(max(min(a / m, a / big), Float32(-1)), min(max(b / m, b / big), Float32(1)))
 
 
 def _unit_from_boxes(ulo: Vec3f, uhi: Vec3f, vlo: Vec3f, vhi: Vec3f) -> Tuple[Vec3f, Vec3f]:
@@ -216,8 +232,8 @@ def _unit_from_boxes(ulo: Vec3f, uhi: Vec3f, vlo: Vec3f, vhi: Vec3f) -> Tuple[Ve
     var a1 = _imul(ulo.y, uhi.y, vlo.z, vhi.z); var a2 = _imul(ulo.z, uhi.z, vlo.y, vhi.y)
     var b1 = _imul(ulo.z, uhi.z, vlo.x, vhi.x); var b2 = _imul(ulo.x, uhi.x, vlo.z, vhi.z)
     var c1 = _imul(ulo.x, uhi.x, vlo.y, vhi.y); var c2 = _imul(ulo.y, uhi.y, vlo.x, vhi.x)
-    var lo = Vec3f(a1[0] - a2[1], b1[0] - b2[1], c1[0] - c2[1])
-    var hi = Vec3f(a1[1] - a2[0], b1[1] - b2[0], c1[1] - c2[0])
+    var lo = Vec3f(a1.lo - a2.hi, b1.lo - b2.hi, c1.lo - c2.hi)
+    var hi = Vec3f(a1.hi - a2.lo, b1.hi - b2.lo, c1.hi - c2.lo)
     var nx = max(max(lo.x, -hi.x), Float32(0)); var ny = max(max(lo.y, -hi.y), Float32(0)); var nz = max(max(lo.z, -hi.z), Float32(0))
     var m = sqrt(nx * nx + ny * ny + nz * nz)    # |N| is at least the box's distance from the origin
     if m <= Float32(0):
@@ -225,23 +241,24 @@ def _unit_from_boxes(ulo: Vec3f, uhi: Vec3f, vlo: Vec3f, vhi: Vec3f) -> Tuple[Ve
     var fx = max(abs(lo.x), abs(hi.x)); var fy = max(abs(lo.y), abs(hi.y)); var fz = max(abs(lo.z), abs(hi.z))
     var big = sqrt(fx * fx + fy * fy + fz * fz)
     var x = _unit_comp(lo.x, hi.x, m, big); var y = _unit_comp(lo.y, hi.y, m, big); var z = _unit_comp(lo.z, hi.z, m, big)
-    return (Vec3f(x[0], y[0], z[0]), Vec3f(x[1], y[1], z[1]))
+    return (Vec3f(x.lo, y.lo, z.lo), Vec3f(x.hi, y.hi, z.hi))
 
 
 comptime _SLOTS = SIMD[DType.int32, 4](5, 6, 10, 9)   # Bezier slots of the Gregory interior pairs (OSD's order)
 
 
 @always_inline
-def _ratio_range(alo: Float32, ahi: Float32, blo: Float32, bhi: Float32) -> Tuple[Float32, Float32]:
+def _ratio_range(alo: Float32, ahi: Float32, blo: Float32, bhi: Float32) -> Interval:
     """Range of a / (a + b) for a in [alo, ahi], b in [blo, bhi], a, b >= 0 (OSD's blend weights)."""
     var lo = alo / (alo + bhi) if alo + bhi > Float32(0) else Float32(0)
     var hi = ahi / (ahi + blo) if ahi + blo > Float32(0) else Float32(1)
-    return (lo, hi)
+    return Interval(lo, hi)
 
 
 @always_inline
-def _lam_range(k: Int, s0: Float32, s1: Float32, t0: Float32, t1: Float32) -> Tuple[Float32, Float32]:
-    """Range over [s0, s1] x [t0, t1] of the weight of Fp in interior slot k: s/(s+t), t/(1-s+t), (1-s)/(2-s-t), (1-t)/(1+s-t)."""
+def _lam_range(k: Int, r: Bounds2f) -> Interval:
+    """Range over r = [s0, s1] x [t0, t1] of the weight of Fp in interior slot k: s/(s+t), t/(1-s+t), (1-s)/(2-s-t), (1-t)/(1+s-t)."""
+    var s0 = r.min.x; var s1 = r.max.x; var t0 = r.min.y; var t1 = r.max.y
     if k == 0:
         return _ratio_range(s0, s1, t0, t1)
     if k == 1:
@@ -252,9 +269,8 @@ def _lam_range(k: Int, s0: Float32, s1: Float32, t0: Float32, t1: Float32) -> Tu
 
 
 @always_inline
-def _lam(k: Int, s: Float32, t: Float32) -> Float32:
-    var r = _lam_range(k, s, s, t, t)
-    return r[0]
+def _lam(k: Int, st: Point2f) -> Float32:
+    return _lam_range(k, Bounds2f(st, st)).lo
 
 
 @fieldwise_init
@@ -264,19 +280,19 @@ struct INet(TrivialRegisterPassable):
     var hi: BezierPatch
 
 
-def _inet(d: DispSurface, pi: Int, o: BezierPatch, org: Vec3f, s0: Float32, s1: Float32, t0: Float32, t1: Float32) -> INet:
-    """Patch pi (anchored at org, p = o) over [s0, s1] x [t0, t1] as an uncropped interval net: a Gregory patch's interior
+def _inet(d: DispSurface, pi: Int, o: BezierPatch, org: Vec3f, r: Bounds2f) -> INet:
+    """Patch pi (anchored at org, p = o) over r as an uncropped interval net: a Gregory patch's interior
     points range over Fm + w (Fp - Fm) for the sub-domain's weights w."""
     if d.greg[unsafe_offset=pi] != 1:
         return INet(o, o)
     var lo = o; var hi = o
     for k in range(4):
         var sl = Int(_SLOTS[k])
-        var w = _lam_range(k, s0, s1, t0, t1)
+        var w = _lam_range(k, r)
         var mx = d.fm[unsafe_offset=12 * pi + 3 * k] - org.x; var my = d.fm[unsafe_offset=12 * pi + 3 * k + 1] - org.y; var mz = d.fm[unsafe_offset=12 * pi + 3 * k + 2] - org.z
-        var ax = mx + (o.x[sl] - mx) * w[0]; var bx = mx + (o.x[sl] - mx) * w[1]
-        var ay = my + (o.y[sl] - my) * w[0]; var by = my + (o.y[sl] - my) * w[1]
-        var az = mz + (o.z[sl] - mz) * w[0]; var bz = mz + (o.z[sl] - mz) * w[1]
+        var ax = mx + (o.x[sl] - mx) * w.lo; var bx = mx + (o.x[sl] - mx) * w.hi
+        var ay = my + (o.y[sl] - my) * w.lo; var by = my + (o.y[sl] - my) * w.hi
+        var az = mz + (o.z[sl] - mz) * w.lo; var bz = mz + (o.z[sl] - mz) * w.hi
         lo.x[sl] = min(ax, bx); hi.x[sl] = max(ax, bx)
         lo.y[sl] = min(ay, by); hi.y[sl] = max(ay, by)
         lo.z[sl] = min(az, bz); hi.z[sl] = max(az, bz)
@@ -290,8 +306,9 @@ def _blossom2(q0: Float32, q1: Float32, q2: Float32, a: Float32, b: Float32) -> 
 
 
 @always_inline
-def _range_crop_du(p: SIMD[DType.float32, 16], q: SIMD[DType.float32, 16], s0: Float32, s1: Float32, t0: Float32, t1: Float32) -> Tuple[Float32, Float32]:
+def _range_crop_du(p: SIMD[DType.float32, 16], q: SIMD[DType.float32, 16], r_st: Bounds2f) -> Interval:
     """Range over the crop of the u-difference net d_ij = p_(i+1)j - q_ij (3 x 4, quadratic in u, cubic in v)."""
+    var s0 = r_st.min.x; var s1 = r_st.max.x; var t0 = r_st.min.y; var t1 = r_st.max.y
     var r = SIMD[DType.float32, 16](0)   # rows j, columns 0..2 cropped along u
     for j in range(4):
         var d0 = p[j * 4 + 1] - q[j * 4]; var d1 = p[j * 4 + 2] - q[j * 4 + 1]; var d2 = p[j * 4 + 3] - q[j * 4 + 2]
@@ -302,12 +319,13 @@ def _range_crop_du(p: SIMD[DType.float32, 16], q: SIMD[DType.float32, 16], s0: F
         var e0 = _blossom(c0, c1, c2, c3, t0, t0, t0); var e1 = _blossom(c0, c1, c2, c3, t0, t0, t1)
         var e2 = _blossom(c0, c1, c2, c3, t0, t1, t1); var e3 = _blossom(c0, c1, c2, c3, t1, t1, t1)
         lo = min(lo, min(min(e0, e1), min(e2, e3))); hi = max(hi, max(max(e0, e1), max(e2, e3)))
-    return (lo, hi)
+    return Interval(lo, hi)
 
 
 @always_inline
-def _range_crop_dv(p: SIMD[DType.float32, 16], q: SIMD[DType.float32, 16], s0: Float32, s1: Float32, t0: Float32, t1: Float32) -> Tuple[Float32, Float32]:
+def _range_crop_dv(p: SIMD[DType.float32, 16], q: SIMD[DType.float32, 16], r_st: Bounds2f) -> Interval:
     """Range over the crop of the v-difference net d_ij = p_i(j+1) - q_ij (4 x 3, cubic in u, quadratic in v)."""
+    var s0 = r_st.min.x; var s1 = r_st.max.x; var t0 = r_st.min.y; var t1 = r_st.max.y
     var r = SIMD[DType.float32, 16](0)   # columns i, rows 0..2 cropped along v
     for i in range(4):
         var d0 = p[4 + i] - q[i]; var d1 = p[8 + i] - q[4 + i]; var d2 = p[12 + i] - q[8 + i]
@@ -318,73 +336,72 @@ def _range_crop_dv(p: SIMD[DType.float32, 16], q: SIMD[DType.float32, 16], s0: F
         var e0 = _blossom(c0, c1, c2, c3, s0, s0, s0); var e1 = _blossom(c0, c1, c2, c3, s0, s0, s1)
         var e2 = _blossom(c0, c1, c2, c3, s0, s1, s1); var e3 = _blossom(c0, c1, c2, c3, s1, s1, s1)
         lo = min(lo, min(min(e0, e1), min(e2, e3))); hi = max(hi, max(max(e0, e1), max(e2, e3)))
-    return (lo, hi)
+    return Interval(lo, hi)
 
 
-def _net_normal_range(n: INet, exact: Bool, s0: Float32, s1: Float32, t0: Float32, t1: Float32) -> Tuple[Vec3f, Vec3f]:
+def _net_normal_range(n: INet, exact: Bool, r: Bounds2f) -> Tuple[Vec3f, Vec3f]:
     """Unit-normal bounds over the sub-domain from the difference nets of the uncropped interval net, cropped by blossoming:
     no cancellation however small the crop. Upper differences pair upper with lower points and vice versa."""
     if exact:   # a Bezier patch: one net
-        var ex = _range_crop_du(n.lo.x, n.lo.x, s0, s1, t0, t1); var ey = _range_crop_du(n.lo.y, n.lo.y, s0, s1, t0, t1)
-        var ez = _range_crop_du(n.lo.z, n.lo.z, s0, s1, t0, t1)
-        var fx = _range_crop_dv(n.lo.x, n.lo.x, s0, s1, t0, t1); var fy = _range_crop_dv(n.lo.y, n.lo.y, s0, s1, t0, t1)
-        var fz = _range_crop_dv(n.lo.z, n.lo.z, s0, s1, t0, t1)
-        return _unit_from_boxes(Vec3f(ex[0], ey[0], ez[0]), Vec3f(ex[1], ey[1], ez[1]), Vec3f(fx[0], fy[0], fz[0]), Vec3f(fx[1], fy[1], fz[1]))
-    var ux = (_range_crop_du(n.lo.x, n.hi.x, s0, s1, t0, t1)[0], _range_crop_du(n.hi.x, n.lo.x, s0, s1, t0, t1)[1])
-    var uy = (_range_crop_du(n.lo.y, n.hi.y, s0, s1, t0, t1)[0], _range_crop_du(n.hi.y, n.lo.y, s0, s1, t0, t1)[1])
-    var uz = (_range_crop_du(n.lo.z, n.hi.z, s0, s1, t0, t1)[0], _range_crop_du(n.hi.z, n.lo.z, s0, s1, t0, t1)[1])
-    var vx = (_range_crop_dv(n.lo.x, n.hi.x, s0, s1, t0, t1)[0], _range_crop_dv(n.hi.x, n.lo.x, s0, s1, t0, t1)[1])
-    var vy = (_range_crop_dv(n.lo.y, n.hi.y, s0, s1, t0, t1)[0], _range_crop_dv(n.hi.y, n.lo.y, s0, s1, t0, t1)[1])
-    var vz = (_range_crop_dv(n.lo.z, n.hi.z, s0, s1, t0, t1)[0], _range_crop_dv(n.hi.z, n.lo.z, s0, s1, t0, t1)[1])
-    return _unit_from_boxes(Vec3f(ux[0], uy[0], uz[0]), Vec3f(ux[1], uy[1], uz[1]), Vec3f(vx[0], vy[0], vz[0]), Vec3f(vx[1], vy[1], vz[1]))
+        var ex = _range_crop_du(n.lo.x, n.lo.x, r); var ey = _range_crop_du(n.lo.y, n.lo.y, r)
+        var ez = _range_crop_du(n.lo.z, n.lo.z, r)
+        var fx = _range_crop_dv(n.lo.x, n.lo.x, r); var fy = _range_crop_dv(n.lo.y, n.lo.y, r)
+        var fz = _range_crop_dv(n.lo.z, n.lo.z, r)
+        return _unit_from_boxes(Vec3f(ex.lo, ey.lo, ez.lo), Vec3f(ex.hi, ey.hi, ez.hi), Vec3f(fx.lo, fy.lo, fz.lo), Vec3f(fx.hi, fy.hi, fz.hi))
+    var ux = Interval(_range_crop_du(n.lo.x, n.hi.x, r).lo, _range_crop_du(n.hi.x, n.lo.x, r).hi)
+    var uy = Interval(_range_crop_du(n.lo.y, n.hi.y, r).lo, _range_crop_du(n.hi.y, n.lo.y, r).hi)
+    var uz = Interval(_range_crop_du(n.lo.z, n.hi.z, r).lo, _range_crop_du(n.hi.z, n.lo.z, r).hi)
+    var vx = Interval(_range_crop_dv(n.lo.x, n.hi.x, r).lo, _range_crop_dv(n.hi.x, n.lo.x, r).hi)
+    var vy = Interval(_range_crop_dv(n.lo.y, n.hi.y, r).lo, _range_crop_dv(n.hi.y, n.lo.y, r).hi)
+    var vz = Interval(_range_crop_dv(n.lo.z, n.hi.z, r).lo, _range_crop_dv(n.hi.z, n.lo.z, r).hi)
+    return _unit_from_boxes(Vec3f(ux.lo, uy.lo, uz.lo), Vec3f(ux.hi, uy.hi, uz.hi), Vec3f(vx.lo, vy.lo, vz.lo), Vec3f(vx.hi, vy.hi, vz.hi))
 
 
-def patch_at(d: DispSurface, pi: Int, s: Float32, t: Float32) -> BezierPatch:
+def patch_at(d: DispSurface, pi: Int, st: Point2f) -> BezierPatch:
     """The Bezier patch that evaluates like patch pi at (s, t): a Gregory patch's interior points blended for (s, t)."""
     var p = d.patches[unsafe_offset=pi]
     if d.greg[unsafe_offset=pi] != 1:
         return p
     for k in range(4):
         var sl = Int(_SLOTS[k])
-        var w = _lam(k, s, t)
+        var w = _lam(k, st)
         var mx = d.fm[unsafe_offset=12 * pi + 3 * k]; var my = d.fm[unsafe_offset=12 * pi + 3 * k + 1]; var mz = d.fm[unsafe_offset=12 * pi + 3 * k + 2]
         p.x[sl] = mx + (p.x[sl] - mx) * w; p.y[sl] = my + (p.y[sl] - my) * w; p.z[sl] = mz + (p.z[sl] - mz) * w
     return p
 
 
-def patch_eval_at(d: DispSurface, pi: Int, s: Float32, t: Float32) -> Tuple[Vec3f, Vec3f, Vec3f]:
+def patch_eval_at(d: DispSurface, pi: Int, st: Point2f) -> Tuple[Vec3f, Vec3f, Vec3f]:
     """patch_eval of patch_at, relative to the net's first point: float32 derivatives of small patches far from 0."""
-    var q = patch_at(d, pi, s, t); var o = Vec3f(q.x[0], q.y[0], q.z[0])
-    var e = patch_eval(BezierPatch(q.x - o.x, q.y - o.y, q.z - o.z), s, t)
+    var q = patch_at(d, pi, st); var o = Vec3f(q.x[0], q.y[0], q.z[0])
+    var e = patch_eval(BezierPatch(q.x - o.x, q.y - o.y, q.z - o.z), st)
     return (e[0] + o, e[1], e[2])
 
 
-def displaced_box(d: DispSurface, pi: Int, o: BezierPatch, org: Vec3f, s0: Float32, s1: Float32, t0: Float32, t1: Float32,
+def displaced_box(d: DispSurface, pi: Int, o: BezierPatch, org: Vec3f, r: Bounds2f,
                   parent_lo: Vec3f = Vec3f(-1, -1, -1), parent_hi: Vec3f = Vec3f(1, 1, 1)) -> Tuple[Vec3f, Vec3f, Vec3f, Vec3f, Float32]:
-    """The box of patch pi's displaced surface over [s0, s1] x [t0, t1] (o: the patch anchored at org), and its unit-normal
+    """The box of patch pi's displaced surface over r (o: the patch anchored at org), and its unit-normal
     range (within the parent's: both are conservative), and the undisplaced sub-patch's extent. Everything is cropped from the
     original nets."""
-    var n = _inet(d, pi, o, org, s0, s1, t0, t1)
-    var cl = _crop(n.lo, s0, s1, t0, t1)
-    var ch = cl if d.greg[unsafe_offset=pi] != 1 else _crop(n.hi, s0, s1, t0, t1)
+    var n = _inet(d, pi, o, org, r)
+    var cl = _crop(n.lo, r)
+    var ch = cl if d.greg[unsafe_offset=pi] != 1 else _crop(n.hi, r)
     var lo = Vec3f(cl.x.reduce_min(), cl.y.reduce_min(), cl.z.reduce_min())
     var hi = Vec3f(ch.x.reduce_max(), ch.y.reduce_max(), ch.z.reduce_max())
     var base = max(max(hi.x - lo.x, hi.y - lo.y), hi.z - lo.z)
     if d.scale <= Float32(0):
         return (lo, hi, parent_lo, parent_hi, base)
-    var u0 = d.sq[unsafe_offset=3 * pi]; var v0 = d.sq[unsafe_offset=3 * pi + 1]; var sz = d.sq[unsafe_offset=3 * pi + 2]
-    var hr = height_range(d, Int(d.face[unsafe_offset=pi]), u0 + s0 * sz, u0 + s1 * sz, v0 + t0 * sz, v0 + t1 * sz)
-    var h0 = hr[0] * d.scale; var h1 = hr[1] * d.scale
-    var nc = _net_normal_range(n, d.greg[unsafe_offset=pi] != 1, s0, s1, t0, t1)
+    var hr = height_range(d, Int(d.face[unsafe_offset=pi]), _face_rect(_face_corner(d, pi), d.sq[unsafe_offset=3 * pi + 2], r))
+    var h0 = hr.lo * d.scale; var h1 = hr.hi * d.scale
+    var nc = _net_normal_range(n, d.greg[unsafe_offset=pi] != 1, r)
     var nlo = Vec3f(max(nc[0].x, parent_lo.x), max(nc[0].y, parent_lo.y), max(nc[0].z, parent_lo.z))
     var nhi = Vec3f(min(nc[1].x, parent_hi.x), min(nc[1].y, parent_hi.y), min(nc[1].z, parent_hi.z))
     var ox = _imul(h0, h1, nlo.x, nhi.x); var oy = _imul(h0, h1, nlo.y, nhi.y); var oz = _imul(h0, h1, nlo.z, nhi.z)
-    return (Vec3f(lo.x + ox[0], lo.y + oy[0], lo.z + oz[0]), Vec3f(hi.x + ox[1], hi.y + oy[1], hi.z + oz[1]), nlo, nhi, base)
+    return (Vec3f(lo.x + ox.lo, lo.y + oy.lo, lo.z + oz.lo), Vec3f(hi.x + ox.hi, hi.y + oy.hi, hi.z + oz.hi), nlo, nhi, base)
 
 
 def patch_box(d: DispSurface, pi: Int) -> Tuple[Vec3f, Vec3f]:
     """The whole displaced patch's box in world space (for the BVH)."""
-    var b = displaced_box(d, pi, d.patches[unsafe_offset=pi], Vec3f(0, 0, 0), Float32(0), Float32(1), Float32(0), Float32(1))
+    var b = displaced_box(d, pi, d.patches[unsafe_offset=pi], Vec3f(0, 0, 0), Bounds2f(Point2f(0), Point2f(1)))
     return (b[0], b[1])
 
 
@@ -411,8 +428,8 @@ def _leaf_size(lo: Vec3f, hi: Vec3f, cam: Vec3f, pixel: Float32) -> Tuple[Float3
 
 
 @always_inline
-def sub_square(la: Int, k: Int) -> Tuple[Float32, Float32, Float32, UInt64]:
-    """Sub-square k of a level-la patch (k = row * n + column): its corner (u0, v0), its size, and the halving path that reaches it."""
+def sub_square(la: Int, k: Int) -> Tuple[Bounds2f, UInt64]:
+    """Sub-square k of a level-la patch (k = row * n + column): its square and the halving path that reaches it."""
     var n = 1 << la
     var ku = k % n; var kv = k // n
     var path = UInt64(0)
@@ -420,17 +437,18 @@ def sub_square(la: Int, k: Int) -> Tuple[Float32, Float32, Float32, UInt64]:
         path |= UInt64((ku >> (la - 1 - i)) & 1) << UInt64(2 * i)
         path |= UInt64((kv >> (la - 1 - i)) & 1) << UInt64(2 * i + 1)
     var sz = Float32(1) / Float32(n)
-    return (Float32(ku) * sz, Float32(kv) * sz, sz, path)
+    var lo = Point2f(Float32(ku) * sz, Float32(kv) * sz)
+    return (Bounds2f(lo, lo + Vec2f(sz)), path)
 
 
 def sub_box(d: DispSurface, prim: Int) -> Tuple[Vec3f, Vec3f]:
     """The world box of primitive prim: the bilinear base's box in leaf modes 5 and 6 (what the walk tests), else the bicubic's."""
     var pk = prim_patch(d, prim); var pi = pk[0]; var sq = sub_square(pk[2], pk[1])
     if d.leaf_mode >= 5:
-        var bb = _bl_box(d, pi, Int(d.face[unsafe_offset=pi]), _bl_frame(d, pi, pk[1], Vec3f(0, 0, 0)), sq[0], sq[1], Float32(1) / sq[2],
-                         (sq[0], sq[1], sq[2], sq[2]))
+        var bb = _bl_box(d, pi, Int(d.face[unsafe_offset=pi]), _bl_frame(d, pi, pk[1], Vec3f(0, 0, 0)), sq[0].min, Float32(1) / sq[0].size().x,
+                         sq[0])
         return (bb[0], bb[1])
-    var b = displaced_box(d, pi, d.patches[unsafe_offset=pi], Vec3f(0, 0, 0), sq[0], sq[0] + sq[2], sq[1], sq[1] + sq[2])
+    var b = displaced_box(d, pi, d.patches[unsafe_offset=pi], Vec3f(0, 0, 0), sq[0])
     return (b[0], b[1])
 
 
@@ -442,16 +460,16 @@ def sub_box_bound(d: DispSurface, dh: DispSurface, prim: Int, pad: Float32, dil:
     var x = _bilerp[4](fr.px, a, b); var y = _bilerp[4](fr.py, a, b); var z = _bilerp[4](fr.pz, a, b)
     var lo = Vec3f(x.reduce_min(), y.reduce_min(), z.reduce_min()); var hi = Vec3f(x.reduce_max(), y.reduce_max(), z.reduce_max())
     var nx = _bilerp[4](fr.nx, a, b); var ny = _bilerp[4](fr.ny, a, b); var nz = _bilerp[4](fr.nz, a, b)
-    var sz = d.sq[unsafe_offset=3 * pi + 2]; var u0 = d.sq[unsafe_offset=3 * pi] + sq[0] * sz; var v0 = d.sq[unsafe_offset=3 * pi + 1] + sq[1] * sz
-    var u1 = u0 + sq[2] * sz; var v1 = v0 + sq[2] * sz
-    var du = dil / Float32(1 << Int(d.hdr[unsafe_offset=3 * f + 1])); var dv = dil / Float32(1 << Int(d.hdr[unsafe_offset=3 * f + 2]))
-    var hr = height_range(d, f, u0, u1, v0, v1); var hf = height_range(dh, f, u0 - du, u1 + du, v0 - dv, v1 + dv)
-    var p = pad if u0 <= Float32(0) or v0 <= Float32(0) or u1 >= Float32(1) or v1 >= Float32(1) else pad_in
-    var h0 = (min(hr[0], hf[0]) - p) * d.scale; var h1 = (max(hr[1], hf[1]) + p) * d.scale
+    var sz = d.sq[unsafe_offset=3 * pi + 2]; var c0 = _face_point(_face_corner(d, pi), sz, sq[0].min)
+    var uv = Bounds2f(c0, c0 + Vec2f(sq[0].size().x * sz))
+    var dil_uv = Vec2f(dil / Float32(1 << Int(d.hdr[unsafe_offset=3 * f + 1])), dil / Float32(1 << Int(d.hdr[unsafe_offset=3 * f + 2])))
+    var hr = height_range(d, f, uv); var hf = height_range(dh, f, Bounds2f(uv.min - dil_uv, uv.max + dil_uv))
+    var p = pad if uv.min.x <= Float32(0) or uv.min.y <= Float32(0) or uv.max.x >= Float32(1) or uv.max.y >= Float32(1) else pad_in
+    var h0 = (min(hr.lo, hf.lo) - p) * d.scale; var h1 = (max(hr.hi, hf.hi) + p) * d.scale
     var ox = _imul(h0, h1, nx.reduce_min(), nx.reduce_max()); var oy = _imul(h0, h1, ny.reduce_min(), ny.reduce_max())
     var oz = _imul(h0, h1, nz.reduce_min(), nz.reduce_max())
     var e = Float32(1e-6) * (abs(x).reduce_max() + abs(y).reduce_max() + abs(z).reduce_max())
-    return (Vec3f(lo.x + ox[0] - e, lo.y + oy[0] - e, lo.z + oz[0] - e), Vec3f(hi.x + ox[1] + e, hi.y + oy[1] + e, hi.z + oz[1] + e))
+    return (Vec3f(lo.x + ox.lo - e, lo.y + oy.lo - e, lo.z + oz.lo - e), Vec3f(hi.x + ox.hi + e, hi.y + oy.hi + e, hi.z + oz.hi + e))
 
 
 def _comb_norm(cl: BezierPatch, ch: BezierPatch, w: SIMD[DType.float32, 16]) -> Float32:
@@ -507,7 +525,7 @@ def _normal_bilerp_error(cl: BezierPatch, ch: BezierPatch) -> Float32:
     var c = BezierPatch((cl.x + ch.x) * Float32(0.5), (cl.y + ch.y) * Float32(0.5), (cl.z + ch.z) * Float32(0.5))
     var hl = BezierPatch((cl.x - ch.x) * Float32(0.5), (cl.y - ch.y) * Float32(0.5), (cl.z - ch.z) * Float32(0.5))
     var hh = BezierPatch((ch.x - cl.x) * Float32(0.5), (ch.y - cl.y) * Float32(0.5), (ch.z - cl.z) * Float32(0.5))
-    var e = patch_eval(c, Float32(0.5), Float32(0.5))
+    var e = patch_eval(c, Point2f(0.5))
     var slack = _deriv_max(hl, hh, 1, 0) * mt + ms * _deriv_max(hl, hh, 0, 1)
     var mmin = _len(cross(e[1], e[2])) - Float32(0.5) * (dm_s + dm_t) - slack
     if not (mmin > Float32(0)):
@@ -575,14 +593,14 @@ def _normal_bilerp_error_m(cl: BezierPatch, ch: BezierPatch) -> Float32:
     return (nss + ntt) * Float32(0.125) + Float32(4) * rmax / mmin
 
 
-def sub_base_error(d: DispSurface, pi: Int, s0: Float32, s1: Float32, t0: Float32, t1: Float32) -> Tuple[Float32, Float32, Vec3f, Vec3f]:
-    """A bound on how far the bilinear base through the exact limit corners of [s0, s1] x [t0, t1], displaced along the
+def sub_base_error(d: DispSurface, pi: Int, r: Bounds2f) -> Tuple[Float32, Float32, Vec3f, Vec3f]:
+    """A bound on how far the bilinear base through the exact limit corners of r, displaced along the
     blend of the corners' unit normals, lies from the displaced limit surface: the convex hull of the cropped (interval) net
     minus the bilinear's degree-elevated points, plus |h| times the width of the unit normal's range. With the box."""
     var p = d.patches[unsafe_offset=pi]; var org = Vec3f(p.x[0], p.y[0], p.z[0])   # crop near 0: float32 keeps the tiny sub-squares
-    var n = _inet(d, pi, BezierPatch(p.x - org.x, p.y - org.y, p.z - org.z), org, s0, s1, t0, t1)
-    var cl = _crop(n.lo, s0, s1, t0, t1)
-    var ch = cl if d.greg[unsafe_offset=pi] != 1 else _crop(n.hi, s0, s1, t0, t1)
+    var n = _inet(d, pi, BezierPatch(p.x - org.x, p.y - org.y, p.z - org.z), org, r)
+    var cl = _crop(n.lo, r)
+    var ch = cl if d.greg[unsafe_offset=pi] != 1 else _crop(n.hi, r)
     var lx = _bilerp[16](SIMD[DType.float32, 4](cl.x[0], cl.x[3], cl.x[15], cl.x[12]), _A16, _B16)
     var ly = _bilerp[16](SIMD[DType.float32, 4](cl.y[0], cl.y[3], cl.y[15], cl.y[12]), _A16, _B16)
     var lz = _bilerp[16](SIMD[DType.float32, 4](cl.z[0], cl.z[3], cl.z[15], cl.z[12]), _A16, _B16)
@@ -590,37 +608,36 @@ def sub_base_error(d: DispSurface, pi: Int, s0: Float32, s1: Float32, t0: Float3
     var e = sqrt(dx * dx + dy * dy + dz * dz).reduce_max()
     var en = Float32(0)
     if d.scale > Float32(0):
-        var sz = d.sq[unsafe_offset=3 * pi + 2]; var u0 = d.sq[unsafe_offset=3 * pi]; var v0 = d.sq[unsafe_offset=3 * pi + 1]
-        var hr = height_range(d, Int(d.face[unsafe_offset=pi]), u0 + s0 * sz, u0 + s1 * sz, v0 + t0 * sz, v0 + t1 * sz)
-        var nr = _net_normal_range(n, d.greg[unsafe_offset=pi] != 1, s0, s1, t0, t1)   # first order, finite where |m| may vanish
+        var hr = height_range(d, Int(d.face[unsafe_offset=pi]), _face_rect(_face_corner(d, pi), d.sq[unsafe_offset=3 * pi + 2], r))
+        var nr = _net_normal_range(n, d.greg[unsafe_offset=pi] != 1, r)   # first order, finite where |m| may vanish
         var dn = min(_normal_bilerp_error_m(cl, ch), _len(nr[1] - nr[0]))
         if d.greg[unsafe_offset=pi] != 1:   # the older bound holds for a fixed net only
             dn = min(dn, _normal_bilerp_error(cl, ch))
-        en = max(abs(hr[0]), abs(hr[1])) * d.scale * (dn + Float32(4e-4))   # 4e-4: the octahedral normals
+        en = max(abs(hr.lo), abs(hr.hi)) * d.scale * (dn + Float32(4e-4))   # 4e-4: the octahedral normals
     return (e, en, Vec3f(cl.x.reduce_min(), cl.y.reduce_min(), cl.z.reduce_min()) + org, Vec3f(ch.x.reduce_max(), ch.y.reduce_max(), ch.z.reduce_max()) + org)
 
 
 def sub_relief_px(d: DispSurface, prim: Int, lo: Vec3f, hi: Vec3f) -> Float32:
     """Primitive prim's height range in pixels at its box (lo, hi) nearest to the camera."""
     var pk = prim_patch(d, prim); var pi = pk[0]; var sq = sub_square(pk[2], pk[1])
-    var sz = d.sq[unsafe_offset=3 * pi + 2]; var u0 = d.sq[unsafe_offset=3 * pi] + sq[0] * sz; var v0 = d.sq[unsafe_offset=3 * pi + 1] + sq[1] * sz
-    var hr = height_range(d, Int(d.face[unsafe_offset=pi]), u0, u0 + sq[2] * sz, v0, v0 + sq[2] * sz)
+    var sz = d.sq[unsafe_offset=3 * pi + 2]; var c0 = _face_point(_face_corner(d, pi), sz, sq[0].min)
+    var hr = height_range(d, Int(d.face[unsafe_offset=pi]), Bounds2f(c0, c0 + Vec2f(sq[0].size().x * sz)))
     var dx = max(max(lo.x - d.cam.x, d.cam.x - hi.x), Float32(0)); var dy = max(max(lo.y - d.cam.y, d.cam.y - hi.y), Float32(0))
     var dz = max(max(lo.z - d.cam.z, d.cam.z - hi.z), Float32(0))
-    return (hr[1] - hr[0]) * d.scale / (d.pixel * max(sqrt(dx * dx + dy * dy + dz * dz), Float32(1e-6)))
+    return (hr.hi - hr.lo) * d.scale / (d.pixel * max(sqrt(dx * dx + dy * dy + dz * dz), Float32(1e-6)))
 
 
 def sub_square_corners(d: DispSurface, prim: Int) -> Tuple[Vec3f, Vec3f, Vec3f, Vec3f]:
     """Primitive prim's displaced corners at (s, t) = (0, 0), (1, 0), (1, 1), (0, 1): the points its leaves start from."""
     var pk = prim_patch(d, prim); var pi = pk[0]; var sq = sub_square(pk[2], pk[1])
     var fr = _bl_frame(d, pi, pk[1], Vec3f(0, 0, 0))
-    var s1 = sq[0] + sq[2]; var t1 = sq[1] + sq[2]
-    var cs = SIMD[DType.float32, 8](sq[0], s1, s1, sq[0], sq[0], sq[0], sq[0], sq[0])
-    var ct = SIMD[DType.float32, 8](sq[1], sq[1], t1, t1, sq[1], sq[1], sq[1], sq[1])
-    var h = _heights8(d, Int(d.face[unsafe_offset=pi]), d.sq[unsafe_offset=3 * pi], d.sq[unsafe_offset=3 * pi + 1], d.sq[unsafe_offset=3 * pi + 2], cs, ct)
-    var inv = Float32(1) / sq[2]
-    return (_bl_point(d, fr, sq[0], sq[1], inv, cs[0], ct[0], h[0]), _bl_point(d, fr, sq[0], sq[1], inv, cs[1], ct[1], h[1]),
-            _bl_point(d, fr, sq[0], sq[1], inv, cs[2], ct[2], h[2]), _bl_point(d, fr, sq[0], sq[1], inv, cs[3], ct[3], h[3]))
+    var lo = sq[0].min; var s1 = sq[0].max.x; var t1 = sq[0].max.y
+    var cs = SIMD[DType.float32, 8](lo.x, s1, s1, lo.x, lo.x, lo.x, lo.x, lo.x)
+    var ct = SIMD[DType.float32, 8](lo.y, lo.y, t1, t1, lo.y, lo.y, lo.y, lo.y)
+    var h = _heights8(d, Int(d.face[unsafe_offset=pi]), _face_corner(d, pi), d.sq[unsafe_offset=3 * pi + 2], cs, ct)
+    var inv = Float32(1) / sq[0].size().x
+    return (_bl_point(d, fr, lo, inv, Point2f(cs[0], ct[0]), h[0]), _bl_point(d, fr, lo, inv, Point2f(cs[1], ct[1]), h[1]),
+            _bl_point(d, fr, lo, inv, Point2f(cs[2], ct[2]), h[2]), _bl_point(d, fr, lo, inv, Point2f(cs[3], ct[3]), h[3]))
 
 
 @always_inline
@@ -694,10 +711,11 @@ def _bilinear_hit(q00: Vec3f, q10: Vec3f, q11: Vec3f, q01: Vec3f, dir: Vec3f, t_
     return (hit, t, u, v)
 
 
-def _leaf_hit(cp: Array[Vec3f, 8], s0: Float32, s1: Float32, t0: Float32, t1: Float32, dir: Vec3f,
+def _leaf_hit(cp: Array[Vec3f, 8], r: Bounds2f, dir: Vec3f,
               t_max: Float32) -> Tuple[Bool, Float32, Float32, Float32]:
     """The bilinear patch through the leaf's corners, plus edge fans through the midpoints, which close the T gap to a
     neighbour one level finer: (hit, t, s, t)."""
+    var s0 = r.min.x; var s1 = r.max.x; var t0 = r.min.y; var t1 = r.max.y
     var sm = s0 + Float32(0.5) * (s1 - s0); var tm = t0 + Float32(0.5) * (t1 - t0)
     var cs = SIMD[DType.float32, 8](s0, s1, s1, s0, sm, s1, sm, s0)
     var ct = SIMD[DType.float32, 8](t0, t0, t1, t1, t0, tm, t1, tm)
@@ -715,17 +733,17 @@ def _leaf_hit(cp: Array[Vec3f, 8], s0: Float32, s1: Float32, t0: Float32, t1: Fl
     return (hit, best, hs, ht)
 
 
-def _exact_leaf(d: DispSurface, pi: Int, dom: Tuple[Float32, Float32, Float32, Float32], org: Vec3f, dir: Vec3f,
+def _exact_leaf(d: DispSurface, pi: Int, dom: Bounds2f, org: Vec3f, dir: Vec3f,
                 t_max: Float32) -> Tuple[Bool, Float32, Float32, Float32]:
     """The exact leaf: displaced corners and edge midpoints from global (s, t), so neighbouring leaves share them."""
-    var s0 = dom[0]; var s1 = dom[0] + dom[2]; var t0 = dom[1]; var t1 = dom[1] + dom[3]
-    var sm = s0 + Float32(0.5) * dom[2]; var tm = t0 + Float32(0.5) * dom[3]
+    var s0 = dom.min.x; var s1 = dom.max.x; var t0 = dom.min.y; var t1 = dom.max.y
+    var sm = s0 + Float32(0.5) * dom.size().x; var tm = t0 + Float32(0.5) * dom.size().y
     var cs = SIMD[DType.float32, 8](s0, s1, s1, s0, sm, s1, sm, s0)   # corners 00 10 11 01, then the edge midpoints
     var ct = SIMD[DType.float32, 8](t0, t0, t1, t1, t0, tm, t1, tm)
     var cp = Array[Vec3f, 8](fill=Vec3f(0, 0, 0))
     for k in range(8):
-        cp[k] = displaced_point(d, pi, cs[k], ct[k]) - org
-    return _leaf_hit(cp, s0, s1, t0, t1, dir, t_max)
+        cp[k] = displaced_point(d, pi, Point2f(cs[k], ct[k])) - org
+    return _leaf_hit(cp, dom, dir, t_max)
 
 
 comptime _A16 = SIMD[DType.float32, 16](0, 1.0 / 3, 2.0 / 3, 1, 0, 1.0 / 3, 2.0 / 3, 1, 0, 1.0 / 3, 2.0 / 3, 1, 0, 1.0 / 3, 2.0 / 3, 1)
@@ -750,8 +768,8 @@ struct FineFrame(TrivialRegisterPassable):
     var nhi: Vec3f
 
 
-def _fine_frame(o: BezierPatch, s0: Float32, t0: Float32, size: Float32, nlo: Vec3f, nhi: Vec3f) -> FineFrame:
-    var c = _crop(o, s0, s0 + size, t0, t0 + size)
+def _fine_frame(o: BezierPatch, sq: Bounds2f, nlo: Vec3f, nhi: Vec3f) -> FineFrame:
+    var c = _crop(o, sq)
     var qx = SIMD[DType.float32, 4](c.x[0], c.x[3], c.x[15], c.x[12])
     var qy = SIMD[DType.float32, 4](c.y[0], c.y[3], c.y[15], c.y[12])
     var qz = SIMD[DType.float32, 4](c.z[0], c.z[3], c.z[15], c.z[12])
@@ -762,24 +780,22 @@ def _fine_frame(o: BezierPatch, s0: Float32, t0: Float32, size: Float32, nlo: Ve
     return FineFrame(qx, qy, qz, Vec3f(ex + pad, ey + pad, ez + pad), nlo, nhi)
 
 
-def _fine_box(d: DispSurface, pi: Int, fr: FineFrame, s0: Float32, t0: Float32, size: Float32,
-              ds0: Float32, ds1: Float32, dt0: Float32, dt1: Float32) -> Tuple[Vec3f, Vec3f, Float32]:
-    """The box over [ds0, ds1] x [dt0, dt1] (patch units) inside the frame's sub-square: the bilinear corners' box widened
+def _fine_box(d: DispSurface, pi: Int, fr: FineFrame, sq: Bounds2f, r: Bounds2f) -> Tuple[Vec3f, Vec3f, Float32]:
+    """The box over r (patch units) inside the frame's sub-square: the bilinear corners' box widened
     by the deviation, plus the height range times the frame's normal range; and the undisplaced extent."""
-    var inv = Float32(1) / size
-    var a = SIMD[DType.float32, 4](ds0, ds1, ds1, ds0) * inv - s0 * inv
-    var b = SIMD[DType.float32, 4](dt0, dt0, dt1, dt1) * inv - t0 * inv
+    var inv = Float32(1) / sq.size().x
+    var a = SIMD[DType.float32, 4](r.min.x, r.max.x, r.max.x, r.min.x) * inv - sq.min.x * inv
+    var b = SIMD[DType.float32, 4](r.min.y, r.min.y, r.max.y, r.max.y) * inv - sq.min.y * inv
     var x = _bilerp[4](fr.qx, a, b); var y = _bilerp[4](fr.qy, a, b); var z = _bilerp[4](fr.qz, a, b)
     var lo = Vec3f(x.reduce_min(), y.reduce_min(), z.reduce_min()); var hi = Vec3f(x.reduce_max(), y.reduce_max(), z.reduce_max())
     var base = max(max(hi.x - lo.x, hi.y - lo.y), hi.z - lo.z)
     lo = lo - fr.eps; hi = hi + fr.eps
     if d.scale <= Float32(0):
         return (lo, hi, base)
-    var u0 = d.sq[unsafe_offset=3 * pi]; var v0 = d.sq[unsafe_offset=3 * pi + 1]; var sz = d.sq[unsafe_offset=3 * pi + 2]
-    var hr = height_range(d, Int(d.face[unsafe_offset=pi]), u0 + ds0 * sz, u0 + ds1 * sz, v0 + dt0 * sz, v0 + dt1 * sz)
-    var h0 = hr[0] * d.scale; var h1 = hr[1] * d.scale
+    var hr = height_range(d, Int(d.face[unsafe_offset=pi]), _face_rect(_face_corner(d, pi), d.sq[unsafe_offset=3 * pi + 2], r))
+    var h0 = hr.lo * d.scale; var h1 = hr.hi * d.scale
     var ox = _imul(h0, h1, fr.nlo.x, fr.nhi.x); var oy = _imul(h0, h1, fr.nlo.y, fr.nhi.y); var oz = _imul(h0, h1, fr.nlo.z, fr.nhi.z)
-    return (Vec3f(lo.x + ox[0], lo.y + oy[0], lo.z + oz[0]), Vec3f(hi.x + ox[1], hi.y + oy[1], hi.z + oz[1]), base)
+    return (Vec3f(lo.x + ox.lo, lo.y + oy.lo, lo.z + oz.lo), Vec3f(hi.x + ox.hi, hi.y + oy.hi, hi.z + oz.hi), base)
 
 
 def _intersect_fine(d: DispSurface, prim: Int, org: Vec3f, dir: Vec3f, t_max: Float32) -> Tuple[Bool, Float32, Float32, Float32, Int, Float32]:
@@ -792,12 +808,12 @@ def _intersect_fine(d: DispSurface, prim: Int, org: Vec3f, dir: Vec3f, t_max: Fl
     var inv = Vec3f(Float32(1) / dir.x, Float32(1) / dir.y, Float32(1) / dir.z)
     var best = t_max; var hit = False; var hs = Float32(0); var ht = Float32(0); var hsz = Float32(1)
     var depth = 2 * pk[2]; var steps = 0
-    var path = sq[3]; var pend = UInt64(0)
-    var dom = (sq[0], sq[1], sq[2], sq[2])
+    var path = sq[1]; var pend = UInt64(0)
+    var dom = sq[0]
     var f = Int(d.face[unsafe_offset=pi])
     var texels = d.sq[unsafe_offset=3 * pi + 2] * Float32(1 << max(Int(d.hdr[unsafe_offset=3 * f + 1]), Int(d.hdr[unsafe_offset=3 * f + 2])))
-    var root = displaced_box(d, pi, o, org, sq[0], sq[0] + sq[2], sq[1], sq[1] + sq[2])
-    var fr = _fine_frame(o, sq[0], sq[1], sq[2], root[2], root[3])
+    var root = displaced_box(d, pi, o, org, sq[0])
+    var fr = _fine_frame(o, sq[0], root[2], root[3])
     var cur = (root[0], root[1], root[4])
     var cur_hit = _slab(cur[0], cur[1], inv, best)
     while True:
@@ -805,16 +821,15 @@ def _intersect_fine(d: DispSurface, prim: Int, org: Vec3f, dir: Vec3f, t_max: Fl
         var descend = False
         if cur_hit[0]:
             var sz = _leaf_size(cur[0], cur[1], cam, d.pixel)
-            if depth >= PATCH_MAX_DEPTH or max(dom[2], dom[3]) * texels <= Float32(1) or (d.leaf_mode & 1 == 1 and cur[2] <= sz[1]):
+            if depth >= PATCH_MAX_DEPTH or dom.longest_side() * texels <= Float32(1) or (d.leaf_mode & 1 == 1 and cur[2] <= sz[1]):
                 var lh = _exact_leaf(d, pi, dom, org, dir, best)
                 if lh[0]:
-                    best = lh[1]; hit = True; hs = lh[2]; ht = lh[3]; hsz = max(dom[2], dom[3])
+                    best = lh[1]; hit = True; hs = lh[2]; ht = lh[3]; hsz = dom.longest_side()
             else:
-                var along_u = depth % 2 == 0
-                var l_dom = (dom[0], dom[1], dom[2] * Float32(0.5) if along_u else dom[2], dom[3] if along_u else dom[3] * Float32(0.5))
-                var u_dom = (dom[0] + dom[2] * Float32(0.5) if along_u else dom[0], dom[1] if along_u else dom[1] + dom[3] * Float32(0.5), l_dom[2], l_dom[3])
-                var lb = _fine_box(d, pi, fr, sq[0], sq[1], sq[2], l_dom[0], l_dom[0] + l_dom[2], l_dom[1], l_dom[1] + l_dom[3])
-                var ub = _fine_box(d, pi, fr, sq[0], sq[1], sq[2], u_dom[0], u_dom[0] + u_dom[2], u_dom[1], u_dom[1] + u_dom[3])
+                var halves = dom.halves(depth % 2 == 0)
+                var l_dom = halves[0]; var u_dom = halves[1]
+                var lb = _fine_box(d, pi, fr, sq[0], l_dom)
+                var ub = _fine_box(d, pi, fr, sq[0], u_dom)
                 var h0 = _slab(lb[0], lb[1], inv, best); var h1 = _slab(ub[0], ub[1], inv, best)
                 if h0[0] or h1[0]:
                     var upper_first = h1[0] and (not h0[0] or h1[1] < h0[1])
@@ -836,7 +851,7 @@ def _intersect_fine(d: DispSurface, prim: Int, org: Vec3f, dir: Vec3f, t_max: Fl
         path = (path & ((UInt64(1) << UInt64(level)) - 1)) | ((~path) & (UInt64(1) << UInt64(level)))
         depth = level + 1
         dom = _domain(path, depth)
-        cur = _fine_box(d, pi, fr, sq[0], sq[1], sq[2], dom[0], dom[0] + dom[2], dom[1], dom[1] + dom[3])
+        cur = _fine_box(d, pi, fr, sq[0], dom)
         cur_hit = _slab(cur[0], cur[1], inv, best)
     return (hit, best, hs, ht, steps, hsz)
 
@@ -862,10 +877,10 @@ def _intersect_hf(d: DispSurface, prim: Int, org: Vec3f, dir: Vec3f, t_max: Floa
     every cell. Cells are the halvings of the sub-square, each a box [a] x [b] x [height range] in the frame; leaves are exact.
     Nc is the corner normals' mean."""
     var pk = prim_patch(d, prim); var pi = pk[0]; var sq = sub_square(pk[2], pk[1])
-    var S = sq[2]
+    var S = sq[0].size().x
     var src = d.patches[unsafe_offset=pi]
     var o = BezierPatch(src.x - org.x, src.y - org.y, src.z - org.z)
-    var c = _crop(o, sq[0], sq[0] + S, sq[1], sq[1] + S)
+    var c = _crop(o, sq[0])
     var qx = SIMD[DType.float32, 4](c.x[0], c.x[3], c.x[15], c.x[12])
     var qy = SIMD[DType.float32, 4](c.y[0], c.y[3], c.y[15], c.y[12])
     var qz = SIMD[DType.float32, 4](c.z[0], c.z[3], c.z[15], c.z[12])
@@ -877,11 +892,11 @@ def _intersect_hf(d: DispSurface, prim: Int, org: Vec3f, dir: Vec3f, t_max: Floa
     var cc = (q00 + q10 + q11 + q01) * Float32(0.25)
     var r0 = cross(bb, nc); var r1 = cross(nc, ba); var r2 = cross(ba, bb)
     var det = dot(ba, r0)
-    var nr = _net_normal_range(INet(o, o), True, sq[0], sq[0] + S, sq[1], sq[1] + S)
-    var f = Int(d.face[unsafe_offset=pi]); var u0 = d.sq[unsafe_offset=3 * pi]; var v0 = d.sq[unsafe_offset=3 * pi + 1]; var psz = d.sq[unsafe_offset=3 * pi + 2]
+    var nr = _net_normal_range(INet(o, o), True, sq[0])
+    var f = Int(d.face[unsafe_offset=pi]); var corner = _face_corner(d, pi); var psz = d.sq[unsafe_offset=3 * pi + 2]
     var texels = psz * Float32(1 << max(Int(d.hdr[unsafe_offset=3 * f + 1]), Int(d.hdr[unsafe_offset=3 * f + 2])))
-    var hr = height_range(d, f, u0 + sq[0] * psz, u0 + (sq[0] + S) * psz, v0 + sq[1] * psz, v0 + (sq[1] + S) * psz)
-    var hmax = max(abs(hr[0]), abs(hr[1])) * max(d.scale, Float32(0))
+    var hr = height_range(d, f, _face_rect(corner, psz, sq[0]))
+    var hmax = max(abs(hr.lo), abs(hr.hi)) * max(d.scale, Float32(0))
     var spread = _len(nr[1] - nr[0]) * Float32(0.5) + _len((nr[0] + nr[1]) * Float32(0.5) - nc)   # |N - Nc| inside the normal range
     var e = e_b + _len(q00 - q10 + q11 - q01) * Float32(0.25) + hmax * spread
     e = e * Float32(1.0001) + Float32(1e-6) * (_len(cc) + _len(ba) + _len(bb))
@@ -897,27 +912,27 @@ def _intersect_hf(d: DispSurface, prim: Int, org: Vec3f, dir: Vec3f, t_max: Floa
     var ext = max(_len(ba), _len(bb))   # the base's extent per sub-square unit
     var best = t_max; var hit = False; var hs = Float32(0); var ht = Float32(0); var hsz = Float32(1)
     var depth = 2 * pk[2]; var steps = 0
-    var path = sq[3]; var pend = UInt64(0)
-    var dom = (sq[0], sq[1], S, S)
-    var cur_hit = _hf_cell(d, f, u0, v0, psz, sq[0], sq[1], S, dom, lo, linv, pad, best)
+    var path = sq[1]; var pend = UInt64(0)
+    var dom = sq[0]
+    var cur_hit = _hf_cell(d, f, corner, psz, sq[0].min, S, dom, lo, linv, pad, best)
     while True:
         steps += 1
         var descend = False
         if cur_hit[0]:
-            var am = (dom[0] + Float32(0.5) * dom[2] - sq[0]) / S - Float32(0.5); var bm = (dom[1] + Float32(0.5) * dom[3] - sq[1]) / S - Float32(0.5)
+            var am = (dom.min.x + Float32(0.5) * dom.size().x - sq[0].min.x) / S - Float32(0.5)
+            var bm = (dom.min.y + Float32(0.5) * dom.size().y - sq[0].min.y) / S - Float32(0.5)
             var wc = cc + ba * am + bb * bm - cam
-            var cext = ext * max(dom[2], dom[3]) / S
+            var cext = ext * dom.longest_side() / S
             var dist = max(_len(wc) - cext, cext * Float32(0.1) + Float32(1e-4))
-            if depth >= PATCH_MAX_DEPTH or max(dom[2], dom[3]) * texels <= Float32(1) or cext <= dist * d.pixel:
+            if depth >= PATCH_MAX_DEPTH or dom.longest_side() * texels <= Float32(1) or cext <= dist * d.pixel:
                 var lh = _exact_leaf(d, pi, dom, org, dir, best)
                 if lh[0]:
-                    best = lh[1]; hit = True; hs = lh[2]; ht = lh[3]; hsz = max(dom[2], dom[3])
+                    best = lh[1]; hit = True; hs = lh[2]; ht = lh[3]; hsz = dom.longest_side()
             else:
-                var along_u = depth % 2 == 0
-                var l_dom = (dom[0], dom[1], dom[2] * Float32(0.5) if along_u else dom[2], dom[3] if along_u else dom[3] * Float32(0.5))
-                var u_dom = (dom[0] + dom[2] * Float32(0.5) if along_u else dom[0], dom[1] if along_u else dom[1] + dom[3] * Float32(0.5), l_dom[2], l_dom[3])
-                var h0 = _hf_cell(d, f, u0, v0, psz, sq[0], sq[1], S, l_dom, lo, linv, pad, best)
-                var h1 = _hf_cell(d, f, u0, v0, psz, sq[0], sq[1], S, u_dom, lo, linv, pad, best)
+                var halves = dom.halves(depth % 2 == 0)
+                var l_dom = halves[0]; var u_dom = halves[1]
+                var h0 = _hf_cell(d, f, corner, psz, sq[0].min, S, l_dom, lo, linv, pad, best)
+                var h1 = _hf_cell(d, f, corner, psz, sq[0].min, S, u_dom, lo, linv, pad, best)
                 if h0[0] or h1[0]:
                     var upper_first = h1[0] and (not h0[0] or h1[1] < h0[1])
                     if h0[0] and h1[0]:
@@ -938,22 +953,22 @@ def _intersect_hf(d: DispSurface, prim: Int, org: Vec3f, dir: Vec3f, t_max: Floa
         path = (path & ((UInt64(1) << UInt64(level)) - 1)) | ((~path) & (UInt64(1) << UInt64(level)))
         depth = level + 1
         dom = _domain(path, depth)
-        cur_hit = _hf_cell(d, f, u0, v0, psz, sq[0], sq[1], S, dom, lo, linv, pad, best)
+        cur_hit = _hf_cell(d, f, corner, psz, sq[0].min, S, dom, lo, linv, pad, best)
     return (hit, best, hs, ht, steps, hsz)
 
 
 @always_inline
-def _hf_cell(d: DispSurface, f: Int, u0: Float32, v0: Float32, psz: Float32, s0: Float32, t0: Float32, S: Float32,
-             dom: Tuple[Float32, Float32, Float32, Float32], lo: Vec3f, linv: Vec3f, pad: Vec3f, t_max: Float32) -> Tuple[Bool, Float32]:
+def _hf_cell(d: DispSurface, f: Int, corner: Point2f, psz: Float32, sq_lo: Point2f, S: Float32,
+             dom: Bounds2f, lo: Vec3f, linv: Vec3f, pad: Vec3f, t_max: Float32) -> Tuple[Bool, Float32]:
     """The ray (frame origin lo, inverse direction linv) against a cell's box in the frame: [a] x [b] x [height range],
     padded by the frame's error."""
-    var a0 = (dom[0] - s0) / S - pad.x; var a1 = (dom[0] + dom[2] - s0) / S + pad.x
-    var b0 = (dom[1] - t0) / S - pad.y; var b1 = (dom[1] + dom[3] - t0) / S + pad.y
-    var h = Tuple[Float32, Float32](0, 0)
+    var a0 = (dom.min.x - sq_lo.x) / S - pad.x; var a1 = (dom.max.x - sq_lo.x) / S + pad.x
+    var b0 = (dom.min.y - sq_lo.y) / S - pad.y; var b1 = (dom.max.y - sq_lo.y) / S + pad.y
+    var h = Interval(0, 0)
     if d.scale > Float32(0):
-        var hr = height_range(d, f, u0 + dom[0] * psz, u0 + (dom[0] + dom[2]) * psz, v0 + dom[1] * psz, v0 + (dom[1] + dom[3]) * psz)
-        h = (hr[0] * d.scale, hr[1] * d.scale)
-    var h0 = h[0] - pad.z; var h1 = h[1] + pad.z
+        var hr = height_range(d, f, _face_rect(corner, psz, dom))
+        h = Interval(hr.lo * d.scale, hr.hi * d.scale)
+    var h0 = h.lo - pad.z; var h1 = h.hi + pad.z
     var ax = (a0 - lo.x) * linv.x; var bx = (a1 - lo.x) * linv.x
     var ay = (b0 - lo.y) * linv.y; var by = (b1 - lo.y) * linv.y
     var az = (h0 - lo.z) * linv.z; var bz = (h1 - lo.z) * linv.z
@@ -975,8 +990,7 @@ struct BLFrame(TrivialRegisterPassable):
 
 def grid_vertex(d: DispSurface, pi: Int, i: Int, j: Int, n: Int) -> Tuple[Vec3f, Vec3f]:
     """Grid point (i, j) of patch pi's n x n sub-squares: the limit point and its unit normal (0 where degenerate)."""
-    var s = Float32(i) / Float32(n); var t = Float32(j) / Float32(n)
-    var e = patch_eval_at(d, pi, s, t)
+    var e = patch_eval_at(d, pi, Point2f(Float32(i) / Float32(n), Float32(j) / Float32(n)))
     var nv = cross(e[1], e[2]); var ln = sqrt(dot(nv, nv))
     return (e[0], nv * (Float32(1) / ln) if ln > Float32(0) else Vec3f(0, 0, 0))
 
@@ -1161,12 +1175,12 @@ def _bl_frame(d: DispSurface, pi: Int, k: Int, org: Vec3f) -> BLFrame:
     return f
 
 
-def _heights8(d: DispSurface, f: Int, u0: Float32, v0: Float32, sz: Float32, s: SIMD[DType.float32, 8],
+def _heights8(d: DispSurface, f: Int, corner: Point2f, sz: Float32, s: SIMD[DType.float32, 8],
               t: SIMD[DType.float32, 8]) -> SIMD[DType.float32, 8]:
-    """face_height at 8 points of patch square (u0, v0, sz): the face's header is read once."""
+    """face_height at 8 points of the patch square (corner, sz): the face's header is read once."""
     var off = Int(d.chain_off[unsafe_offset=f]); var w = 1 << Int(d.hdr[unsafe_offset=3 * f + 1]); var h = 1 << Int(d.hdr[unsafe_offset=3 * f + 2])
-    var x = min(max((s * sz + u0) * Float32(w) - Float32(0.5), Float32(-0.5)), Float32(w) - Float32(0.5))
-    var y = min(max((t * sz + v0) * Float32(h) - Float32(0.5), Float32(-0.5)), Float32(h) - Float32(0.5))
+    var x = min(max((s * sz + corner.x) * Float32(w) - Float32(0.5), Float32(-0.5)), Float32(w) - Float32(0.5))
+    var y = min(max((t * sz + corner.y) * Float32(h) - Float32(0.5), Float32(-0.5)), Float32(h) - Float32(0.5))
     var r = SIMD[DType.float32, 8](0)
     comptime for k in range(8):
         var x0 = min(Int(floor(x[k])), w - 1); var y0 = min(Int(floor(y[k])), h - 1)
@@ -1178,9 +1192,9 @@ def _heights8(d: DispSurface, f: Int, u0: Float32, v0: Float32, sz: Float32, s: 
 
 
 @always_inline
-def _bl_point(d: DispSurface, fr: BLFrame, s0: Float32, t0: Float32, inv: Float32, s: Float32, t: Float32, hgt: Float32) -> Vec3f:
+def _bl_point(d: DispSurface, fr: BLFrame, lo: Point2f, inv: Float32, st: Point2f, hgt: Float32) -> Vec3f:
     """X = B + h N at global (s, t): B and N bilinear in the sub-square's corners, h (bytes) the face's height there."""
-    var a = SIMD[DType.float32, 1]((s - s0) * inv); var b = SIMD[DType.float32, 1]((t - t0) * inv)
+    var a = SIMD[DType.float32, 1]((st.x - lo.x) * inv); var b = SIMD[DType.float32, 1]((st.y - lo.y) * inv)
     var p = Vec3f(_bilerp[1](fr.px, a, b)[0], _bilerp[1](fr.py, a, b)[0], _bilerp[1](fr.pz, a, b)[0])
     if d.scale <= Float32(0):
         return p
@@ -1188,18 +1202,17 @@ def _bl_point(d: DispSurface, fr: BLFrame, s0: Float32, t0: Float32, inv: Float3
     return p + n * (hgt * d.scale)
 
 
-def _bl_box(d: DispSurface, pi: Int, f: Int, fr: BLFrame, s0: Float32, t0: Float32, inv: Float32,
-            dom: Tuple[Float32, Float32, Float32, Float32]) -> Tuple[Vec3f, Vec3f, Float32]:
-    var c = _bl_cell(d, pi, f, fr, s0, t0, inv, dom, Vec3f(0, 0, 0))
+def _bl_box(d: DispSurface, pi: Int, f: Int, fr: BLFrame, lo: Point2f, inv: Float32, dom: Bounds2f) -> Tuple[Vec3f, Vec3f, Float32]:
+    var c = _bl_cell(d, pi, f, fr, lo, inv, dom, Vec3f(0, 0, 0))
     return (c[0], c[1], c[2])
 
 
-def _bl_cell(d: DispSurface, pi: Int, f: Int, fr: BLFrame, s0: Float32, t0: Float32, inv: Float32,
-             dom: Tuple[Float32, Float32, Float32, Float32], n: Vec3f, hm: Float32 = 0) -> Tuple[Vec3f, Vec3f, Float32, Float32, Float32]:
+def _bl_cell(d: DispSurface, pi: Int, f: Int, fr: BLFrame, sq_lo: Point2f, inv: Float32,
+             dom: Bounds2f, n: Vec3f, hm: Float32 = 0) -> Tuple[Vec3f, Vec3f, Float32, Float32, Float32]:
     """The cell's box: B's and N's ranges are their values at the cell's corners (bilinear), times the height range; and
     the range of X . n, its slab along n."""
-    var a = SIMD[DType.float32, 4](dom[0], dom[0] + dom[2], dom[0] + dom[2], dom[0]) * inv - s0 * inv
-    var b = SIMD[DType.float32, 4](dom[1], dom[1], dom[1] + dom[3], dom[1] + dom[3]) * inv - t0 * inv
+    var a = SIMD[DType.float32, 4](dom.min.x, dom.max.x, dom.max.x, dom.min.x) * inv - sq_lo.x * inv
+    var b = SIMD[DType.float32, 4](dom.min.y, dom.min.y, dom.max.y, dom.max.y) * inv - sq_lo.y * inv
     var x = _bilerp[4](fr.px, a, b); var y = _bilerp[4](fr.py, a, b); var z = _bilerp[4](fr.pz, a, b)
     var lo = Vec3f(x.reduce_min(), y.reduce_min(), z.reduce_min()); var hi = Vec3f(x.reduce_max(), y.reduce_max(), z.reduce_max())
     var base = max(max(hi.x - lo.x, hi.y - lo.y), hi.z - lo.z)
@@ -1207,39 +1220,38 @@ def _bl_cell(d: DispSurface, pi: Int, f: Int, fr: BLFrame, s0: Float32, t0: Floa
     if d.scale <= Float32(0):
         return (lo, hi, base, dp.reduce_min(), dp.reduce_max())
     var nx = _bilerp[4](fr.nx, a, b); var ny = _bilerp[4](fr.ny, a, b); var nz = _bilerp[4](fr.nz, a, b)
-    var sz = d.sq[unsafe_offset=3 * pi + 2]; var u0 = d.sq[unsafe_offset=3 * pi]; var v0 = d.sq[unsafe_offset=3 * pi + 1]
-    var hr = height_range(d, f, u0 + dom[0] * sz, u0 + (dom[0] + dom[2]) * sz, v0 + dom[1] * sz, v0 + (dom[1] + dom[3]) * sz)
-    var h0 = hr[0] * d.scale; var h1 = hr[1] * d.scale
+    var hr = height_range(d, f, _face_rect(_face_corner(d, pi), d.sq[unsafe_offset=3 * pi + 2], dom))
+    var h0 = hr.lo * d.scale; var h1 = hr.hi * d.scale
     var ox = _imul(h0, h1, nx.reduce_min(), nx.reduce_max()); var oy = _imul(h0, h1, ny.reduce_min(), ny.reduce_max())
     var oz = _imul(h0, h1, nz.reduce_min(), nz.reduce_max())
     var pad = Float32(1e-6) * (abs(x).reduce_max() + abs(y).reduce_max() + abs(z).reduce_max())
     var on = _imul(h0 - hm, h1 + hm, (nx * n.x + ny * n.y + nz * n.z).reduce_min(), (nx * n.x + ny * n.y + nz * n.z).reduce_max())
-    return (Vec3f(lo.x + ox[0] - pad, lo.y + oy[0] - pad, lo.z + oz[0] - pad), Vec3f(hi.x + ox[1] + pad, hi.y + oy[1] + pad, hi.z + oz[1] + pad), base,
-            dp.reduce_min() + on[0], dp.reduce_max() + on[1])
+    return (Vec3f(lo.x + ox.lo - pad, lo.y + oy.lo - pad, lo.z + oz.lo - pad), Vec3f(hi.x + ox.hi + pad, hi.y + oy.hi + pad, hi.z + oz.hi + pad), base,
+            dp.reduce_min() + on.lo, dp.reduce_max() + on.hi)
 
 
-def _bl_leaf(d: DispSurface, pi: Int, f: Int, fr: BLFrame, s0q: Float32, t0q: Float32, inv_s: Float32,
-            dom: Tuple[Float32, Float32, Float32, Float32], dir: Vec3f, t_max: Float32) -> Tuple[Bool, Float32, Float32, Float32]:
-    var s0 = dom[0]; var s1 = dom[0] + dom[2]; var t0 = dom[1]; var t1 = dom[1] + dom[3]
-    var sm = s0 + Float32(0.5) * dom[2]; var tm = t0 + Float32(0.5) * dom[3]
+def _bl_leaf(d: DispSurface, pi: Int, f: Int, fr: BLFrame, sq_lo: Point2f, inv_s: Float32,
+            dom: Bounds2f, dir: Vec3f, t_max: Float32) -> Tuple[Bool, Float32, Float32, Float32]:
+    var s0 = dom.min.x; var s1 = dom.max.x; var t0 = dom.min.y; var t1 = dom.max.y
+    var sm = s0 + Float32(0.5) * dom.size().x; var tm = t0 + Float32(0.5) * dom.size().y
     var cs = SIMD[DType.float32, 8](s0, s1, s1, s0, sm, s1, sm, s0)
     var ct = SIMD[DType.float32, 8](t0, t0, t1, t1, t0, tm, t1, tm)
-    var hs = _heights8(d, f, d.sq[unsafe_offset=3 * pi], d.sq[unsafe_offset=3 * pi + 1], d.sq[unsafe_offset=3 * pi + 2], cs, ct)
+    var hs = _heights8(d, f, _face_corner(d, pi), d.sq[unsafe_offset=3 * pi + 2], cs, ct)
     var cp = Array[Vec3f, 8](fill=Vec3f(0, 0, 0))
     for k in range(8):
-        cp[k] = _bl_point(d, fr, s0q, t0q, inv_s, cs[k], ct[k], hs[k])
-    return _leaf_hit(cp, s0, s1, t0, t1, dir, t_max)
+        cp[k] = _bl_point(d, fr, sq_lo, inv_s, Point2f(cs[k], ct[k]), hs[k])
+    return _leaf_hit(cp, dom, dir, t_max)
 
 
-def _bound_miss(d: DispSurface, pi: Int, f: Int, dom: Tuple[Float32, Float32, Float32, Float32], root: Tuple[Float32, Float32, Float32, Float32]) -> Int:
+def _bound_miss(d: DispSurface, pi: Int, f: Int, dom: Bounds2f, root: Bounds2f) -> Int:
     """1 when a leaf's 8 heights leave its cell's or its sub-square's height range by over half a byte."""
-    var s0 = dom[0]; var s1 = dom[0] + dom[2]; var t0 = dom[1]; var t1 = dom[1] + dom[3]
-    var sm = s0 + Float32(0.5) * dom[2]; var tm = t0 + Float32(0.5) * dom[3]
-    var u0 = d.sq[unsafe_offset=3 * pi]; var v0 = d.sq[unsafe_offset=3 * pi + 1]; var sz = d.sq[unsafe_offset=3 * pi + 2]
-    var hs = _heights8(d, f, u0, v0, sz, SIMD[DType.float32, 8](s0, s1, s1, s0, sm, s1, sm, s0), SIMD[DType.float32, 8](t0, t0, t1, t1, t0, tm, t1, tm))
-    var a = height_range(d, f, u0 + s0 * sz, u0 + s1 * sz, v0 + t0 * sz, v0 + t1 * sz)
-    var b = height_range(d, f, u0 + root[0] * sz, u0 + (root[0] + root[2]) * sz, v0 + root[1] * sz, v0 + (root[1] + root[3]) * sz)
-    return 1 if hs.reduce_min() < max(a[0], b[0]) - Float32(0.5) or hs.reduce_max() > min(a[1], b[1]) + Float32(0.5) else 0
+    var s0 = dom.min.x; var s1 = dom.max.x; var t0 = dom.min.y; var t1 = dom.max.y
+    var sm = s0 + Float32(0.5) * dom.size().x; var tm = t0 + Float32(0.5) * dom.size().y
+    var corner = _face_corner(d, pi); var sz = d.sq[unsafe_offset=3 * pi + 2]
+    var hs = _heights8(d, f, corner, sz, SIMD[DType.float32, 8](s0, s1, s1, s0, sm, s1, sm, s0), SIMD[DType.float32, 8](t0, t0, t1, t1, t0, tm, t1, tm))
+    var a = height_range(d, f, _face_rect(corner, sz, dom))
+    var b = height_range(d, f, _face_rect(corner, sz, root))
+    return 1 if hs.reduce_min() < max(a.lo, b.lo) - Float32(0.5) or hs.reduce_max() > min(a.hi, b.hi) + Float32(0.5) else 0
 
 
 def _mean_normal(fr: BLFrame) -> Vec3f:
@@ -1273,13 +1285,13 @@ def _intersect_bl(d: DispSurface, prim: Int, org: Vec3f, dir: Vec3f, t_max: Floa
     """The sub-square's base as the bilinear patch through its limit corners, displaced along the bilinear blend of their
     unit normals: X = B + h N. Neighbours share the corners, so their edges agree; no bicubic is touched after entry."""
     var pk = prim_patch(d, prim); var pi = pk[0]; var sq = sub_square(pk[2], pk[1])
-    var S = sq[2]; var inv_s = Float32(1) / S
+    var inv_s = Float32(1) / sq[0].size().x
     var f = Int(d.face[unsafe_offset=pi])
     var texels = d.sq[unsafe_offset=3 * pi + 2] * Float32(1 << max(Int(d.hdr[unsafe_offset=3 * f + 1]), Int(d.hdr[unsafe_offset=3 * f + 2])))
     var fr = _bl_frame(d, pi, pk[1], org)
     var n = _mean_normal(fr) if slab != 0 else Vec3f(0, 0, 0)
     var grow = Float32(5e-3) if slab != 0 else Float32(1e-5)   # 5e-3: _tri_hit and _bilinear_hit overlap 1e-3 in each parameter
-    var c = _bl_cell(d, pi, f, fr, sq[0], sq[1], inv_s, (sq[0], sq[1], S, S), n)
+    var c = _bl_cell(d, pi, f, fr, sq[0].min, inv_s, sq[0], n)
     var cur = (c[0], c[1], c[2])
     var ok = slab == 0 or _cell_cut(c, n, dir, Vec3f(Float32(1) / dir.x, Float32(1) / dir.y, Float32(1) / dir.z), t_max, grow)[0]
     comptime if _SLAB_CHECK:   # -D GZ_SLAB_CHECK=1: walk without the slab as well, and flag a hit it finds that the cut walk lost
@@ -1291,37 +1303,37 @@ def _intersect_bl(d: DispSurface, prim: Int, org: Vec3f, dir: Vec3f, t_max: Floa
                 var iv = Vec3f(Float32(1) / dir.x, Float32(1) / dir.y, Float32(1) / dir.z)
                 comptime for m in range(2):
                     var hm = Float32(32) * d.scale if m == 0 else Float32(0); var sp = Float32(0) if m == 0 else Float32(0.1)
-                    var cm = _bl_cell(d, pi, f, fr, sq[0], sq[1], inv_s, (sq[0], sq[1], S, S), n, hm)
+                    var cm = _bl_cell(d, pi, f, fr, sq[0].min, inv_s, sq[0], n, hm)
                     var qm = _intersect_bl_walk(d, pi, prim, f, fr, sq, org, dir, t_max, cur, texels, n, grow, hm, sp)
                     if _cell_cut(cm, n, dir, iv, t_max, grow, sp)[0] and qm[0] and qm[1] <= r[1] * Float32(1.00001) + Float32(1e-6):
                         k += 2 << m
-                var hh = _heights8(d, f, d.sq[unsafe_offset=3 * pi], d.sq[unsafe_offset=3 * pi + 1], d.sq[unsafe_offset=3 * pi + 2],
+                var hh = _heights8(d, f, _face_corner(d, pi), d.sq[unsafe_offset=3 * pi + 2],
                                    SIMD[DType.float32, 8](r[2]), SIMD[DType.float32, 8](r[3]))[0]
-                var hp = dir * r[1]; var dx = hp - _bl_point(d, fr, sq[0], sq[1], inv_s, r[2], r[3], hh)
+                var hp = dir * r[1]; var dx = hp - _bl_point(d, fr, sq[0].min, inv_s, Point2f(r[2], r[3]), hh)
                 var bs = max(max(c[1].x - c[0].x, c[1].y - c[0].y), c[1].z - c[0].z); var pn = dot(hp, n)
                 var dev = min(Int(sqrt(dot(dx, dx)) / bs * Float32(1e4)), (1 << 26) - 1)   # off the surface, 1e-4 of the box
                 var ex = min(Int(max(max(c[3] - pn, pn - c[4]), Float32(0)) / bs * Float32(1e4)), (1 << 26) - 1)   # outside the root slab
                 return (r[0], r[1], r[2], r[3], -(k + (dev << 4) + (ex << 30)), r[5])
         return r
     if not ok:
-        return (False, t_max, Float32(0), Float32(0), 0, S)
+        return (False, t_max, Float32(0), Float32(0), 0, sq[0].size().x)
     return _intersect_bl_walk(d, pi, prim, f, fr, sq, org, dir, t_max, cur, texels, n, grow)
 
 
-def _intersect_bl_walk(d: DispSurface, pi: Int, prim: Int, f: Int, fr: BLFrame, sq: Tuple[Float32, Float32, Float32, UInt64], org: Vec3f,
+def _intersect_bl_walk(d: DispSurface, pi: Int, prim: Int, f: Int, fr: BLFrame, sq: Tuple[Bounds2f, UInt64], org: Vec3f,
                        dir: Vec3f, t_max: Float32, root: Tuple[Vec3f, Vec3f, Float32], texels: Float32, n: Vec3f,
                        grow: Float32, hm: Float32 = 0, sp: Float32 = 0) -> Tuple[Bool, Float32, Float32, Float32, Int, Float32]:
-    var pk = prim_patch(d, prim); var S = sq[2]; var inv_s = Float32(1) / S; var kq = pk[1]
+    var pk = prim_patch(d, prim); var S = sq[0].size().x; var inv_s = Float32(1) / S; var kq = pk[1]
     var cam = d.cam - org
     var inv = Vec3f(Float32(1) / dir.x, Float32(1) / dir.y, Float32(1) / dir.z)
     var best = t_max; var hit = False; var hs = Float32(0); var ht = Float32(0); var hsz = Float32(1)
     var depth = 2 * pk[2]; var steps = 0
-    var path = sq[3]; var pend = UInt64(0)
-    var dom = (sq[0], sq[1], S, S)
+    var path = sq[1]; var pend = UInt64(0)
+    var dom = sq[0]
     var cur = root; var viol = 0
     var lo0 = Vec3f(fr.px.reduce_min(), fr.py.reduce_min(), fr.pz.reduce_min()); var hi0 = Vec3f(fr.px.reduce_max(), fr.py.reduce_max(), fr.pz.reduce_max())
     if S * texels <= Float32(1) or (d.leaf_mode == 5 and max(max(hi0.x - lo0.x, hi0.y - lo0.y), hi0.z - lo0.z) <= _leaf_size(lo0, hi0, cam, d.pixel)[1]):
-        var lh = _bl_leaf(d, pi, f, fr, sq[0], sq[1], inv_s, dom, dir, best)   # a leaf already; the caller tested its box
+        var lh = _bl_leaf(d, pi, f, fr, sq[0].min, inv_s, dom, dir, best)   # a leaf already; the caller tested its box
         comptime if _SLAB_CHECK:
             viol = _bound_miss(d, pi, f, dom, dom)
         return (lh[0], lh[1], lh[2], lh[3], 1 + (viol << 32), S)
@@ -1331,18 +1343,17 @@ def _intersect_bl_walk(d: DispSurface, pi: Int, prim: Int, f: Int, fr: BLFrame, 
         var descend = False
         if cur_hit[0]:
             var sz = _leaf_size(cur[0], cur[1], cam, d.pixel)
-            if depth >= PATCH_MAX_DEPTH or max(dom[2], dom[3]) * texels <= Float32(1) or (d.leaf_mode == 5 and cur[2] <= sz[1]):
-                var lh = _bl_leaf(d, pi, f, _bl_frame(d, pi, kq, org), sq[0], sq[1], inv_s, dom, dir, best)
+            if depth >= PATCH_MAX_DEPTH or dom.longest_side() * texels <= Float32(1) or (d.leaf_mode == 5 and cur[2] <= sz[1]):
+                var lh = _bl_leaf(d, pi, f, _bl_frame(d, pi, kq, org), sq[0].min, inv_s, dom, dir, best)
                 comptime if _SLAB_CHECK:
-                    viol = max(viol, _bound_miss(d, pi, f, dom, (sq[0], sq[1], S, S)))
+                    viol = max(viol, _bound_miss(d, pi, f, dom, sq[0]))
                 if lh[0]:
-                    best = lh[1]; hit = True; hs = lh[2]; ht = lh[3]; hsz = max(dom[2], dom[3])
+                    best = lh[1]; hit = True; hs = lh[2]; ht = lh[3]; hsz = dom.longest_side()
             else:
-                var along_u = depth % 2 == 0
-                var l_dom = (dom[0], dom[1], dom[2] * Float32(0.5) if along_u else dom[2], dom[3] if along_u else dom[3] * Float32(0.5))
-                var u_dom = (dom[0] + dom[2] * Float32(0.5) if along_u else dom[0], dom[1] if along_u else dom[1] + dom[3] * Float32(0.5), l_dom[2], l_dom[3])
-                var lc = _bl_cell(d, pi, f, _bl_frame(d, pi, kq, org), sq[0], sq[1], inv_s, l_dom, n, hm)
-                var uc = _bl_cell(d, pi, f, _bl_frame(d, pi, kq, org), sq[0], sq[1], inv_s, u_dom, n, hm)
+                var halves = dom.halves(depth % 2 == 0)
+                var l_dom = halves[0]; var u_dom = halves[1]
+                var lc = _bl_cell(d, pi, f, _bl_frame(d, pi, kq, org), sq[0].min, inv_s, l_dom, n, hm)
+                var uc = _bl_cell(d, pi, f, _bl_frame(d, pi, kq, org), sq[0].min, inv_s, u_dom, n, hm)
                 var lb = (lc[0], lc[1], lc[2]); var ub = (uc[0], uc[1], uc[2])
                 var h0 = _cell_cut(lc, n, dir, inv, best, grow, sp); var h1 = _cell_cut(uc, n, dir, inv, best, grow, sp)
                 if h0[0] or h1[0]:
@@ -1365,7 +1376,7 @@ def _intersect_bl_walk(d: DispSurface, pi: Int, prim: Int, f: Int, fr: BLFrame, 
         path = (path & ((UInt64(1) << UInt64(level)) - 1)) | ((~path) & (UInt64(1) << UInt64(level)))
         depth = level + 1
         dom = _domain(path, depth)
-        var cc = _bl_cell(d, pi, f, _bl_frame(d, pi, kq, org), sq[0], sq[1], inv_s, dom, n, hm)
+        var cc = _bl_cell(d, pi, f, _bl_frame(d, pi, kq, org), sq[0].min, inv_s, dom, n, hm)
         cur = (cc[0], cc[1], cc[2])
         cur_hit = _cell_cut(cc, n, dir, inv, best, grow, sp)
     return (hit, best, hs, ht, steps + (viol << 32), hsz)
@@ -1394,11 +1405,11 @@ def intersect_displaced[M: Int = -1](d: DispSurface, prim: Int, org: Vec3f, dir:
     var best = t_max; var hit = False; var hs = Float32(0); var ht = Float32(0); var hsz = Float32(1)
     var nlo = Array[Vec3f, PATCH_MAX_DEPTH + 1](fill=Vec3f(-1, -1, -1)); var nhi = Array[Vec3f, PATCH_MAX_DEPTH + 1](fill=Vec3f(1, 1, 1))
     var depth = 2 * pk[2]; var steps = 0
-    var path = sq[3]; var pend = UInt64(0)
-    var dom = (sq[0], sq[1], sq[2], sq[2])
+    var path = sq[1]; var pend = UInt64(0)
+    var dom = sq[0]
     var f = Int(d.face[unsafe_offset=pi])
     var texels = d.sq[unsafe_offset=3 * pi + 2] * Float32(1 << max(Int(d.hdr[unsafe_offset=3 * f + 1]), Int(d.hdr[unsafe_offset=3 * f + 2])))   # a patch side in finest texels
-    var cur = displaced_box(d, pi, o, org, dom[0], dom[0] + dom[2], dom[1], dom[1] + dom[3])
+    var cur = displaced_box(d, pi, o, org, dom)
     nlo[depth] = cur[2]; nhi[depth] = cur[3]
     var cur_hit = _slab(cur[0], cur[1], inv, best)
     while True:
@@ -1410,23 +1421,21 @@ def intersect_displaced[M: Int = -1](d: DispSurface, prim: Int, org: Vec3f, dir:
             if d.leaf_mode == 0:
                 leaf = sz[0] <= sz[1]
             else:
-                leaf = max(dom[2], dom[3]) * texels <= Float32(1) or (d.leaf_mode != 2 and cur[4] <= sz[1])
+                leaf = dom.longest_side() * texels <= Float32(1) or (d.leaf_mode != 2 and cur[4] <= sz[1])
             if depth >= PATCH_MAX_DEPTH or leaf:
                 if d.leaf_mode == 0:
                     if cur_hit[1] < best:
                         best = cur_hit[1]; hit = True
-                        hs = dom[0] + Float32(0.5) * dom[2]; ht = dom[1] + Float32(0.5) * dom[3]; hsz = max(dom[2], dom[3])
+                        hs = dom.min.x + Float32(0.5) * dom.size().x; ht = dom.min.y + Float32(0.5) * dom.size().y; hsz = dom.longest_side()
                 else:
                     var lh = _exact_leaf(d, pi, dom, org, dir, best)
                     if lh[0]:
-                        best = lh[1]; hit = True; hs = lh[2]; ht = lh[3]; hsz = max(dom[2], dom[3])
+                        best = lh[1]; hit = True; hs = lh[2]; ht = lh[3]; hsz = dom.longest_side()
             else:
-                var along_u = depth % 2 == 0
-                var hu0 = dom[0]; var hv0 = dom[1]; var hdu = dom[2]; var hdv = dom[3]
-                var l_dom = (hu0, hv0, hdu * Float32(0.5) if along_u else hdu, hdv if along_u else hdv * Float32(0.5))
-                var u_dom = (hu0 + hdu * Float32(0.5) if along_u else hu0, hv0 if along_u else hv0 + hdv * Float32(0.5), l_dom[2], l_dom[3])
-                var lb = displaced_box(d, pi, o, org, l_dom[0], l_dom[0] + l_dom[2], l_dom[1], l_dom[1] + l_dom[3], nlo[depth], nhi[depth])
-                var ub = displaced_box(d, pi, o, org, u_dom[0], u_dom[0] + u_dom[2], u_dom[1], u_dom[1] + u_dom[3], nlo[depth], nhi[depth])
+                var halves = dom.halves(depth % 2 == 0)
+                var l_dom = halves[0]; var u_dom = halves[1]
+                var lb = displaced_box(d, pi, o, org, l_dom, nlo[depth], nhi[depth])
+                var ub = displaced_box(d, pi, o, org, u_dom, nlo[depth], nhi[depth])
                 var h0 = _slab(lb[0], lb[1], inv, best); var h1 = _slab(ub[0], ub[1], inv, best)
                 if h0[0] or h1[0]:
                     var upper_first = h1[0] and (not h0[0] or h1[1] < h0[1])
@@ -1448,9 +1457,8 @@ def intersect_displaced[M: Int = -1](d: DispSurface, prim: Int, org: Vec3f, dir:
         pend &= ~(UInt64(1) << UInt64(level))
         path = (path & ((UInt64(1) << UInt64(level)) - 1)) | ((~path) & (UInt64(1) << UInt64(level)))
         depth = level + 1
-        var dd = _domain(path, depth)
-        dom = dd
-        cur = displaced_box(d, pi, o, org, dd[0], dd[0] + dd[2], dd[1], dd[1] + dd[3], nlo[level], nhi[level])
+        dom = _domain(path, depth)
+        cur = displaced_box(d, pi, o, org, dom, nlo[level], nhi[level])
         nlo[min(depth, PATCH_MAX_DEPTH)] = cur[2]; nhi[min(depth, PATCH_MAX_DEPTH)] = cur[3]
         cur_hit = _slab(cur[0], cur[1], inv, best)
     return (hit, best, hs, ht, steps, hsz)
@@ -1462,7 +1470,7 @@ def _chain_h(d: DispSurface, off: Int, w: Int, x: Int, y: Int) -> Float32:
     return Float32(Int(d.chain[unsafe_offset=off + (y + 1) * (w + 2) + x + 1]))
 
 
-def _level_slope(d: DispSurface, f: Int, lvl: Int, u: Float32, v: Float32) -> Tuple[Float32, Float32]:
+def _level_slope(d: DispSurface, f: Int, lvl: Int, uv: Point2f) -> Vec2f:
     """(dh/du, dh/dv) in bytes per face unit at level lvl: central differences at the texel centres, interpolated bilinearly.
     Texels next to an edge difference against the neighbour's border texels, so the slopes continue across face edges."""
     var ul = Int(d.hdr[unsafe_offset=3 * f + 1]); var vl = Int(d.hdr[unsafe_offset=3 * f + 2])
@@ -1473,7 +1481,7 @@ def _level_slope(d: DispSurface, f: Int, lvl: Int, u: Float32, v: Float32) -> Tu
         cul = max(cul - 1, 0); cvl = max(cvl - 1, 0); l += 1
     var w = 1 << cul; var h = 1 << cvl
     var size = Vec2f(Float32(w), Float32(h))
-    var tap = bilinear_tap((Point2f(u, v) * size - Vec2f(0.5)).clamp(Point2f(-0.5), Point2f(size.x, size.y) - Vec2f(0.5)))
+    var tap = bilinear_tap((uv * size - Vec2f(0.5)).clamp(Point2f(-0.5), Point2f(size.x, size.y) - Vec2f(0.5)))
     var x0 = Int(tap.base.x); var y0 = Int(tap.base.y)
     var tx = tap.w.x; var ty = tap.w.y
     var su = Float32(0); var sv = Float32(0)
@@ -1484,13 +1492,13 @@ def _level_slope(d: DispSurface, f: Int, lvl: Int, u: Float32, v: Float32) -> Tu
         var xa = max(x - 1, -1); var xb = min(x + 1, w); var ya = max(y - 1, -1); var yb = min(y + 1, h)
         su += wk * (_chain_h(d, off, w, xb, y) - _chain_h(d, off, w, xa, y)) / Float32(xb - xa)
         sv += wk * (_chain_h(d, off, w, x, yb) - _chain_h(d, off, w, x, ya)) / Float32(yb - ya)
-    return (su * Float32(w), sv * Float32(h))   # per texel to per face unit
+    return Vec2f(su * Float32(w), sv * Float32(h))   # per texel to per face unit
 
 
-def displaced_normal(d: DispSurface, pi: Int, s: Float32, t: Float32, step: Float32) -> Vec3f:
+def displaced_normal(d: DispSurface, pi: Int, st: Point2f, step: Float32) -> Vec3f:
     """The displaced surface's normal at (s, t) with slopes from the prefiltered level whose texels match `step` (the leaf
     square's size in patch units), blended between the two nearest levels: Su = Pu + hu N, Sv = Pv + hv N."""
-    var e = patch_eval_at(d, pi, s, t)
+    var e = patch_eval_at(d, pi, st)
     var n = cross(e[1], e[2])
     var ln = sqrt(dot(n, n))
     if ln <= Float32(0):
@@ -1498,35 +1506,35 @@ def displaced_normal(d: DispSurface, pi: Int, s: Float32, t: Float32, step: Floa
     n = n * (Float32(1) / ln)
     if d.scale <= Float32(0):
         return n
-    var f = Int(d.face[unsafe_offset=pi]); var u0 = d.sq[unsafe_offset=3 * pi]; var v0 = d.sq[unsafe_offset=3 * pi + 1]; var sz = d.sq[unsafe_offset=3 * pi + 2]
+    var f = Int(d.face[unsafe_offset=pi]); var sz = d.sq[unsafe_offset=3 * pi + 2]
     var ul = Int(d.hdr[unsafe_offset=3 * f + 1]); var vl = Int(d.hdr[unsafe_offset=3 * f + 2])
     var res = Float32(1 << max(ul, vl))
     var lod = min(max(log2(max(step * sz * res, Float32(1e-6))), Float32(0)), Float32(max(ul, vl)))
     var l0 = Int(floor(lod)); var fr = lod - Float32(l0)
-    var u = u0 + s * sz; var v = v0 + t * sz
-    var g = _level_slope(d, f, l0, u, v)
+    var uv = _face_point(_face_corner(d, pi), sz, st)
+    var g = _level_slope(d, f, l0, uv)
     if fr > Float32(0) and l0 < max(ul, vl):
-        var g1 = _level_slope(d, f, l0 + 1, u, v)
-        g = (g[0] + (g1[0] - g[0]) * fr, g[1] + (g1[1] - g[1]) * fr)
-    var hs = g[0] * sz * d.scale; var ht = g[1] * sz * d.scale   # dh/ds = size * dh/du
+        var g1 = _level_slope(d, f, l0 + 1, uv)
+        g = Vec2f(g.x + (g1.x - g.x) * fr, g.y + (g1.y - g.y) * fr)
+    var hs = g.x * sz * d.scale; var ht = g.y * sz * d.scale   # dh/ds = size * dh/du
     var su = e[1] + n * hs; var sv = e[2] + n * ht
     var dn = cross(su, sv)
     var l2 = sqrt(dot(dn, dn))
     return dn * (Float32(1) / l2) if l2 > Float32(0) else n
 
 
-def displaced_point(d: DispSurface, pi: Int, s: Float32, t: Float32) -> Vec3f:
+def displaced_point(d: DispSurface, pi: Int, st: Point2f) -> Vec3f:
     """The displaced surface at (s, t) (the tessellated reference)."""
-    var e = patch_eval_at(d, pi, s, t)
+    var e = patch_eval_at(d, pi, st)
     var n = cross(e[1], e[2])
     var ln = sqrt(dot(n, n))
     if ln <= Float32(0) or d.scale <= Float32(0):
         return e[0]
-    var f = Int(d.face[unsafe_offset=pi]); var u0 = d.sq[unsafe_offset=3 * pi]; var v0 = d.sq[unsafe_offset=3 * pi + 1]; var sz = d.sq[unsafe_offset=3 * pi + 2]
-    return e[0] + n * (face_height(d, f, u0 + s * sz, v0 + t * sz) * d.scale / ln)
+    var f = Int(d.face[unsafe_offset=pi])
+    return e[0] + n * (face_height(d, f, _face_point(_face_corner(d, pi), d.sq[unsafe_offset=3 * pi + 2], st)) * d.scale / ln)
 
 
-def level_height(d: DispSurface, f: Int, lvl: Int, u: Float32, v: Float32) -> Float32:
+def level_height(d: DispSurface, f: Int, lvl: Int, uv: Point2f) -> Float32:
     """The bilinear height (bytes) at (u, v) of face f's bordered level lvl (0: finest)."""
     var ul = Int(d.hdr[unsafe_offset=3 * f + 1]); var vl = Int(d.hdr[unsafe_offset=3 * f + 2])
     var off = Int(d.chain_off[unsafe_offset=f])
@@ -1535,8 +1543,8 @@ def level_height(d: DispSurface, f: Int, lvl: Int, u: Float32, v: Float32) -> Fl
         off += ((1 << cul) + 2) * ((1 << cvl) + 2)
         cul = max(cul - 1, 0); cvl = max(cvl - 1, 0); l += 1
     var w = 1 << cul; var h = 1 << cvl
-    var x = min(max(u * Float32(w) - Float32(0.5), Float32(-0.5)), Float32(w) - Float32(0.5))
-    var y = min(max(v * Float32(h) - Float32(0.5), Float32(-0.5)), Float32(h) - Float32(0.5))
+    var x = min(max(uv.x * Float32(w) - Float32(0.5), Float32(-0.5)), Float32(w) - Float32(0.5))
+    var y = min(max(uv.y * Float32(h) - Float32(0.5), Float32(-0.5)), Float32(h) - Float32(0.5))
     var x0 = min(Int(floor(x)), w - 1); var y0 = min(Int(floor(y)), h - 1)
     var fx = x - Float32(x0); var fy = y - Float32(y0)
     var a = _chain_h(d, off, w, x0, y0) * (Float32(1) - fx) + _chain_h(d, off, w, x0 + 1, y0) * fx
@@ -1544,9 +1552,9 @@ def level_height(d: DispSurface, f: Int, lvl: Int, u: Float32, v: Float32) -> Fl
     return a * (Float32(1) - fy) + b * fy
 
 
-def displaced_point_n(d: DispSurface, pi: Int, s: Float32, t: Float32, n: Int) -> Vec3f:
+def displaced_point_n(d: DispSurface, pi: Int, st: Point2f, n: Int) -> Vec3f:
     """displaced_point with heights from the level whose texels match an n x n grid on the patch (a tessellation's)."""
-    var e = patch_eval_at(d, pi, s, t)
+    var e = patch_eval_at(d, pi, st)
     var nn = cross(e[1], e[2])
     var ln = sqrt(dot(nn, nn))
     if ln <= Float32(0) or d.scale <= Float32(0):
@@ -1554,7 +1562,7 @@ def displaced_point_n(d: DispSurface, pi: Int, s: Float32, t: Float32, n: Int) -
     var f = Int(d.face[unsafe_offset=pi]); var sz = d.sq[unsafe_offset=3 * pi + 2]
     var ul = Int(d.hdr[unsafe_offset=3 * f + 1]); var vl = Int(d.hdr[unsafe_offset=3 * f + 2])
     var lvl = Int(min(max(floor(log2(max(sz * Float32(1 << max(ul, vl)) / Float32(n), Float32(1e-6)))), Float32(0)), Float32(max(ul, vl))))
-    var h = level_height(d, f, lvl, d.sq[unsafe_offset=3 * pi] + s * sz, d.sq[unsafe_offset=3 * pi + 1] + t * sz)
+    var h = level_height(d, f, lvl, _face_point(_face_corner(d, pi), sz, st))
     return e[0] + nn * (h * d.scale / ln)
 
 
@@ -1564,10 +1572,10 @@ def _rgb_texel(rgb: _U8, off: Int, w: Int, x: Int, y: Int) -> Vec3f:
     return Vec3f(Float32(Int(rgb[unsafe_offset=i])), Float32(Int(rgb[unsafe_offset=i + 1])), Float32(Int(rgb[unsafe_offset=i + 2])))
 
 
-def chain_color(d: DispSurface, rgb: _U8, rgb_off: _I32, rgb_res: _I32, pi: Int, s: Float32, t: Float32, step: Float32) -> Vec3f:
+def chain_color(d: DispSurface, rgb: _U8, rgb_off: _I32, rgb_res: _I32, pi: Int, st: Point2f, step: Float32) -> Vec3f:
     """Linear colour at (s, t) of patch pi from bordered RGB8 chains with the displacement's faces (src/oiio/disp.cc), bilinear
     at the level whose texels match `step` (the leaf square's size in patch units); the borders hide the face edges."""
-    var f = Int(d.face[unsafe_offset=pi]); var u0 = d.sq[unsafe_offset=3 * pi]; var v0 = d.sq[unsafe_offset=3 * pi + 1]; var sz = d.sq[unsafe_offset=3 * pi + 2]
+    var f = Int(d.face[unsafe_offset=pi]); var sz = d.sq[unsafe_offset=3 * pi + 2]
     var ul = Int(rgb_res[unsafe_offset=2 * f]); var vl = Int(rgb_res[unsafe_offset=2 * f + 1])   # the colour's own levels
     var lvl = Int(min(max(log2(max(step * sz * Float32(1 << max(ul, vl)), Float32(1e-6))), Float32(0)), Float32(max(ul, vl))))
     var off = Int(rgb_off[unsafe_offset=f])
@@ -1577,7 +1585,7 @@ def chain_color(d: DispSurface, rgb: _U8, rgb_off: _I32, rgb_res: _I32, pi: Int,
         cul = max(cul - 1, 0); cvl = max(cvl - 1, 0); l += 1
     var w = 1 << cul; var h = 1 << cvl
     var size = Vec2f(Float32(w), Float32(h))
-    var tap = bilinear_tap((Point2f(u0 + s * sz, v0 + t * sz) * size - Vec2f(0.5)).clamp(Point2f(-0.5), Point2f(size.x, size.y) - Vec2f(0.5)))
+    var tap = bilinear_tap((_face_point(_face_corner(d, pi), sz, st) * size - Vec2f(0.5)).clamp(Point2f(-0.5), Point2f(size.x, size.y) - Vec2f(0.5)))
     var x0 = Int(tap.base.x); var y0 = Int(tap.base.y)
     var tx = tap.w.x; var ty = tap.w.y
     var c = (_rgb_texel(rgb, off, w, x0, y0) * (Float32(1) - tx) + _rgb_texel(rgb, off, w, x0 + 1, y0) * tx) * (Float32(1) - ty) \
@@ -1598,27 +1606,27 @@ struct SubdivSurface(TrivialRegisterPassable):
     var nchain: Int64
 
 
-def subdiv_patch_at(sub: SubdivSurface, f: Int, u: Float32, v: Float32) -> Tuple[Int, Float32, Float32]:
+def subdiv_patch_at(sub: SubdivSurface, f: Int, uv: Point2f) -> Tuple[Int, Point2f]:
     """The patch of Ptex face f that holds face (u, v), and (s, t) on it."""
     var k0 = Int(sub.face_off[unsafe_offset=f]); var k1 = Int(sub.face_off[unsafe_offset=f + 1])
     var p = Int(sub.face_patch[unsafe_offset=k0])
     for k in range(k0, k1):
         var q = Int(sub.face_patch[unsafe_offset=k])
-        var u0 = sub.d.sq[unsafe_offset=3 * q]; var v0 = sub.d.sq[unsafe_offset=3 * q + 1]; var sz = sub.d.sq[unsafe_offset=3 * q + 2]
-        if u >= u0 and u <= u0 + sz and v >= v0 and v <= v0 + sz:
+        var c = _face_corner(sub.d, q)
+        if Bounds2f(c, c + Vec2f(sub.d.sq[unsafe_offset=3 * q + 2])).contains(uv):
             p = q
             break
-    var u0 = sub.d.sq[unsafe_offset=3 * p]; var v0 = sub.d.sq[unsafe_offset=3 * p + 1]; var sz = sub.d.sq[unsafe_offset=3 * p + 2]
-    return (p, min(max((u - u0) / sz, Float32(0)), Float32(1)), min(max((v - v0) / sz, Float32(0)), Float32(1)))
+    var c = _face_corner(sub.d, p); var sz = sub.d.sq[unsafe_offset=3 * p + 2]
+    return (p, Point2f((uv.x - c.x) / sz, (uv.y - c.y) / sz).clamp(Point2f(0), Point2f(1)))
 
 
-def subdiv_hit_normal(sub: SubdivSurface, f: Int, u: Float32, v: Float32, t_hit: Float32) -> Vec3f:
+def subdiv_hit_normal(sub: SubdivSurface, f: Int, uv: Point2f, t_hit: Float32) -> Vec3f:
     """The displaced surface's normal at Ptex face f's (u, v), its heights filtered to a pixel at distance t_hit."""
-    var r = subdiv_patch_at(sub, f, u, v)
+    var r = subdiv_patch_at(sub, f, uv)
     var b = sub.d.patches[unsafe_offset=r[0]]
     var e = Vec3f(b.x.reduce_max() - b.x.reduce_min(), b.y.reduce_max() - b.y.reduce_min(), b.z.reduce_max() - b.z.reduce_min())
     var step = max(sub.d.pixel * t_hit / max(sqrt(dot(e, e)), Float32(1e-12)), Float32(1.0 / 512.0))
-    return displaced_normal(sub.d, r[0], r[1], r[2], step)
+    return displaced_normal(sub.d, r[0], r[1], step)
 
 
 def subdiv_tri_normal(sub: Pointer[SubdivSurface, MutUntrackedOrigin], bv: Int, b1: Float32, b2: Float32, t_hit: Float32) -> Vec3f:
@@ -1626,4 +1634,4 @@ def subdiv_tri_normal(sub: Pointer[SubdivSurface, MutUntrackedOrigin], bv: Int, 
     barycentrics, (0,0) (1,0) (1,1) for the face's first triangle and (0,0) (1,1) (0,1) for its second."""
     var tri = bv // 3
     var upper = tri % 2 == 1
-    return subdiv_hit_normal(sub[unsafe_offset=0], tri // 2, b1 if upper else b1 + b2, b1 + b2 if upper else b2, t_hit)
+    return subdiv_hit_normal(sub[unsafe_offset=0], tri // 2, Point2f(b1 if upper else b1 + b2, b1 + b2 if upper else b2), t_hit)

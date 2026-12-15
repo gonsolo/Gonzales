@@ -4,7 +4,7 @@
 # Patches come from Catmull-Clark meshes (src/oiio/osd.cc).
 from std.bit import count_leading_zeros
 from std.math import max, min
-from gonzales.core.geometry import Vec3f, cross, dot
+from gonzales.core.geometry import Vec3f, Point2f, Vec2f, Bounds2f, cross, dot
 
 comptime PATCH_MAX_DEPTH = 40           # 20 halvings a direction
 comptime PATCH_REL_EPS = Float32(1.0 / 1024.0)   # leaves: pieces this flat against the patch's own box
@@ -45,9 +45,9 @@ def _tensor(p: SIMD[DType.float32, 16], bu: SIMD[DType.float32, 4], bv: SIMD[DTy
     return acc
 
 
-def patch_eval(p: BezierPatch, u: Float32, v: Float32) -> Tuple[Vec3f, Vec3f, Vec3f]:
+def patch_eval(p: BezierPatch, uv: Point2f) -> Tuple[Vec3f, Vec3f, Vec3f]:
     """Position and the u and v derivatives at (u, v)."""
-    var bu = _bern(u); var bv = _bern(v); var du = _dbern(u); var dv = _dbern(v)
+    var bu = _bern(uv.x); var bv = _bern(uv.y); var du = _dbern(uv.x); var dv = _dbern(uv.y)
     return (Vec3f(_tensor(p.x, bu, bv), _tensor(p.y, bu, bv), _tensor(p.z, bu, bv)),
             Vec3f(_tensor(p.x, du, bv), _tensor(p.y, du, bv), _tensor(p.z, du, bv)),
             Vec3f(_tensor(p.x, bu, dv), _tensor(p.y, bu, dv), _tensor(p.z, bu, dv)))
@@ -76,10 +76,10 @@ def _crop_axis[along_u: Bool](p: SIMD[DType.float32, 16], a: Float32, b: Float32
 
 
 @always_inline
-def _crop(p: BezierPatch, u0: Float32, u1: Float32, v0: Float32, v1: Float32) -> BezierPatch:
-    return BezierPatch(_crop_axis[False](_crop_axis[True](p.x, u0, u1), v0, v1),
-                       _crop_axis[False](_crop_axis[True](p.y, u0, u1), v0, v1),
-                       _crop_axis[False](_crop_axis[True](p.z, u0, u1), v0, v1))
+def _crop(p: BezierPatch, r: Bounds2f) -> BezierPatch:
+    return BezierPatch(_crop_axis[False](_crop_axis[True](p.x, r.min.x, r.max.x), r.min.y, r.max.y),
+                       _crop_axis[False](_crop_axis[True](p.y, r.min.x, r.max.x), r.min.y, r.max.y),
+                       _crop_axis[False](_crop_axis[True](p.z, r.min.x, r.max.x), r.min.y, r.max.y))
 
 
 @always_inline
@@ -143,8 +143,8 @@ def _tri_hit(a: Vec3f, b: Vec3f, c: Vec3f, dir: Vec3f, slack: Float32) -> Tuple[
 
 
 @always_inline
-def _domain(path: UInt64, depth: Int) -> Tuple[Float32, Float32, Float32, Float32]:
-    """The sub-square (u0, v0, du, dv) at `depth` along `path` (bit d: upper half at level d; even levels split u)."""
+def _domain(path: UInt64, depth: Int) -> Bounds2f:
+    """The sub-square at `depth` along `path` (bit d: upper half at level d; even levels split u)."""
     var u0 = Float32(0); var v0 = Float32(0); var du = Float32(1); var dv = Float32(1)
     for d in range(depth):
         var up = ((path >> UInt64(d)) & 1) != 0
@@ -154,7 +154,8 @@ def _domain(path: UInt64, depth: Int) -> Tuple[Float32, Float32, Float32, Float3
         else:
             dv *= Float32(0.5)
             if up: v0 += dv
-    return (u0, v0, du, dv)
+    var lo = Point2f(u0, v0)
+    return Bounds2f(lo, lo + Vec2f(du, dv))
 
 
 def intersect_patch(org: Vec3f, dir: Vec3f, patch: BezierPatch, t_max: Float32) -> Tuple[Bool, Float32, Float32, Float32]:
@@ -189,7 +190,8 @@ def intersect_patch(org: Vec3f, dir: Vec3f, patch: BezierPatch, t_max: Float32) 
                     var s = th[2] + th[3] if use_a else th[2]
                     var t = th[3] if use_a else th[2] + th[3]
                     var d = _domain(path, depth)
-                    hu = d[0] + min(max(s, Float32(0)), Float32(1)) * d[2]; hv = d[1] + min(max(t, Float32(0)), Float32(1)) * d[3]
+                    var size = d.size()
+                    hu = d.min.x + min(max(s, Float32(0)), Float32(1)) * size.x; hv = d.min.y + min(max(t, Float32(0)), Float32(1)) * size.y
             else:
                 var along_u = depth % 2 == 0
                 var h0 = _box_hit(_half(p, along_u, False), inv, best)   # one half live at a time: registers
@@ -214,8 +216,7 @@ def intersect_patch(org: Vec3f, dir: Vec3f, patch: BezierPatch, t_max: Float32) 
         pend &= ~(UInt64(1) << UInt64(level))
         path = (path & ((UInt64(1) << UInt64(level)) - 1)) | ((~path) & (UInt64(1) << UInt64(level)))
         depth = level + 1
-        var d = _domain(path, depth)
-        p = _crop(o, d[0], d[0] + d[2], d[1], d[1] + d[3])
+        p = _crop(o, _domain(path, depth))
     return (hit, best + t0 if hit else t_max, hu, hv)
 
 
@@ -224,12 +225,12 @@ def patch_bounds(p: BezierPatch) -> Tuple[Vec3f, Vec3f]:
     return (Vec3f(p.x.reduce_min(), p.y.reduce_min(), p.z.reduce_min()), Vec3f(p.x.reduce_max(), p.y.reduce_max(), p.z.reduce_max()))
 
 
-def patch_normal(patch: BezierPatch, u: Float32, v: Float32) -> Vec3f:
+def patch_normal(patch: BezierPatch, uv: Point2f) -> Vec3f:
     """The unnormalized surface normal dP/du x dP/dv."""
-    var e = patch_eval(patch, u, v)
+    var e = patch_eval(patch, uv)
     return cross(e[1], e[2])
 
 
-def patch_hit_normal(patches: Pointer[BezierPatch, MutUntrackedOrigin], base_vidx: Int, u: Float32, v: Float32) -> Vec3f:
+def patch_hit_normal(patches: Pointer[BezierPatch, MutUntrackedOrigin], base_vidx: Int, uv: Point2f) -> Vec3f:
     """The patch normal at a stand-in triangle's hit; geometric and shading normal alike."""
-    return patch_normal(patches[unsafe_offset=base_vidx // 3], u, v)
+    return patch_normal(patches[unsafe_offset=base_vidx // 3], uv)

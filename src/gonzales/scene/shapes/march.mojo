@@ -4,9 +4,9 @@
 
 from std.bit import count_leading_zeros
 from std.math import max, min, sqrt, abs, floor
-from gonzales.core.geometry import Vec3f, cross, dot
+from gonzales.core.geometry import Vec3f, Point2f, Vec2f, Bounds2f, cross, dot
 from gonzales.scene.shapes.displaced_patches import DispSurface, BLFrame, prim_patch, sub_square, _bl_frame, _bl_cell, _mean_normal, \
-    _bl_leaf, _leaf_size, patch_at, _heights8, _leaf_hit
+    _bl_leaf, _leaf_size, patch_at, _heights8, _leaf_hit, _face_corner
 from gonzales.scene.shapes.patches import BezierPatch, patch_eval
 
 
@@ -25,8 +25,9 @@ struct _Base(TrivialRegisterPassable):
 @always_inline
 def _exact(d: DispSurface, pi: Int, org: Vec3f, s: Float32, t: Float32) -> Tuple[Vec3f, Vec3f, Vec3f, Vec3f]:
     """The limit point (from org), its unit normal and its s and t derivatives at patch (s, t)."""
-    var q = patch_at(d, pi, s, t); var o = Vec3f(q.x[0], q.y[0], q.z[0])
-    var e = patch_eval(BezierPatch(q.x - o.x, q.y - o.y, q.z - o.z), s, t)
+    var st = Point2f(s, t)
+    var q = patch_at(d, pi, st); var o = Vec3f(q.x[0], q.y[0], q.z[0])
+    var e = patch_eval(BezierPatch(q.x - o.x, q.y - o.y, q.z - o.z), st)
     var n = cross(e[1], e[2]); var l = sqrt(dot(n, n))
     return ((o - org) + e[0], n * (Float32(1) / l) if l > Float32(0) else Vec3f(0, 0, 0), e[1], e[2])
 
@@ -151,33 +152,34 @@ def _span(c: Tuple[Vec3f, Vec3f, Float32, Float32, Float32], n: Vec3f, dir: Vec3
     return SIMD[DType.float32, 2](t0, t1)
 
 
-def _ex_leaf(bs: _Base, f: Int, dom: Tuple[Float32, Float32, Float32, Float32], dir: Vec3f, t_max: Float32) -> Tuple[Bool, Float32, Float32, Float32]:
+def _ex_leaf(bs: _Base, f: Int, cell: Bounds2f, dir: Vec3f, t_max: Float32) -> Tuple[Bool, Float32, Float32, Float32]:
     """_bl_leaf with its 8 points on the limit surface."""
     var d = bs.d; var pi = bs.pi
-    var s0 = dom[0]; var s1 = dom[0] + dom[2]; var t0 = dom[1]; var t1 = dom[1] + dom[3]
-    var sm = s0 + Float32(0.5) * dom[2]; var tm = t0 + Float32(0.5) * dom[3]
+    var s0 = cell.min.x; var s1 = cell.max.x; var t0 = cell.min.y; var t1 = cell.max.y
+    var sm = s0 + Float32(0.5) * cell.size().x; var tm = t0 + Float32(0.5) * cell.size().y
     var cs = SIMD[DType.float32, 8](s0, s1, s1, s0, sm, s1, sm, s0)
     var ct = SIMD[DType.float32, 8](t0, t0, t1, t1, t0, tm, t1, tm)
-    var hs = _heights8(d, f, d.sq[unsafe_offset=3 * pi], d.sq[unsafe_offset=3 * pi + 1], d.sq[unsafe_offset=3 * pi + 2], cs, ct)
+    var hs = _heights8(d, f, _face_corner(d, pi), d.sq[unsafe_offset=3 * pi + 2], cs, ct)
     var cp = Array[Vec3f, 8](fill=Vec3f(0, 0, 0))
     for k in range(8):
         var e = _exact(d, pi, bs.org, cs[k], ct[k])
         cp[k] = e[0] + e[1] * (hs[k] * d.scale) if d.scale > Float32(0) else e[0]
-    return _leaf_hit(cp, s0, s1, t0, t1, dir, t_max)
+    return _leaf_hit(cp, cell, dir, t_max)
 
 
 def intersect_march[DBG: Bool = False, EX: Bool = False](d: DispSurface, prim: Int, org: Vec3f, dir: Vec3f, t_max: Float32) -> Tuple[Bool, Float32, Float32, Float32, Int, Float32]:
     """The nearest hit of sub-square prim, marching its leaf-sized cells along the ray's projection: (hit, t, s, t, steps,
     the cell's size)."""
     var pk = prim_patch(d, prim); var pi = pk[0]; var sq = sub_square(pk[2], pk[1])
-    var S = sq[2]; var inv_s = Float32(1) / S
+    var S = sq[0].size().x; var inv_s = Float32(1) / S
     var f = Int(d.face[unsafe_offset=pi])
     var texels = S * d.sq[unsafe_offset=3 * pi + 2] * Float32(1 << max(Int(d.hdr[unsafe_offset=3 * f + 1]), Int(d.hdr[unsafe_offset=3 * f + 2])))
     var fr = _bl_frame(d, pi, pk[1], org)
     var nrm = _mean_normal(fr)
-    var bs = _Base(fr, d, pi, org, sq[0], sq[1], S)
+    var lo = sq[0].min
+    var bs = _Base(fr, d, pi, org, lo.x, lo.y, S)
     var inv = Vec3f(Float32(1) / dir.x, Float32(1) / dir.y, Float32(1) / dir.z)
-    var c = _bl_cell(d, pi, f, fr, sq[0], sq[1], inv_s, (sq[0], sq[1], S, S), nrm)
+    var c = _bl_cell(d, pi, f, fr, lo, inv_s, sq[0], nrm)
     var sp = _span(c, nrm, dir, inv, t_max, Float32(5e-3))
     if sp[1] < sp[0]:
         return (False, t_max, Float32(0), Float32(0), 0, S)
@@ -213,12 +215,13 @@ def intersect_march[DBG: Bool = False, EX: Bool = False](d: DispSurface, prim: I
     # Trace the projection: leave each cell through an edge psi changes sign along, not the one it came in by.
     for _ in range(4 * nc):
         steps += 1
-        var cd = (sq[0] + Float32(i) * cw, sq[1] + Float32(j) * cw, cw, cw)
+        var cd_lo = Point2f(lo.x + Float32(i) * cw, lo.y + Float32(j) * cw)
+        var cd = Bounds2f(cd_lo, cd_lo + Vec2f(cw))
         var lh: Tuple[Bool, Float32, Float32, Float32]
         comptime if EX:
             lh = _ex_leaf(bs, f, cd, dir, t_max)
         else:
-            lh = _bl_leaf(d, pi, f, fr, sq[0], sq[1], inv_s, cd, dir, t_max)
+            lh = _bl_leaf(d, pi, f, fr, lo, inv_s, cd, dir, t_max)
         comptime if DBG:
             print("      cell", i, j, "hit", lh[0], lh[1])
         if lh[0]:   # in ray order: the first hit is the nearest

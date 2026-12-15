@@ -6,7 +6,7 @@ from std.memory import bitcast
 from std.time import perf_counter_ns
 from std.memory.alloc import unsafe_alloc
 from gonzales.core.diagnostics import warn_unsupported_in
-from gonzales.core.geometry import Vec3f, cross, dot
+from gonzales.core.geometry import Vec3f, Point2f, cross, dot
 from gonzales.scene.appearance.materials import GpuTexture
 from gonzales.scene.description.lexer import ParameterDictionary
 from gonzales.scene.description.parse_types import SceneParseState, MeshAccum
@@ -76,10 +76,10 @@ def apply_shape_displacement(s: Pointer[SceneParseState, MutUntrackedOrigin], pa
         nrm[v] = n * (sgn / l) if l > Float32(0) else Vec3f(0, 0, 1)
     var tw = Float32(rm.w); var th = Float32(rm.hh)
     @always_inline
-    def texel(v: Int) {imm} -> SIMD[DType.float32, 2]:
+    def texel(v: Int) {imm} -> Point2f:
         var su = m[0] * ma.uvs[2 * v] + m[2]
         var sv = Float32(1) - (m[1] * ma.uvs[2 * v + 1] + m[3])   # pbrt's image V flip
-        return SIMD[DType.float32, 2](su * tw - Float32(0.5), sv * th - Float32(0.5))
+        return Point2f(su * tw - Float32(0.5), sv * th - Float32(0.5))
     var tris = unsafe_alloc[DisplacedTri](max(nt, 1))
     for t in range(nt):
         var i0 = Int(ma.vert_idxs[3 * t]); var i1 = Int(ma.vert_idxs[3 * t + 1]); var i2 = Int(ma.vert_idxs[3 * t + 2])

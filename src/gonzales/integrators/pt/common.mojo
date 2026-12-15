@@ -339,7 +339,7 @@ def _hit_geom(
     if _is_real_ptr(mesh.disp) and inter.primId.type == PrimKind.triangle:
         dn = displaced_hit_normal(mesh.disp, Int(inter.primId.id2), inter.u, inter.v)
     elif _is_real_ptr(mesh.patches):
-        dn = patch_hit_normal(mesh.patches, Int(inter.primId.id2), inter.u, inter.v)
+        dn = patch_hit_normal(mesh.patches, Int(inter.primId.id2), Point2f(inter.u, inter.v))
     elif _is_real_ptr(mesh.subdiv):
         dn = subdiv_tri_normal(mesh.subdiv, Int(inter.primId.id2), inter.u, inter.v, inter.tHit)
     var gnr = _geom_normal_and_ray(path_ptr, p0, p1, p2, instance_idx, instances, dn, motion=motion)

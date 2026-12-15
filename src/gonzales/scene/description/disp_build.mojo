@@ -10,7 +10,7 @@ from gonzales.scene.accel.dev_buf import dev_buf
 from std.math import max, min, sqrt
 from std.memory.alloc import unsafe_alloc
 from max.algorithm import parallelize
-from gonzales.core.geometry import Vec3f, dot
+from gonzales.core.geometry import Vec3f, Point2f, Bounds2f, dot
 from gonzales.scene.shapes.patches import BezierPatch
 from gonzales.scene.shapes.displaced_patches import DispSurface, SubdivSurface, Levels, LEVELS, make_levels, patch_box, \
     corner_off, corner_step, corner_grid, weld_corner_grid, sub_base_error
@@ -211,7 +211,7 @@ def _level_error_px(dt: DispSurface, p: Int, l: Int, o: DispOptions, qerr: Float
     var n = 1 << l; var w = Float32(1) / Float32(n); var worst = Float32(0)
     for j in range(n):
         for i in range(n):
-            var r = sub_base_error(dt, p, Float32(i) * w, Float32(i + 1) * w, Float32(j) * w, Float32(j + 1) * w)
+            var r = sub_base_error(dt, p, Bounds2f(Point2f(Float32(i) * w, Float32(j) * w), Point2f(Float32(i + 1) * w, Float32(j + 1) * w)))
             var lo = r[2]; var hi = r[3]
             var dx = max(max(lo.x - o.eye.x, o.eye.x - hi.x), Float32(0)); var dy = max(max(lo.y - o.eye.y, o.eye.y - hi.y), Float32(0))
             var dz = max(max(lo.z - o.eye.z, o.eye.z - hi.z), Float32(0))

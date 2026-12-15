@@ -339,11 +339,11 @@ def xert_trace(accel: MutPointer[UInt8, MutAnyOrigin], ray: XeRayDesc, cv: XePro
                             var k = Int(hit.prim - cv.subdiv[unsafe_offset=j + 3])
                             var sub = cv.meshes[unsafe_offset=Int(cv.subdiv[unsafe_offset=j + 1])].subdiv[unsafe_offset=0]
                             var prim = Int(cv.subdiv[unsafe_offset=Int(cv.subdiv[unsafe_offset=j + 4]) + k // 2])
-                            var pk = prim_patch(sub.d, prim); var pi = pk[0]; var sq = sub_square(pk[2], pk[1])
+                            var pk = prim_patch(sub.d, prim); var pi = pk[0]; var sq = sub_square(pk[2], pk[1])[0]
                             var ls = uv[0] + uv[1] if k % 2 == 0 else uv[0]
                             var lt = uv[1] if k % 2 == 0 else uv[0] + uv[1]
-                            var fu = sub.d.sq[unsafe_offset=3 * pi] + (sq[0] + ls * sq[2]) * sub.d.sq[unsafe_offset=3 * pi + 2]
-                            var fv = sub.d.sq[unsafe_offset=3 * pi + 1] + (sq[1] + lt * sq[2]) * sub.d.sq[unsafe_offset=3 * pi + 2]
+                            var fu = sub.d.sq[unsafe_offset=3 * pi] + (sq.min.x + ls * sq.size().x) * sub.d.sq[unsafe_offset=3 * pi + 2]
+                            var fv = sub.d.sq[unsafe_offset=3 * pi + 1] + (sq.min.y + lt * sq.size().x) * sub.d.sq[unsafe_offset=3 * pi + 2]
                             var upper = fu < fv
                             hit.u = fu if upper else fu - fv; hit.v = fv - fu if upper else fv
                             hit.prim = Int32(2 * Int(sub.d.face[unsafe_offset=pi]) + (1 if upper else 0))

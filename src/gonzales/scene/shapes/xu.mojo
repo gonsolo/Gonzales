@@ -4,7 +4,7 @@
 # triangles each.
 
 from std.math import max, min, sqrt, abs, floor, ceil
-from gonzales.core.geometry import Vec3f, dot
+from gonzales.core.geometry import Vec3f, Point2f, dot
 from gonzales.scene.shapes.displaced_patches import DispSurface, NODE_B, prim_patch, sub_square, _tri_hit
 from gonzales.scene.shapes.rmip import Rmip, _Tri, _prism_span, _P, _N, _inside, _det
 
@@ -59,7 +59,7 @@ def _xyht(t: _Tri, dir: Vec3f, h0: Float32, dh: Float32, s: Float32, w: Float32,
     """The mapped ray at s of the height interval: texel position (X, Y), height in bytes, ray t."""
     var H = h0 + dh * s
     var q = _udvt(t, dir, H); var id = Float32(1) / q[3]
-    return SIMD[DType.float32, 4]((t.u0 + q[0] * id * t.side) * w, (t.v0 + q[1] * id * t.side) * h, H / scale, q[2] * id)
+    return SIMD[DType.float32, 4]((t.corner.x + q[0] * id * t.side) * w, (t.corner.y + q[1] * id * t.side) * h, H / scale, q[2] * id)
 
 
 def _leaf(d: DispSurface, t: _Tri, f: Int, dir: Vec3f, p0: SIMD[DType.float32, 4], p1: SIMD[DType.float32, 4], la: Float32, lb: Float32,
@@ -69,7 +69,7 @@ def _leaf(d: DispSurface, t: _Tri, f: Int, dir: Vec3f, p0: SIMD[DType.float32, 4
     var w = 1 << Int(d.hdr[unsafe_offset=3 * f + 1]); var h = 1 << Int(d.hdr[unsafe_offset=3 * f + 2])
     var co = Int(d.chain_off[unsafe_offset=f])
     var sw = t.side * Float32(w); var sh = t.side * Float32(h)
-    var ox = t.u0 * Float32(w) - Float32(0.5); var oy = t.v0 * Float32(h) - Float32(0.5)
+    var ox = t.corner.x * Float32(w) - Float32(0.5); var oy = t.corner.y * Float32(h) - Float32(0.5)
     var dX = p1[0] - p0[0]; var dY = p1[1] - p0[1]
     var xa = p0[0] + dX * la; var xb = p0[0] + dX * lb; var ya = p0[1] + dY * la; var yb = p0[1] + dY * lb
     var xlo = max(min(xa, xb), bx0) - pad; var xhi = min(max(xa, xb), bx0 + tw) + pad
@@ -94,14 +94,15 @@ def _leaf(d: DispSurface, t: _Tri, f: Int, dir: Vec3f, p0: SIMD[DType.float32, 4
                 var x = i + (1 if c == 1 or c == 2 else 0); var y = j + (1 if c >= 2 else 0)
                 ca[c] = (Float32(x) - ox) / sw; cb[c] = (Float32(y) - oy) / sh
                 hv[c] = Float32(Int(d.chain[unsafe_offset=co + (min(y, h) + 1) * (w + 2) + min(x, w) + 1])) * d.scale
-            var c0 = _P(t, ca[0], cb[0]) + _N(t, ca[0], cb[0]) * hv[0]; var c1 = _P(t, ca[1], cb[1]) + _N(t, ca[1], cb[1]) * hv[1]
-            var c2 = _P(t, ca[2], cb[2]) + _N(t, ca[2], cb[2]) * hv[2]; var c3 = _P(t, ca[3], cb[3]) + _N(t, ca[3], cb[3]) * hv[3]
+            var p0 = Point2f(ca[0], cb[0]); var p1 = Point2f(ca[1], cb[1]); var p2 = Point2f(ca[2], cb[2]); var p3 = Point2f(ca[3], cb[3])
+            var c0 = _P(t, p0) + _N(t, p0) * hv[0]; var c1 = _P(t, p1) + _N(t, p1) * hv[1]
+            var c2 = _P(t, p2) + _N(t, p2) * hv[2]; var c3 = _P(t, p3) + _N(t, p3) * hv[3]
             comptime for g in range(2):
                 var q = _tri_hit(c0, c1 if g == 0 else c2, c2 if g == 0 else c3, dir, res[0])
                 if q[0]:
                     var a = ca[0] + (ca[1 + g] - ca[0]) * q[2] + (ca[2 + g] - ca[0]) * q[3]
                     var b = cb[0] + (cb[1 + g] - cb[0]) * q[2] + (cb[2 + g] - cb[0]) * q[3]
-                    if _inside(t, a, b, Float32(1e-3)):
+                    if _inside(t, Point2f(a, b), Float32(1e-3)):
                         res = SIMD[DType.float32, 4](q[1], a, b, 1)
     return res
 
@@ -179,7 +180,7 @@ def intersect_xu(d: DispSurface, r: Rmip, id: Int, org: Vec3f, dir: Vec3f, t_max
     var sp = _prism_span(d, r, id, org, dir, t_max)
     if sp.nt == 0:
         return (False, t_max, Float32(0), Float32(0), 1)
-    var t = sp.t; var f = sp.f; var h0 = sp.h0; var dh = sp.h1 - sp.h0
+    var t = sp.t; var f = sp.f; var h0 = sp.h.lo; var dh = sp.h.hi - sp.h.lo
     var ul = Int(d.hdr[unsafe_offset=3 * f + 1]); var vl = Int(d.hdr[unsafe_offset=3 * f + 2])
     var w = Float32(1 << ul); var h = Float32(1 << vl)
     # Events over the height interval (Sec. 5.1): singularities (D), turning points of a and b, the triangle's edges.
@@ -222,7 +223,7 @@ def intersect_xu(d: DispSurface, r: Rmip, id: Int, org: Vec3f, dir: Vec3f, t_max
         if sb - sa <= Float32(1e-6):
             continue
         var q = _udvt(t, dir, h0 + dh * Float32(0.5) * (sa + sb))
-        if not (abs(q[3]) > Float32(0) and _inside(t, q[0] / q[3], q[1] / q[3], Float32(1e-4))):
+        if not (abs(q[3]) > Float32(0) and _inside(t, Point2f(q[0] / q[3], q[1] / q[3]), Float32(1e-4))):
             continue
         var pa = _xyht(t, dir, h0, dh, sa, w, h, d.scale); var pb = _xyht(t, dir, h0, dh, sb, w, h, d.scale)
         if min(pa[3], pb[3]) > best:
@@ -248,6 +249,6 @@ def intersect_xu(d: DispSurface, r: Rmip, id: Int, org: Vec3f, dir: Vec3f, t_max
                     break
             prev = nxt
     if res[3] > Float32(0):
-        var pk = prim_patch(d, id >> 1); var ss = sub_square(pk[2], pk[1])
-        return (True, best + sp.tp, ss[0] + res[1] * ss[2], ss[1] + res[2] * ss[2], steps)
+        var pk = prim_patch(d, id >> 1); var ss = sub_square(pk[2], pk[1])[0]
+        return (True, best + sp.tp, ss.min.x + res[1] * ss.size().x, ss.min.y + res[2] * ss.size().x, steps)
     return (False, t_max, Float32(0), Float32(0), max(steps, 1))

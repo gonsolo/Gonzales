@@ -3,8 +3,8 @@
 # point projected into the scanning triangle parallel to the base at its plane distance.
 
 from std.math import max, min, sqrt, abs
-from gonzales.core.geometry import Vec3f, cross, dot
-from gonzales.scene.shapes.displaced_patches import DispSurface, prim_patch, sub_square, face_height
+from gonzales.core.geometry import Vec3f, Point2f, cross, dot
+from gonzales.scene.shapes.displaced_patches import DispSurface, prim_patch, sub_square, face_height, _face_point
 from gonzales.scene.shapes.rmip import Rmip, _prism_span, _P, _N, _inside
 
 
@@ -28,8 +28,9 @@ def intersect_pdm[DBG: Bool = False](d: DispSurface, r: Rmip, id: Int, org: Vec3
     var t = sp.t; var f = sp.f
     var bu = Float32(0) if t.upper else Float32(1); var cu = Float32(1) if t.upper else Float32(0)
     var a1 = Float32(1); var b1 = 1 - bu; var a2 = 1 - cu; var b2 = Float32(1)   # corner parameters
-    var v0 = _P(t, 0, 0); var v1 = _P(t, a1, b1); var v2 = _P(t, a2, b2)
-    var n0 = _N(t, 0, 0); var n1 = _N(t, a1, b1); var n2 = _N(t, a2, b2)
+    var c1 = Point2f(a1, b1); var c2 = Point2f(a2, b2)
+    var v0 = _P(t, Point2f(0)); var v1 = _P(t, c1); var v2 = _P(t, c2)
+    var n0 = _N(t, Point2f(0)); var n1 = _N(t, c1); var n2 = _N(t, c2)
     var nrm = cross(v1 - v0, v2 - v0); nrm = nrm * (Float32(1) / sqrt(dot(nrm, nrm)))
     if dot(nrm, n0 + n1 + n2) < Float32(0):
         nrm = -nrm
@@ -39,7 +40,7 @@ def intersect_pdm[DBG: Bool = False](d: DispSurface, r: Rmip, id: Int, org: Vec3
     var t1 = min(sp.hi, sp.t_lim)
     var tt = sp.lo; var steps = 0
     comptime if DBG:
-        print("    span", sp.lo, sp.hi, "nt", sp.nt, "dt", dt, "heights", sp.h0, sp.h1, "tp", sp.tp)
+        print("    span", sp.lo, sp.hi, "nt", sp.nt, "dt", dt, "heights", sp.h.lo, sp.h.hi, "tp", sp.tp)
     var pd = Float32(0); var pt = Float32(0); var pa = Float32(0); var pb = Float32(0); var have = False
     while tt <= t1 and steps < (1 << 20):   # a safety stop only: the march is the method's cost
         steps += 1
@@ -48,19 +49,20 @@ def intersect_pdm[DBG: Bool = False](d: DispSurface, r: Rmip, id: Int, org: Vec3
         var q = _bary(x, v0 + n0 * (de * k0), v1 + n1 * (de * k1), v2 + n2 * (de * k2))   # the scanning triangle
         var a = q[0] * a1 + q[1] * a2; var b = q[0] * b1 + q[1] * b2
         comptime if DBG:
-            var p_ = _P(t, a, b); var n_ = _N(t, a, b)
-            print("    t", tt, "ab", a, b, "inside", _inside(t, a, b, Float32(1e-3)), "ray h", dot(x - p_, n_) / dot(n_, n_), "surface h",
-                  face_height(d, f, t.u0 + a * t.side, t.v0 + b * t.side) * d.scale)
-        if _inside(t, a, b, Float32(1e-3)):
-            var p = _P(t, a, b); var n = _N(t, a, b)
-            var dd = dot(x - p, n) / dot(n, n) - face_height(d, f, t.u0 + a * t.side, t.v0 + b * t.side) * d.scale
+            var p_ = _P(t, Point2f(a, b)); var n_ = _N(t, Point2f(a, b))
+            print("    t", tt, "ab", a, b, "inside", _inside(t, Point2f(a, b), Float32(1e-3)), "ray h", dot(x - p_, n_) / dot(n_, n_), "surface h",
+                  face_height(d, f, _face_point(t.corner, t.side, Point2f(a, b))) * d.scale)
+        var ab = Point2f(a, b)
+        if _inside(t, ab, Float32(1e-3)):
+            var p = _P(t, ab); var n = _N(t, ab)
+            var dd = dot(x - p, n) / dot(n, n) - face_height(d, f, _face_point(t.corner, t.side, ab)) * d.scale
             if dd <= Float32(0):
                 var th = tt; var ah = a; var bh = b
                 if have:   # between the last sample above and this one below
                     var u = pd / (pd - dd)
                     th = pt + u * (tt - pt); ah = pa + u * (a - pa); bh = pb + u * (b - pb)
-                var pk = prim_patch(d, id >> 1); var ss = sub_square(pk[2], pk[1])
-                return (True, th + sp.tp, ss[0] + ah * ss[2], ss[1] + bh * ss[2], steps)
+                var pk = prim_patch(d, id >> 1); var ss = sub_square(pk[2], pk[1])[0]
+                return (True, th + sp.tp, ss.min.x + ah * ss.size().x, ss.min.y + bh * ss.size().x, steps)
             pd = dd; pt = tt; pa = a; pb = b; have = True
         else:
             have = False

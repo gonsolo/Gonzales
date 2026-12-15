@@ -8,8 +8,9 @@ from std.memory import stack_allocation
 from std.sys.info import is_gpu
 from max.gpu import thread_idx
 from max.gpu.memory import AddressSpace
-from gonzales.core.geometry import Vec3f, cross, dot
-from gonzales.scene.shapes.displaced_patches import DispSurface, BLFrame, prim_patch, sub_square, _bl_frame, _tri_hit
+from gonzales.core.geometry import Vec3f, Point2f, Bounds2f, Interval, cross, dot
+from gonzales.scene.shapes.displaced_patches import DispSurface, BLFrame, prim_patch, sub_square, _bl_frame, _tri_hit, \
+    _face_corner, _face_point, _face_rect
 
 comptime _STACK = 17
 comptime _TPB = 64   # work-items per group: the traversal stacks live in shared local memory
@@ -87,11 +88,11 @@ def _ilog2(n: Int) -> Int:
 
 
 @always_inline
-def rmip_query(r: Rmip, f: Int, u0: Float32, u1: Float32, v0: Float32, v1: Float32) -> Tuple[Float32, Float32]:
-    """(min, max) height bytes over face f's [u0, u1] x [v0, v1]: four 2^p x 2^q lookups (Eq. 5)."""
+def rmip_query(r: Rmip, f: Int, uv: Bounds2f) -> Interval:
+    """(min, max) height bytes over face f's rectangle uv: four 2^p x 2^q lookups (Eq. 5)."""
     var lw = Int(r.off[unsafe_offset=2 * f + 1]); var lu = lw & 255; var lv = lw >> 8; var ru = 1 << lu; var rv = 1 << lv
-    var x0 = min(max(Int(floor(u0 * Float32(ru))), 0), ru - 1); var x1 = min(max(Int(ceil(u1 * Float32(ru))), x0 + 1), ru)
-    var y0 = min(max(Int(floor(v0 * Float32(rv))), 0), rv - 1); var y1 = min(max(Int(ceil(v1 * Float32(rv))), y0 + 1), rv)
+    var x0 = min(max(Int(floor(uv.min.x * Float32(ru))), 0), ru - 1); var x1 = min(max(Int(ceil(uv.max.x * Float32(ru))), x0 + 1), ru)
+    var y0 = min(max(Int(floor(uv.min.y * Float32(rv))), 0), rv - 1); var y1 = min(max(Int(ceil(uv.max.y * Float32(rv))), y0 + 1), rv)
     var p = _ilog2(x1 - x0); var q = _ilog2(y1 - y0)
     var mx = x1 - (1 << p); var my = y1 - (1 << q)
     var base = 2 * (Int(r.off[unsafe_offset=2 * f]) + ru * rv * (p * (lv + 1) + q))
@@ -100,21 +101,20 @@ def rmip_query(r: Rmip, f: Int, u0: Float32, u1: Float32, v0: Float32, v1: Float
         var x = x0 if c == 0 or c == 3 else mx; var y = y0 if c < 2 else my
         var o = base + 2 * (y * ru + x)
         lo = min(lo, Int(r.mm[unsafe_offset=o])); hi = max(hi, Int(r.mm[unsafe_offset=o + 1]))
-    return (Float32(lo), Float32(hi))
+    return Interval(Float32(lo), Float32(hi))
 
 
 @fieldwise_init
 struct _Tri(TrivialRegisterPassable):
     """A base triangle over local (a, b) in [0, 1]^2 of its sub-square, anchored at the ray origin: P = A + Pa a + Pb b and
-    N = Nc + Na a + Nb b; the face square (u0, v0, side) and the height scale."""
+    N = Nc + Na a + Nb b; the face square (corner, side) and the height scale."""
     var A: Vec3f
     var Pa: Vec3f
     var Pb: Vec3f
     var Nc: Vec3f
     var Na: Vec3f
     var Nb: Vec3f
-    var u0: Float32
-    var v0: Float32
+    var corner: Point2f
     var side: Float32
     var upper: Bool   # b >= a (corners 00 11 01), else b <= a (00 10 11)
 
@@ -127,49 +127,50 @@ def _corner(fr: BLFrame, c: Int) -> Tuple[Vec3f, Vec3f]:
 @always_inline
 def _tri(d: DispSurface, id: Int, org: Vec3f) -> Tuple[_Tri, Int]:
     """Triangle id (sub-square id >> 1, half id & 1) and its face."""
-    var pk = prim_patch(d, id >> 1); var pi = pk[0]; var ss = sub_square(pk[2], pk[1])
+    var pk = prim_patch(d, id >> 1); var pi = pk[0]; var ss = sub_square(pk[2], pk[1])[0]
     var fr = _bl_frame(d, pi, pk[1], org)
     var c0 = _corner(fr, 0); var c1 = _corner(fr, 1); var c2 = _corner(fr, 2); var c3 = _corner(fr, 3)
     var psz = d.sq[unsafe_offset=3 * pi + 2]
-    var u0 = d.sq[unsafe_offset=3 * pi] + ss[0] * psz; var v0 = d.sq[unsafe_offset=3 * pi + 1] + ss[1] * psz
+    var corner = _face_point(_face_corner(d, pi), psz, ss.min); var side = ss.size().x * psz
     var up = (id & 1) == 1
     var t: _Tri
     if up:   # 00 11 01: P = P00 + (P11 - P01) a + (P01 - P00) b
-        t = _Tri(c0[0], c2[0] - c3[0], c3[0] - c0[0], c0[1], c2[1] - c3[1], c3[1] - c0[1], u0, v0, ss[2] * psz, True)
+        t = _Tri(c0[0], c2[0] - c3[0], c3[0] - c0[0], c0[1], c2[1] - c3[1], c3[1] - c0[1], corner, side, True)
     else:    # 00 10 11: P = P00 + (P10 - P00) a + (P11 - P10) b
-        t = _Tri(c0[0], c1[0] - c0[0], c2[0] - c1[0], c0[1], c1[1] - c0[1], c2[1] - c1[1], u0, v0, ss[2] * psz, False)
+        t = _Tri(c0[0], c1[0] - c0[0], c2[0] - c1[0], c0[1], c1[1] - c0[1], c2[1] - c1[1], corner, side, False)
     return (t, Int(d.face[unsafe_offset=pi]))
 
 
 @always_inline
-def _P(t: _Tri, a: Float32, b: Float32) -> Vec3f:
-    return t.A + t.Pa * a + t.Pb * b
+def _P(t: _Tri, ab: Point2f) -> Vec3f:
+    return t.A + t.Pa * ab.x + t.Pb * ab.y
 
 
 @always_inline
-def _N(t: _Tri, a: Float32, b: Float32) -> Vec3f:
-    return t.Nc + t.Na * a + t.Nb * b
+def _N(t: _Tri, ab: Point2f) -> Vec3f:
+    return t.Nc + t.Na * ab.x + t.Nb * ab.y
 
 
 @always_inline
-def _inside(t: _Tri, a: Float32, b: Float32, e: Float32) -> Bool:
+def _inside(t: _Tri, ab: Point2f, e: Float32) -> Bool:
+    var a = ab.x; var b = ab.y
     if a < -e or b < -e or a > Float32(1) + e or b > Float32(1) + e:
         return False
     return b >= a - e if t.upper else b <= a + e
 
 
 @always_inline
-def _height_range(d: DispSurface, r: Rmip, t: _Tri, f: Int, a0: Float32, a1: Float32, b0: Float32, b1: Float32) -> Tuple[Float32, Float32]:
-    var q = rmip_query(r, f, t.u0 + a0 * t.side, t.u0 + a1 * t.side, t.v0 + b0 * t.side, t.v0 + b1 * t.side)
-    return (q[0] * d.scale, q[1] * d.scale)
+def _height_range(d: DispSurface, r: Rmip, t: _Tri, f: Int, ab: Bounds2f) -> Interval:
+    var q = rmip_query(r, f, _face_rect(t.corner, t.side, ab))
+    return Interval(q.lo * d.scale, q.hi * d.scale)
 
 
 @always_inline
-def _prism_range(d: DispSurface, r: Rmip, t: _Tri, f: Int) -> Tuple[Float32, Float32]:
+def _prism_range(d: DispSurface, r: Rmip, t: _Tri, f: Int) -> Interval:
     """The prism's height range over the sub-square, padded: a flat face's prism keeps a thickness."""
-    var hr = _height_range(d, r, t, f, Float32(0), Float32(1), Float32(0), Float32(1))
+    var hr = _height_range(d, r, t, f, Bounds2f(Point2f(0), Point2f(1)))
     var pad = Float32(1e-3) * (sqrt(dot(t.Pa, t.Pa)) + sqrt(dot(t.Pb, t.Pb)))
-    return (hr[0] - pad, hr[1] + pad)
+    return Interval(hr.lo - pad, hr.hi + pad)
 
 
 def rmip_prism_box(d: DispSurface, r: Rmip, id: Int) -> Tuple[Vec3f, Vec3f]:
@@ -181,7 +182,8 @@ def rmip_prism_box(d: DispSurface, r: Rmip, id: Int) -> Tuple[Vec3f, Vec3f]:
         var a = Float32(0) if c == 0 or (c == 2 and t.upper) else Float32(1)
         var b = Float32(0) if c == 0 or (c == 1 and not t.upper) else Float32(1)
         for s in range(2):
-            var x = _P(t, a, b) + _N(t, a, b) * (hr[0] if s == 0 else hr[1])
+            var ab = Point2f(a, b)
+            var x = _P(t, ab) + _N(t, ab) * (hr.lo if s == 0 else hr.hi)
             lo = Vec3f(min(lo.x, x.x), min(lo.y, x.y), min(lo.z, x.z)); hi = Vec3f(max(hi.x, x.x), max(hi.y, x.y), max(hi.z, x.z))
     return (lo, hi)
 
@@ -192,15 +194,16 @@ def _det(x: Vec3f, y: Vec3f, z: Vec3f) -> Float32:
 
 
 @always_inline
-def _psi(k: SIMD[DType.float32, 8], a: Float32, b: Float32) -> Float32:
+def _psi(k: SIMD[DType.float32, 8], ab: Point2f) -> Float32:
     """The projected ray's implicit form det(P - O, N, D) (Eq. 3), a quadric in (a, b)."""
+    var a = ab.x; var b = ab.y
     return k[0] + k[1] * a + k[2] * b + k[3] * a * a + k[4] * a * b + k[5] * b * b
 
 
 @always_inline
-def _ray_t(t: _Tri, dir: Vec3f, a: Float32, b: Float32) -> Float32:
+def _ray_t(t: _Tri, dir: Vec3f, ab: Point2f) -> Float32:
     """The ray parameter where it passes the displacement line through (a, b): least squares of t D - s N = P."""
-    var p = _P(t, a, b); var n = _N(t, a, b)
+    var p = _P(t, ab); var n = _N(t, ab)
     var dn = dot(dir, n); var nn = dot(n, n); var det = dn * dn - nn
     if det == Float32(0):
         return dot(dir, p)
@@ -208,11 +211,12 @@ def _ray_t(t: _Tri, dir: Vec3f, a: Float32, b: Float32) -> Float32:
 
 
 @always_inline
-def _invert(t: _Tri, x: Vec3f, a0: Float32, b0: Float32) -> SIMD[DType.float32, 2]:
+def _invert(t: _Tri, x: Vec3f, ab0: Point2f) -> Point2f:
     """(a, b) whose displacement line passes x: Gauss-Newton on (P - x) x N = 0 (supplement Eq. 3, 4)."""
-    var a = a0; var b = b0
+    var a = ab0.x; var b = ab0.y
     for _ in range(10):
-        var p = _P(t, a, b) - x; var n = _N(t, a, b)
+        var ab = Point2f(a, b)
+        var p = _P(t, ab) - x; var n = _N(t, ab)
         var fv = cross(p, n)
         var ja = cross(t.Pa, n) + cross(p, t.Na); var jb = cross(t.Pb, n) + cross(p, t.Nb)
         var m00 = dot(ja, ja); var m01 = dot(ja, jb); var m11 = dot(jb, jb)
@@ -224,7 +228,7 @@ def _invert(t: _Tri, x: Vec3f, a0: Float32, b0: Float32) -> SIMD[DType.float32, 
         a += da; b += db
         if da * da + db * db < Float32(1e-10):
             break
-    return SIMD[DType.float32, 2](a, b)
+    return Point2f(a, b)
 
 
 @always_inline
@@ -235,7 +239,7 @@ def _line_roots(k: SIMD[DType.float32, 8], al: Float32, be: Float32, ga: Float32
     if not (ll > Float32(0)):
         return SIMD[DType.float32, 4](nan)
     var pa = -ga * al / ll; var pb = -ga * be / ll; var da = -be; var db = al
-    var f0 = _psi(k, pa, pb); var fp = _psi(k, pa + da, pb + db); var fm = _psi(k, pa - da, pb - db)
+    var f0 = _psi(k, Point2f(pa, pb)); var fp = _psi(k, Point2f(pa + da, pb + db)); var fm = _psi(k, Point2f(pa - da, pb - db))
     var c2 = Float32(0.5) * (fp + fm) - f0; var c1 = Float32(0.5) * (fp - fm)
     var r = SIMD[DType.float32, 4](nan)
     if abs(c2) < Float32(1e-12) * (abs(c1) + abs(f0)):
@@ -292,17 +296,17 @@ def _box_t(lo: Vec3f, hi: Vec3f, inv: Vec3f) -> SIMD[DType.float32, 2]:
 
 
 @always_inline
-def _march(d: DispSurface, t: _Tri, f: Int, k: SIMD[DType.float32, 8], dir: Vec3f, a0: Float32, b0: Float32, a1: Float32, b1: Float32,
+def _march(d: DispSurface, t: _Tri, f: Int, k: SIMD[DType.float32, 8], dir: Vec3f, ab0: Point2f, ab1: Point2f,
            t_best: Float32, mut steps: Int) -> SIMD[DType.float32, 4]:
-    """Texel marching from (a0, b0) to (a1, b1) along the monotone projected ray: each cell between texel centres two
+    """Texel marching from ab0 to ab1 along the monotone projected ray: each cell between texel centres two
     triangles through its displaced corners; the exit edge from psi's signs (Sec. 4.4). (t, a, b, hit)."""
     var w = 1 << Int(d.hdr[unsafe_offset=3 * f + 1]); var h = 1 << Int(d.hdr[unsafe_offset=3 * f + 2])
     var co = Int(d.chain_off[unsafe_offset=f])
     var sw = t.side * Float32(w); var sh = t.side * Float32(h)
-    var ox = t.u0 * Float32(w) - Float32(0.5); var oy = t.v0 * Float32(h) - Float32(0.5)   # texel-centre coordinates of a = b = 0
-    var ca0 = min(max(a0, Float32(0)), Float32(1)); var cb0 = min(max(b0, Float32(0)), Float32(1))   # inside the sub-square:
-    var ca1 = min(max(a1, Float32(0)), Float32(1)); var cb1 = min(max(b1, Float32(0)), Float32(1))   # a bounded march
-    var x0 = ox + ca0 * sw; var y0 = oy + cb0 * sh; var x1 = ox + ca1 * sw; var y1 = oy + cb1 * sh
+    var ox = t.corner.x * Float32(w) - Float32(0.5); var oy = t.corner.y * Float32(h) - Float32(0.5)   # texel-centre coordinates of a = b = 0
+    var c0ab = ab0.clamp(Point2f(0), Point2f(1))   # inside the sub-square:
+    var c1ab = ab1.clamp(Point2f(0), Point2f(1))   # a bounded march
+    var x0 = ox + c0ab.x * sw; var y0 = oy + c0ab.y * sh; var x1 = ox + c1ab.x * sw; var y1 = oy + c1ab.y * sh
     var si = 1 if x1 >= x0 else -1; var sj = 1 if y1 >= y0 else -1
     # Ends on a cell edge: start and stop a thousandth of a texel inside, so rounding cannot start on the far side.
     var i = Int(floor(x0 + Float32(si) * Float32(1e-3))); var j = Int(floor(y0 + Float32(sj) * Float32(1e-3)))
@@ -320,14 +324,15 @@ def _march(d: DispSurface, t: _Tri, f: Int, k: SIMD[DType.float32, 8], dir: Vec3
                 var x = i + (1 if c == 1 or c == 2 else 0); var y = j + (1 if c >= 2 else 0)
                 ca[c] = (Float32(x) - ox) / sw; cb[c] = (Float32(y) - oy) / sh
                 hv[c] = Float32(Int(d.chain[unsafe_offset=co + (min(y, h) + 1) * (w + 2) + min(x, w) + 1])) * d.scale
-            var c0 = _P(t, ca[0], cb[0]) + _N(t, ca[0], cb[0]) * hv[0]; var c1 = _P(t, ca[1], cb[1]) + _N(t, ca[1], cb[1]) * hv[1]
-            var c2 = _P(t, ca[2], cb[2]) + _N(t, ca[2], cb[2]) * hv[2]; var c3 = _P(t, ca[3], cb[3]) + _N(t, ca[3], cb[3]) * hv[3]
+            var p0 = Point2f(ca[0], cb[0]); var p1 = Point2f(ca[1], cb[1]); var p2 = Point2f(ca[2], cb[2]); var p3 = Point2f(ca[3], cb[3])
+            var c0 = _P(t, p0) + _N(t, p0) * hv[0]; var c1 = _P(t, p1) + _N(t, p1) * hv[1]
+            var c2 = _P(t, p2) + _N(t, p2) * hv[2]; var c3 = _P(t, p3) + _N(t, p3) * hv[3]
             comptime for g in range(2):
                 var q = _tri_hit(c0, c1 if g == 0 else c2, c2 if g == 0 else c3, dir, res[0])
                 if q[0]:
                     var a = ca[0] + (ca[1 + g] - ca[0]) * q[2] + (ca[2 + g] - ca[0]) * q[3]
                     var b = cb[0] + (cb[1 + g] - cb[0]) * q[2] + (cb[2 + g] - cb[0]) * q[3]
-                    if _inside(t, a, b, Float32(1e-3)):
+                    if _inside(t, Point2f(a, b), Float32(1e-3)):
                         res = SIMD[DType.float32, 4](q[1], a, b, 1)
             if res[3] > Float32(0):
                 return res
@@ -340,7 +345,7 @@ def _march(d: DispSurface, t: _Tri, f: Int, k: SIMD[DType.float32, 8], dir: Vec3
         else:   # leave through the i edge if psi changes sign along it
             var xe = i + (1 if si > 0 else 0)
             var ae = (Float32(xe) - ox) / sw
-            var p0 = _psi(k, ae, (Float32(j) - oy) / sh); var p1 = _psi(k, ae, (Float32(j + 1) - oy) / sh)
+            var p0 = _psi(k, Point2f(ae, (Float32(j) - oy) / sh)); var p1 = _psi(k, Point2f(ae, (Float32(j + 1) - oy) / sh))
             if (p0 <= Float32(0)) != (p1 <= Float32(0)):
                 i += si
             else:
@@ -354,8 +359,7 @@ struct _Span(TrivialRegisterPassable):
     the remaining t_max and the interval from the first to the last prism crossing (nt crossings, 0: missed)."""
     var t: _Tri
     var f: Int
-    var h0: Float32
-    var h1: Float32
+    var h: Interval
     var tp: Float32
     var t_lim: Float32
     var lo: Float32
@@ -367,7 +371,7 @@ def _prism_span(d: DispSurface, r: Rmip, id: Int, org: Vec3f, dir: Vec3f, t_max:
     var tf = _tri(d, id, org); var t = tf[0]; var f = tf[1]
     var hr = _prism_range(d, r, t, f)
     # Work from a point on the ray just short of the prism: small coordinates keep float32 precise far from the camera.
-    var rad = Float32(2) * (sqrt(dot(t.Pa, t.Pa)) + sqrt(dot(t.Pb, t.Pb))) + Float32(2) * max(abs(hr[0]), abs(hr[1])) * (
+    var rad = Float32(2) * (sqrt(dot(t.Pa, t.Pa)) + sqrt(dot(t.Pb, t.Pb))) + Float32(2) * max(abs(hr.lo), abs(hr.hi)) * (
         sqrt(dot(t.Nc, t.Nc)) + sqrt(dot(t.Na, t.Na)) + sqrt(dot(t.Nb, t.Nb)))
     var tp = max(dot(t.A, dir) - rad, Float32(0))
     t.A = t.A - dir * tp
@@ -375,10 +379,11 @@ def _prism_span(d: DispSurface, r: Rmip, id: Int, org: Vec3f, dir: Vec3f, t_max:
     # The prism: offset triangles and three bilinear sides.
     var bu = Float32(0) if t.upper else Float32(1)   # the second corner: (1, 1) upper, (1, 0) lower; the third (0, 1) or (1, 1)
     var cu = Float32(1) if t.upper else Float32(0)
-    var p0 = _P(t, 0, 0); var n0 = _N(t, 0, 0); var p1 = _P(t, 1, 1 - bu); var n1 = _N(t, 1, 1 - bu)
-    var p2 = _P(t, 1 - cu, 1); var n2 = _N(t, 1 - cu, 1)
-    var a0 = p0 + n0 * hr[0]; var a1 = p1 + n1 * hr[0]; var a2 = p2 + n2 * hr[0]
-    var b0 = p0 + n0 * hr[1]; var b1 = p1 + n1 * hr[1]; var b2 = p2 + n2 * hr[1]
+    var c1 = Point2f(1, 1 - bu); var c2 = Point2f(1 - cu, 1)
+    var p0 = _P(t, Point2f(0)); var n0 = _N(t, Point2f(0)); var p1 = _P(t, c1); var n1 = _N(t, c1)
+    var p2 = _P(t, c2); var n2 = _N(t, c2)
+    var a0 = p0 + n0 * hr.lo; var a1 = p1 + n1 * hr.lo; var a2 = p2 + n2 * hr.lo
+    var b0 = p0 + n0 * hr.hi; var b1 = p1 + n1 * hr.hi; var b2 = p2 + n2 * hr.hi
     # One interval from the first to the last prism crossing: conservative where the paper pairs them; the box tests
     # drop the gaps.
     var q0 = _tri_hit(a0, a1, a2, dir, Float32(1e30)); var q1 = _tri_hit(b0, b1, b2, dir, Float32(1e30))
@@ -402,7 +407,7 @@ def _prism_span(d: DispSurface, r: Rmip, id: Int, org: Vec3f, dir: Vec3f, t_max:
                         max(max(max(a0.z, a1.z), max(a2.z, b0.z)), max(b1.z, b2.z)))
         var bt = _box_t(plo, phi, Vec3f(Float32(1) / dir.x, Float32(1) / dir.y, Float32(1) / dir.z))
         lo = max(bt[0], Float32(0)); hi = bt[1]
-    return _Span(t, f, hr[0], hr[1], tp, t_lim, lo, hi, nt)
+    return _Span(t, f, hr, tp, t_lim, lo, hi, nt)
 
 
 def intersect_rmip(d: DispSurface, r: Rmip, id: Int, org: Vec3f, dir: Vec3f, t_max: Float32, march: Float32) -> Tuple[Bool, Float32, Float32, Float32, Int]:
@@ -424,31 +429,31 @@ def intersect_rmip(d: DispSurface, r: Rmip, id: Int, org: Vec3f, dir: Vec3f, t_m
     else:
         stack = cpu_stack.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
     var sp = 0
-    var ac = Float32(1) / 3 if t.upper else Float32(2) / 3; var bc = Float32(2) / 3 if t.upper else Float32(1) / 3   # the centroid
+    var centroid = Point2f(Float32(1) / 3 if t.upper else Float32(2) / 3, Float32(2) / 3 if t.upper else Float32(1) / 3)
     # The interval, split where the projected ray turns (psi_a = 0 or psi_b = 0), pushed back to front.
     var ti0 = lo; var ti1 = min(hi, t_lim)
     if ti1 >= ti0:
-        var u0 = _invert(t, dir * ti0, ac, bc); var u1 = _invert(t, dir * ti1, ac, bc)
+        var uv0 = _invert(t, dir * ti0, centroid); var uv1 = _invert(t, dir * ti1, centroid)
         var cut = SIMD[DType.float32, 8](Float32(1e30)); var nc = 0
         for line in range(2):
             var rr = _line_roots(k, Float32(2) * k[3], k[4], k[1]) if line == 0 else _line_roots(k, k[4], Float32(2) * k[5], k[2])
             for g in range(2):
-                var a = rr[2 * g]; var b = rr[2 * g + 1]
-                if a == a and _inside(t, a, b, Float32(1e-3)):
-                    var tc = _ray_t(t, dir, a, b)
+                var ab = Point2f(rr[2 * g], rr[2 * g + 1])
+                if ab.x == ab.x and _inside(t, ab, Float32(1e-3)):
+                    var tc = _ray_t(t, dir, ab)
                     if tc > ti0 and tc < ti1 and nc < 4:
                         cut[nc] = tc; nc += 1
         for x in range(1, nc):
             var y = x
             while y > 0 and cut[y - 1] < cut[y]:   # descending: pushed back first
                 var s = cut[y]; cut[y] = cut[y - 1]; cut[y - 1] = s; y -= 1
-        var hi_t = ti1; var hi_uv = u1
+        var hi_t = ti1; var hi_uv = uv1
         for x in range(nc + 1):
             var lo_t = cut[x] if x < nc else ti0
-            var lo_uv = _invert(t, dir * lo_t, ac, bc) if x < nc else u0
+            var lo_uv = _invert(t, dir * lo_t, centroid) if x < nc else uv0
             if sp < _STACK:
-                stack[unsafe_offset=6 * sp] = lo_t; stack[unsafe_offset=6 * sp + 1] = hi_t; stack[unsafe_offset=6 * sp + 2] = lo_uv[0]; stack[unsafe_offset=6 * sp + 3] = lo_uv[1]
-                stack[unsafe_offset=6 * sp + 4] = hi_uv[0]; stack[unsafe_offset=6 * sp + 5] = hi_uv[1]; sp += 1
+                stack[unsafe_offset=6 * sp] = lo_t; stack[unsafe_offset=6 * sp + 1] = hi_t; stack[unsafe_offset=6 * sp + 2] = lo_uv.x; stack[unsafe_offset=6 * sp + 3] = lo_uv.y
+                stack[unsafe_offset=6 * sp + 4] = hi_uv.x; stack[unsafe_offset=6 * sp + 5] = hi_uv.y; sp += 1
             hi_t = lo_t; hi_uv = lo_uv
     var inv = Vec3f(Float32(1) / dir.x, Float32(1) / dir.y, Float32(1) / dir.z)
     var sw = t.side * Float32(1 << Int(d.hdr[unsafe_offset=3 * f + 1])); var sh = t.side * Float32(1 << Int(d.hdr[unsafe_offset=3 * f + 2]))
@@ -458,24 +463,25 @@ def intersect_rmip(d: DispSurface, r: Rmip, id: Int, org: Vec3f, dir: Vec3f, t_m
         var t0 = stack[unsafe_offset=6 * sp]; var t1 = min(stack[unsafe_offset=6 * sp + 1], best)
         if t1 < t0:
             continue
-        var a0 = stack[unsafe_offset=6 * sp + 2]; var b0 = stack[unsafe_offset=6 * sp + 3]; var a1 = stack[unsafe_offset=6 * sp + 4]; var b1 = stack[unsafe_offset=6 * sp + 5]
+        var p0 = Point2f(stack[unsafe_offset=6 * sp + 2], stack[unsafe_offset=6 * sp + 3])
+        var p1 = Point2f(stack[unsafe_offset=6 * sp + 4], stack[unsafe_offset=6 * sp + 5])
         steps += 1
-        var amin = max(min(a0, a1), Float32(0)); var amax = min(max(a0, a1), Float32(1))
-        var bmin = max(min(b0, b1), Float32(0)); var bmax = min(max(b0, b1), Float32(1))
-        if amax < amin or bmax < bmin:
+        var box = Bounds2f.spanning(p0, p1).intersect(Bounds2f(Point2f(0), Point2f(1)))
+        if box.is_empty():
             continue
-        if (amax - amin) * sw <= march and (bmax - bmin) * sh <= march:
-            var m = _march(d, t, f, k, dir, a0, b0, a1, b1, best, steps)
+        var size = box.size()
+        if size.x * sw <= march and size.y * sh <= march:
+            var m = _march(d, t, f, k, dir, p0, p1, best, steps)
             if m[3] > Float32(0):   # front to back: the first hit is the nearest
-                var pk = prim_patch(d, id >> 1); var ss = sub_square(pk[2], pk[1])
-                return (True, m[0] + tp, ss[0] + m[1] * ss[2], ss[1] + m[2] * ss[2], steps)
+                var pk = prim_patch(d, id >> 1); var ss = sub_square(pk[2], pk[1])[0]
+                return (True, m[0] + tp, ss.min.x + m[1] * ss.size().x, ss.min.y + m[2] * ss.size().x, steps)
             continue
         # The rectangle's surface box by affine arithmetic over (a, b, s).
-        var hb = _height_range(d, r, t, f, amin, amax, bmin, bmax)
-        var am = Float32(0.5) * (amin + amax); var bm = Float32(0.5) * (bmin + bmax); var sm = Float32(0.5) * (hb[0] + hb[1])
-        var ra = Float32(0.5) * (amax - amin); var rb = Float32(0.5) * (bmax - bmin); var rs = Float32(0.5) * (hb[1] - hb[0])
-        var nm = _N(t, am, bm)
-        var cen = _P(t, am, bm) + nm * sm
+        var hb = _height_range(d, r, t, f, box)
+        var c = box.center(); var sm = Float32(0.5) * (hb.lo + hb.hi)
+        var ra = Float32(0.5) * size.x; var rb = Float32(0.5) * size.y; var rs = Float32(0.5) * (hb.hi - hb.lo)
+        var nm = _N(t, c)
+        var cen = _P(t, c) + nm * sm
         var ea = t.Pa + t.Na * sm; var eb = t.Pb + t.Nb * sm
         var rad = Vec3f(abs(ea.x) * ra + abs(eb.x) * rb + abs(nm.x) * rs + (abs(t.Na.x) * ra + abs(t.Nb.x) * rb) * rs,
                         abs(ea.y) * ra + abs(eb.y) * rb + abs(nm.y) * rs + (abs(t.Na.y) * ra + abs(t.Nb.y) * rb) * rs,
@@ -485,33 +491,33 @@ def intersect_rmip(d: DispSurface, r: Rmip, id: Int, org: Vec3f, dir: Vec3f, t_m
         if n1 < n0:
             continue
         if n0 > t0:   # reduce: project the box interval back (Sec. 4.3)
-            var e = _invert(t, dir * n0, am, bm); a0 = min(max(e[0], amin), amax); b0 = min(max(e[1], bmin), bmax); t0 = n0
+            p0 = _invert(t, dir * n0, c).clamp(box.min, box.max); t0 = n0
         if n1 < t1:
-            var e = _invert(t, dir * n1, am, bm); a1 = min(max(e[0], amin), amax); b1 = min(max(e[1], bmin), bmax); t1 = n1
+            p1 = _invert(t, dir * n1, c).clamp(box.min, box.max); t1 = n1
         # Split the longer side in the middle where the projected ray crosses it.
-        var along_a = abs(a1 - a0) * sw >= abs(b1 - b0) * sh
-        var mid = Float32(0.5) * ((a0 + a1) if along_a else (b0 + b1))
+        var along_a = abs(p1.x - p0.x) * sw >= abs(p1.y - p0.y) * sh
+        var mid = Float32(0.5) * ((p0.x + p1.x) if along_a else (p0.y + p1.y))
         var rr = _line_roots(k, Float32(1), Float32(0), -mid) if along_a else _line_roots(k, Float32(0), Float32(1), -mid)
-        var ma = Float32(0); var mb = Float32(0); var found = False
-        var lo2 = min(b0, b1) if along_a else min(a0, a1); var hi2 = max(b0, b1) if along_a else max(a0, a1)
+        var m = Point2f(0); var found = False
+        var lo2 = min(p0.y, p1.y) if along_a else min(p0.x, p1.x); var hi2 = max(p0.y, p1.y) if along_a else max(p0.x, p1.x)
         for g in range(2):
             var a = rr[2 * g]; var b = rr[2 * g + 1]
             var o = b if along_a else a
             if a == a and o >= lo2 - Float32(1e-4) and o <= hi2 + Float32(1e-4):
-                ma = a; mb = b; found = True
+                m = Point2f(a, b); found = True
         var tm: Float32
         if found:
-            tm = min(max(_ray_t(t, dir, ma, mb), t0), t1)
+            tm = min(max(_ray_t(t, dir, m), t0), t1)
         else:
             tm = Float32(0.5) * (t0 + t1)
-            var e = _invert(t, dir * tm, Float32(0.5) * (a0 + a1), Float32(0.5) * (b0 + b1)); ma = e[0]; mb = e[1]
+            m = _invert(t, dir * tm, Point2f(Float32(0.5) * (p0.x + p1.x), Float32(0.5) * (p0.y + p1.y)))
         if along_a:   # the split point on the split line, inside the rectangle: each side halves
-            ma = mid; mb = min(max(mb, bmin), bmax)
+            m = Point2f(mid, min(max(m.y, box.min.y), box.max.y))
         else:
-            mb = mid; ma = min(max(ma, amin), amax)
+            m = Point2f(min(max(m.x, box.min.x), box.max.x), mid)
         if sp + 2 <= _STACK:
-            stack[unsafe_offset=6 * sp] = tm; stack[unsafe_offset=6 * sp + 1] = t1; stack[unsafe_offset=6 * sp + 2] = ma; stack[unsafe_offset=6 * sp + 3] = mb
-            stack[unsafe_offset=6 * sp + 4] = a1; stack[unsafe_offset=6 * sp + 5] = b1; sp += 1
-            stack[unsafe_offset=6 * sp] = t0; stack[unsafe_offset=6 * sp + 1] = tm; stack[unsafe_offset=6 * sp + 2] = a0; stack[unsafe_offset=6 * sp + 3] = b0
-            stack[unsafe_offset=6 * sp + 4] = ma; stack[unsafe_offset=6 * sp + 5] = mb; sp += 1
+            stack[unsafe_offset=6 * sp] = tm; stack[unsafe_offset=6 * sp + 1] = t1; stack[unsafe_offset=6 * sp + 2] = m.x; stack[unsafe_offset=6 * sp + 3] = m.y
+            stack[unsafe_offset=6 * sp + 4] = p1.x; stack[unsafe_offset=6 * sp + 5] = p1.y; sp += 1
+            stack[unsafe_offset=6 * sp] = t0; stack[unsafe_offset=6 * sp + 1] = tm; stack[unsafe_offset=6 * sp + 2] = p0.x; stack[unsafe_offset=6 * sp + 3] = p0.y
+            stack[unsafe_offset=6 * sp + 4] = m.x; stack[unsafe_offset=6 * sp + 5] = m.y; sp += 1
     return (False, t_max, Float32(0), Float32(0), steps)

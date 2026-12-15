@@ -14,7 +14,7 @@ from max.gpu.host import DeviceBuffer, DeviceContext
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
 from std.math import ceildiv, log2, ceil
 from std.atomic import Atomic
-from gonzales.core.geometry import Vec3f, cross, dot, Resolution
+from gonzales.core.geometry import Vec3f, Point2f, Bounds2f, cross, dot, Resolution
 from gonzales.scene.shapes.patches import BezierPatch
 from gonzales.scene.shapes.displaced_patches import sub_base_error, sub_square, patch_eval_at, height_range, _len
 from gonzales.scene.shapes.displaced_patches import DispSurface, Levels, make_levels, prim_patch, prim_total, corner_off, patch_level, LEVELS, patch_box, sub_box, sub_box_bound, patch_at, intersect_displaced, displaced_normal, displaced_point, displaced_point_n, chain_color, _bl_frame, _bl_point, corner_grid, corner_words, corner_step, weld_corner_grid, face_height
@@ -218,7 +218,7 @@ def render_gpu[M: Int](d: DispSurface, nodes: Pointer[BNode, MutUntrackedOrigin]
     if hh.prim >= 0 and cam.prof != 0:
         shade = Float32(0.5)
     elif hh.prim >= 0:
-        var n = displaced_normal(d, hh.prim, hh.s, hh.u, max(hh.size, Float32(1.0 / 512.0)))
+        var n = displaced_normal(d, hh.prim, Point2f(hh.s, hh.u), max(hh.size, Float32(1.0 / 512.0)))
         if dot(n, dir) > Float32(0):
             n = -n
         shade = Float32(0.08) + Float32(0.75) * max(dot(n, cam.light), Float32(0))
@@ -380,7 +380,7 @@ def render_hw[M: Int, R: Bool = False, PD: Bool = False, XU: Bool = False](accel
             else:              # (i, j) (i+1, j+1) (i, j+1)
                 s = (gi + hh.s) * inv_n; t = (gj + hh.s + hh.u) * inv_n
         size = d.pixel * hh.t / ext[unsafe_offset=p]   # shade at the pixel footprint in patch units, not the leaf size
-        var n = displaced_normal(d, p, s, t, max(size, Float32(1.0 / 512.0)))
+        var n = displaced_normal(d, p, Point2f(s, t), max(size, Float32(1.0 / 512.0)))
         if dot(n, dir) > Float32(0):
             n = -n
         shade = Float32(0.08) + Float32(0.75) * max(dot(n, cam.light), Float32(0))
@@ -509,7 +509,7 @@ def _hw_render(ctx: DeviceContext, mut bufs: List[DeviceBuffer[DType.uint8]], d:
             var n = Int(gn[unsafe_offset=p]); var v0 = vo[unsafe_offset=p]; var k0 = Int(tb[unsafe_offset=p])
             for j in range(n + 1):
                 for i in range(n + 1):
-                    var q = displaced_point_n(d, p, Float32(i) / Float32(n), Float32(j) / Float32(n), n)
+                    var q = displaced_point_n(d, p, Point2f(Float32(i) / Float32(n), Float32(j) / Float32(n)), n)
                     var o = 3 * (v0 + j * (n + 1) + i)
                     vb[unsafe_offset=o] = q.x; vb[unsafe_offset=o + 1] = q.y; vb[unsafe_offset=o + 2] = q.z
             for j in range(n):
@@ -579,7 +579,7 @@ def _hw_render(ctx: DeviceContext, mut bufs: List[DeviceBuffer[DType.uint8]], d:
             var shade = Float32(0)
             if p >= 0:
                 nh += 1
-                var n = displaced_normal(d, p, s, u, max(d.pixel * t / ext[unsafe_offset=p], Float32(1.0 / 512.0)))
+                var n = displaced_normal(d, p, Point2f(s, u), max(d.pixel * t / ext[unsafe_offset=p], Float32(1.0 / 512.0)))
                 if dot(n, dir) > Float32(0):
                     n = -n
                 shade = Float32(0.08) + Float32(0.75) * max(dot(n, gc.light), Float32(0))
@@ -674,7 +674,8 @@ def _write_ppm(path: String, img: List[Float32], w: Int, h: Int) raises:
 
 
 def _unit_normal(d: DispSurface, pi: Int, s: Float32, t: Float32) -> Vec3f:
-    var e = patch_eval(patch_at(d, pi, s, t), s, t)
+    var st = Point2f(s, t)
+    var e = patch_eval(patch_at(d, pi, st), st)
     var n = cross(e[1], e[2])
     var l = sqrt(dot(n, n))
     return n * (Float32(1) / l) if l > Float32(0) else Vec3f(0, 0, 0)
@@ -687,7 +688,7 @@ def _edge_gap(d: DispSurface, np: Int) raises:
     var worst_g = Float32(0); var worst_r = Float32(0); var sum_g = Float64(0); var sum_r = Float64(0); var n_g = 0; var n_r = 0
     for p in range(np):
         for e in range(4):
-            var a = patch_eval(d.patches[unsafe_offset=p], cs[e], ct[e])[0]; var b = patch_eval(d.patches[unsafe_offset=p], cs[(e + 1) % 4], ct[(e + 1) % 4])[0]
+            var a = patch_eval(d.patches[unsafe_offset=p], Point2f(cs[e], ct[e]))[0]; var b = patch_eval(d.patches[unsafe_offset=p], Point2f(cs[(e + 1) % 4], ct[(e + 1) % 4]))[0]
             var ka = String(Int(a.x * 1000)) + "," + String(Int(a.y * 1000)) + "," + String(Int(a.z * 1000))
             var kb = String(Int(b.x * 1000)) + "," + String(Int(b.y * 1000)) + "," + String(Int(b.z * 1000))
             var key = ka + "|" + kb if ka < kb else kb + "|" + ka
@@ -696,7 +697,7 @@ def _edge_gap(d: DispSurface, np: Int) raises:
                 continue
             var q = ends[key] // 4; var f = ends[key] % 4
             var gpair = d.greg[unsafe_offset=p] != 0 or d.greg[unsafe_offset=q] != 0
-            var qa = patch_eval(d.patches[unsafe_offset=q], cs[f], ct[f])[0]
+            var qa = patch_eval(d.patches[unsafe_offset=q], Point2f(cs[f], ct[f]))[0]
             var same = dot(qa - a, qa - a) < dot(qa - b, qa - b)   # do the two edges run the same way?
             for k in range(1, 8):
                 var x = Float32(k) / Float32(8)
@@ -727,11 +728,12 @@ def _geo_err(d: DispSurface, np: Int, pixel: Float32, eye: Vec3f) raises:
             for j in range(3):
                 for i in range(3):
                     var s = s0 + (Float32(i) + Float32(0.5)) / Float32(3 * n); var t = t0 + (Float32(j) + Float32(0.5)) / Float32(3 * n)
-                    var h = face_height(d, f, u0 + s * sz, v0 + t * sz)
-                    var P = patch_eval(patch_at(d, p, s, t), s, t)[0]
-                    var X = displaced_point(d, p, s, t)
-                    var B = _bl_point(d, fr, s0, t0, Float32(n), s, t, Float32(0))
-                    var Y = _bl_point(d, fr, s0, t0, Float32(n), s, t, h)
+                    var st = Point2f(s, t)
+                    var h = face_height(d, f, Point2f(u0 + s * sz, v0 + t * sz))
+                    var P = patch_eval(patch_at(d, p, st), st)[0]
+                    var X = displaced_point(d, p, st)
+                    var B = _bl_point(d, fr, Point2f(s0, t0), Float32(n), st, Float32(0))
+                    var Y = _bl_point(d, fr, Point2f(s0, t0), Float32(n), st, h)
                     var ex = X - eye; var px = Float64(pixel * sqrt(dot(ex, ex)))
                     var db = B - P; var dt = Y - X
                     var eb = Float64(sqrt(dot(db, db))) / px; var et = Float64(sqrt(dot(dt, dt))) / px
@@ -757,14 +759,15 @@ def _geo_err(d: DispSurface, np: Int, pixel: Float32, eye: Vec3f) raises:
                 var s = (Float32(i) + Float32(0.5)) / Float32(3 * n); var t = (Float32(j) + Float32(0.5)) / Float32(3 * n)
                 var k = (j // 3) * n + i // 3
                 var fr = _bl_frame(d, wp, k, Vec3f(0, 0, 0))
-                var h = face_height(d, f, d.sq[unsafe_offset=3 * wp] + s * sz, d.sq[unsafe_offset=3 * wp + 1] + t * sz)
-                var dt = _bl_point(d, fr, Float32(i // 3) / Float32(n), Float32(j // 3) / Float32(n), Float32(n), s, t, h) - displaced_point(d, wp, s, t)
+                var h = face_height(d, f, Point2f(d.sq[unsafe_offset=3 * wp] + s * sz, d.sq[unsafe_offset=3 * wp + 1] + t * sz))
+                var cell = Point2f(Float32(i // 3) / Float32(n), Float32(j // 3) / Float32(n))
+                var dt = _bl_point(d, fr, cell, Float32(n), Point2f(s, t), h) - displaced_point(d, wp, Point2f(s, t))
                 var e = sqrt(dot(dt, dt))
                 if e > best:
                     best = e; bs = s; bt = t
-        var ev = patch_eval_at(d, wp, bs, bt); var nv = cross(ev[1], ev[2])
+        var ev = patch_eval_at(d, wp, Point2f(bs, bt)); var nv = cross(ev[1], ev[2])
         print("worst patch", wp, "face", f, "greg", d.greg[unsafe_offset=wp], "at s t", bs, bt, "err", best, "|du x dv|", sqrt(dot(nv, nv)),
-              "|du|", sqrt(dot(ev[1], ev[1])), "|dv|", sqrt(dot(ev[2], ev[2])), "h", face_height(d, f, d.sq[unsafe_offset=3 * wp] + bs * sz, d.sq[unsafe_offset=3 * wp + 1] + bt * sz))
+              "|du|", sqrt(dot(ev[1], ev[1])), "|dv|", sqrt(dot(ev[2], ev[2])), "h", face_height(d, f, Point2f(d.sq[unsafe_offset=3 * wp] + bs * sz, d.sq[unsafe_offset=3 * wp + 1] + bt * sz)))
     print("geometric error vs the exact displaced limit surface, in pixels:", Int(r[4]), "samples; base mean", r[0] / r[4], "max", r[1],
           "; displaced mean", r[2] / r[4], "max", r[3], ";", 100 * r[5] / r[4], "% over 0.1 px; Gregory patches: max", r[6], ",", 100 * r[7] / max(r[5], 1), "% of those over 0.1 px")
 
@@ -779,9 +782,9 @@ def _height_gap(d: DispSurface, np: Int) raises:
             for k in range(4):   # the corner, then three points along the edge to the next corner
                 var x = Float32(k) / Float32(4)
                 var s = cs[e] + (cs[(e + 1) % 4] - cs[e]) * x; var tt = ct[e] + (ct[(e + 1) % 4] - ct[e]) * x
-                var a = patch_eval(d.patches[unsafe_offset=p], s, tt)[0]
+                var a = patch_eval(d.patches[unsafe_offset=p], Point2f(s, tt))[0]
                 var key = ("c" if k == 0 else "e") + String(Int(a.x * 1000)) + "," + String(Int(a.y * 1000)) + "," + String(Int(a.z * 1000))
-                var h = face_height(d, f, d.sq[unsafe_offset=3 * p] + s * sz, d.sq[unsafe_offset=3 * p + 1] + tt * sz)
+                var h = face_height(d, f, Point2f(d.sq[unsafe_offset=3 * p] + s * sz, d.sq[unsafe_offset=3 * p + 1] + tt * sz))
                 if key not in groups:
                     groups[key] = List[Float32]()
                 groups[key].append(h)
@@ -860,11 +863,11 @@ def demo_gpu[M: Int, HWT: Bool](d: DispSurface, nodes: Pointer[BNode, MutUntrack
     var c = Vec3f(Float32(0.02), Float32(0.022), Float32(0.03))   # background
     if hh.prim >= 0:
         var step = max(hh.size, Float32(1.0 / 512.0))
-        var n = displaced_normal(d, hh.prim, hh.s, hh.u, step)
+        var n = displaced_normal(d, hh.prim, Point2f(hh.s, hh.u), step)
         if dot(n, dir) > Float32(0):
             n = -n
         var l = -dir if cam.headlight != 0 else cam.light
-        var albedo = chain_color(d, crgb, coff, cres, hh.prim, hh.s, hh.u, step) if cam.color != 0 else Vec3f(Float32(0.5), Float32(0.5), Float32(0.5))
+        var albedo = chain_color(d, crgb, coff, cres, hh.prim, Point2f(hh.s, hh.u), step) if cam.color != 0 else Vec3f(Float32(0.5), Float32(0.5), Float32(0.5))
         c = albedo * ((Float32(0.12) + max(dot(n, l), Float32(0))) * cam.exposure)
     var k = Float32(Int(cam.frame))
     var a = Vec3f(accum[unsafe_offset=3 * i], accum[unsafe_offset=3 * i + 1], accum[unsafe_offset=3 * i + 2]) if cam.frame > 0 else Vec3f(0, 0, 0)
@@ -1330,14 +1333,15 @@ def run_demo(patches: Pointer[BezierPatch, MutUntrackedOrigin], sq: Pointer[Floa
 
 def _pos_rel(d: DispSurface, pi: Int, s: Float32, t: Float32, c0: Vec3f) -> Vec3f:
     """Patch pi's exact (Gregory-blended) point at (s, t), relative to c0."""
-    var q = patch_at(d, pi, s, t)
+    var st = Point2f(s, t)
+    var q = patch_at(d, pi, st)
     var r = BezierPatch(q.x - c0.x, q.y - c0.y, q.z - c0.z)
-    return patch_eval(r, s, t)[0]
+    return patch_eval(r, st)[0]
 
 
 def _true_normal(d: DispSurface, pi: Int, s: Float32, t: Float32, h: Float32, c0: Vec3f) -> Vec3f:
     if getenv("SAMPLE_FD") != "1":   # the system's normal: the Gregory net blended for (s, t), held fixed
-        var e = patch_eval_at(d, pi, s, t); var n = cross(e[1], e[2])
+        var e = patch_eval_at(d, pi, Point2f(s, t)); var n = cross(e[1], e[2])
         return n * (Float32(1) / max(_len(n), Float32(1e-30)))
     var m = cross(_pos_rel(d, pi, s + h, t, c0) - _pos_rel(d, pi, s - h, t, c0), _pos_rel(d, pi, s, t + h, c0) - _pos_rel(d, pi, s, t - h, c0))
     return m * (Float32(1) / max(_len(m), Float32(1e-30)))
@@ -1346,7 +1350,7 @@ def _true_normal(d: DispSurface, pi: Int, s: Float32, t: Float32, h: Float32, c0
 def _sampled_base_error(d: DispSurface, pi: Int, s0: Float32, s1: Float32, t0: Float32, t1: Float32) -> Tuple[Float32, Float32, Float32]:
     """The bound's two terms sampled on a 9 x 9 grid of the exact surface (SAMPLE_FD=1: finite-difference normals), and
     the unit normal's error alone."""
-    var c0 = patch_eval(d.patches[unsafe_offset=pi], s0, t0)[0]
+    var c0 = patch_eval(d.patches[unsafe_offset=pi], Point2f(s0, t0))[0]
     var h = Float32(0.01) * (s1 - s0); var ins = Float32(2) * h if getenv("SAMPLE_FD") == "1" else Float32(0)
     var cp = List[Vec3f](); var cn = List[Vec3f]()
     for q in range(4):
@@ -1363,8 +1367,8 @@ def _sampled_base_error(d: DispSurface, pi: Int, s0: Float32, s1: Float32, t0: F
             var bp = cp[0] * w0 + cp[1] * w1 + cp[2] * w2 + cp[3] * w3; var bn = cn[0] * w0 + cn[1] * w1 + cn[2] * w2 + cn[3] * w3
             eb = max(eb, _len(_pos_rel(d, pi, ss, tt, c0) - bp)); en = max(en, _len(nn - bn))
     var sz = d.sq[unsafe_offset=3 * pi + 2]; var u0 = d.sq[unsafe_offset=3 * pi]; var v0 = d.sq[unsafe_offset=3 * pi + 1]
-    var hr = height_range(d, Int(d.face[unsafe_offset=pi]), u0 + s0 * sz, u0 + s1 * sz, v0 + t0 * sz, v0 + t1 * sz)
-    return (eb, max(abs(hr[0]), abs(hr[1])) * d.scale * en, en)
+    var hr = height_range(d, Int(d.face[unsafe_offset=pi]), Bounds2f(Point2f(u0 + s0 * sz, v0 + t0 * sz), Point2f(u0 + s1 * sz, v0 + t1 * sz)))
+    return (eb, max(abs(hr.lo), abs(hr.hi)) * d.scale * en, en)
 
 
 def main() raises:
@@ -1399,8 +1403,8 @@ def main() raises:
         var nb = List[Int](length=4, fill=0); var nn = List[Int](length=4, fill=0); var nt = List[Int](length=4, fill=0)
         var sb = Float64(0); var sn = Float64(0)
         for j in range(dm.prims()):
-            var pk = prim_patch(bd, j); var ss = sub_square(pk[2], pk[1])
-            var r = sub_base_error(bd, pk[0], ss[0], ss[0] + ss[2], ss[1], ss[1] + ss[2])
+            var pk = prim_patch(bd, j); var ss = sub_square(pk[2], pk[1])[0]
+            var r = sub_base_error(bd, pk[0], ss)
             var lo = r[2]; var hi = r[3]
             var dx = max(max(lo.x - o.eye.x, o.eye.x - hi.x), Float32(0)); var dy = max(max(lo.y - o.eye.y, o.eye.y - hi.y), Float32(0))
             var dz = max(max(lo.z - o.eye.z, o.eye.z - hi.z), Float32(0))
@@ -1417,9 +1421,9 @@ def main() raises:
         if getenv("CHECK_ALL") == "1":   # the bound against the sample on every sub-square: violations per term
             var vb = 0; var vn = 0; var vg = 0; var xr = Float32(0); var xb = Float32(0); var xn = Float32(0); var wq = 0
             for j in range(dm.prims()):
-                var pk = prim_patch(bd, j); var ss = sub_square(pk[2], pk[1])
-                var r = sub_base_error(bd, pk[0], ss[0], ss[0] + ss[2], ss[1], ss[1] + ss[2])
-                var t = _sampled_base_error(bd, pk[0], ss[0], ss[0] + ss[2], ss[1], ss[1] + ss[2])
+                var pk = prim_patch(bd, j); var ss = sub_square(pk[2], pk[1])[0]
+                var r = sub_base_error(bd, pk[0], ss)
+                var t = _sampled_base_error(bd, pk[0], ss.min.x, ss.max.x, ss.min.y, ss.max.y)
                 var lo = r[2]; var hi = r[3]
                 var dx = max(max(lo.x - o.eye.x, o.eye.x - hi.x), Float32(0)); var dy = max(max(lo.y - o.eye.y, o.eye.y - hi.y), Float32(0))
                 var dz = max(max(lo.z - o.eye.z, o.eye.z - hi.z), Float32(0))
@@ -1436,14 +1440,14 @@ def main() raises:
         var pover = List[Int](length=Int(bd.lv[].patch[LEVELS]), fill=0); var nq = List[Int](length=3, fill=0)
         var ns = 0; var nover = 0; var rb = Float64(0); var rn = Float64(0); var worst = Float32(0)
         for j in range(dm.prims()):   # where the bound exceeds 0.05 px: the sampled error, and how loose each term is
-            var pk = prim_patch(bd, j); var ss = sub_square(pk[2], pk[1])
-            var r = sub_base_error(bd, pk[0], ss[0], ss[0] + ss[2], ss[1], ss[1] + ss[2])
+            var pk = prim_patch(bd, j); var ss = sub_square(pk[2], pk[1])[0]
+            var r = sub_base_error(bd, pk[0], ss)
             var lo = r[2]; var hi = r[3]
             var dx = max(max(lo.x - o.eye.x, o.eye.x - hi.x), Float32(0)); var dy = max(max(lo.y - o.eye.y, o.eye.y - hi.y), Float32(0))
             var dz = max(max(lo.z - o.eye.z, o.eye.z - hi.z), Float32(0))
             var k = o.pixel * max(sqrt(dx * dx + dy * dy + dz * dz), Float32(1e-6))
             if (r[0] + r[1]) / k <= Float32(0.05): continue
-            var t = _sampled_base_error(bd, pk[0], ss[0], ss[0] + ss[2], ss[1], ss[1] + ss[2])
+            var t = _sampled_base_error(bd, pk[0], ss.min.x, ss.max.x, ss.min.y, ss.max.y)
             ns += 1; rb += Float64(r[0] / max(t[0], Float32(1e-12))); rn += Float64(r[1] / max(t[1], Float32(1e-12)))
             worst = max(worst, (t[0] + t[1]) / k)
             if (t[0] + t[1]) / k > Float32(0.05):
@@ -1563,7 +1567,7 @@ def main() raises:
                         st_ptr[unsafe_offset=y] += h.steps
                         mx_ptr[unsafe_offset=y] = max(mx_ptr[unsafe_offset=y], h.steps)
                         if h.prim >= 0:
-                            var n = displaced_normal(d, h.prim, h.s, h.u, max(h.size, Float32(1.0 / 512.0)))   # heights at the footprint
+                            var n = displaced_normal(d, h.prim, Point2f(h.s, h.u), max(h.size, Float32(1.0 / 512.0)))   # heights at the footprint
                             if dot(n, dir) > Float32(0):
                                 n = -n
                             var sh = Float32(0.08) + Float32(0.75) * max(dot(n, light), Float32(0))
@@ -1731,7 +1735,7 @@ def main() raises:
                 var base = len(pts)
                 for j in range(n + 1):
                     for i in range(n + 1):
-                        pts.append(displaced_point(d, p, Float32(i) / Float32(n), Float32(j) / Float32(n)))
+                        pts.append(displaced_point(d, p, Point2f(Float32(i) / Float32(n), Float32(j) / Float32(n))))
                 for j in range(n):
                     for i in range(n):
                         var a = Int32(base + j * (n + 1) + i)

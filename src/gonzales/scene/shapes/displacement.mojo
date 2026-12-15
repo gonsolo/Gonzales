@@ -8,7 +8,7 @@ Texture coordinates are texel units, sample (i, j) at integer (i, j), the map re
 from std.math import sqrt, min, max, abs, floor, ceil
 from std.memory.alloc import unsafe_alloc
 from std.ffi import external_call
-from gonzales.core.geometry import Vec3f, cross, dot
+from gonzales.core.geometry import Vec3f, Point2f, Vec2f, Bounds2f, Interval, cross, dot
 
 comptime MARCH = 2   # a bound this many texels wide is intersected texel by texel
 comptime STACK = 32
@@ -34,12 +34,12 @@ struct Rmip(TrivialRegisterPassable):
         return self.h[unsafe_offset=((j % hh + hh) % hh) * w + (i % w + w) % w]
 
     @always_inline
-    def _entry(self, p: Int, q: Int, x: Int, y: Int) -> Tuple[Float32, Float32]:
+    def _entry(self, p: Int, q: Int, x: Int, y: Int) -> Interval:
         var k = 2 * (((q * Int(self.lx) + p) * Int(self.ry) + y) * Int(self.rx) + x)
-        return (self.tab[unsafe_offset=k], self.tab[unsafe_offset=k + 1])
+        return Interval(self.tab[unsafe_offset=k], self.tab[unsafe_offset=k + 1])
 
     @always_inline
-    def _blocks(self, i0: Int, i1: Int, j0: Int, j1: Int) -> Tuple[Float32, Float32]:
+    def _blocks(self, i0: Int, i1: Int, j0: Int, j1: Int) -> Interval:
         """Min-max over samples [i0, i1] x [j0, j1], inside the map."""
         var b = Int(self.b)
         var bx0 = i0 // b; var bx1 = i1 // b; var by0 = j0 // b; var by1 = j1 // b
@@ -47,10 +47,10 @@ struct Rmip(TrivialRegisterPassable):
         var xb = bx1 - (1 << p) + 1; var yb = by1 - (1 << q) + 1
         var e0 = self._entry(p, q, bx0, by0); var e1 = self._entry(p, q, xb, by0)
         var e2 = self._entry(p, q, bx0, yb); var e3 = self._entry(p, q, xb, yb)
-        return (min(min(e0[0], e1[0]), min(e2[0], e3[0])), max(max(e0[1], e1[1]), max(e2[1], e3[1])))
+        return Interval(min(min(e0.lo, e1.lo), min(e2.lo, e3.lo)), max(max(e0.hi, e1.hi), max(e2.hi, e3.hi)))
 
     @always_inline
-    def query(self, i0_in: Int, i1_in: Int, j0_in: Int, j1_in: Int) -> Tuple[Float32, Float32]:
+    def query(self, i0_in: Int, i1_in: Int, j0_in: Int, j1_in: Int) -> Interval:
         """Min-max of h over samples [i0, i1] x [j0, j1], any integers: the map repeats."""
         var w = Int(self.w); var hh = Int(self.hh)
         var i0 = i0_in; var i1 = i1_in; var j0 = j0_in; var j1 = j1_in
@@ -69,8 +69,8 @@ struct Rmip(TrivialRegisterPassable):
                 var c1 = min(j1, hh - 1) if ys == 0 else j1 - hh
                 if c1 < c0: continue
                 var e = self._blocks(a0, a1, c0, c1)
-                lo = min(lo, e[0]); hi = max(hi, e[1])
-        return (lo, hi)
+                lo = min(lo, e.lo); hi = max(hi, e.hi)
+        return Interval(lo, hi)
 
 
 @always_inline
@@ -171,8 +171,8 @@ struct DisplacedTri(TrivialRegisterPassable):
     var nhi: Float32
 
     @always_inline
-    def p(self, u: Float32, v: Float32) -> Vec3f:
-        return self.pc + self.pu * u + self.pv * v
+    def p(self, uv: Point2f) -> Vec3f:
+        return self.pc + self.pu * uv.x + self.pv * uv.y
 
     @always_inline
     def ok(self) -> Bool:
@@ -181,51 +181,63 @@ struct DisplacedTri(TrivialRegisterPassable):
         return d != Float32(0) and abs(d) < Float32(1e10)
 
     @always_inline
+    def vertex_uv[k: Int](self) -> Point2f:
+        """Vertex k's local texel coordinates."""
+        return Point2f(self.t[2 * k], self.t[2 * k + 1])
+
+    @always_inline
+    def uv_box(self) -> Bounds2f:
+        return Bounds2f.spanning(self.vertex_uv[0](), self.vertex_uv[1]()).including(self.vertex_uv[2]())
+
+    @always_inline
     def bounds(self) -> Tuple[Vec3f, Vec3f]:
         """The prism's AABB."""
         var lo = Vec3f(3.0e38); var hi = Vec3f(-3.0e38)
         for k in range(3):
-            var p = self.p(self.t[2 * k], self.t[2 * k + 1]); var n = self.n(self.t[2 * k], self.t[2 * k + 1])
+            var uv = Point2f(self.t[2 * k], self.t[2 * k + 1])
+            var p = self.p(uv); var n = self.n(uv)
             for s in range(2):
                 var q = p + n * (self.smin if s == 0 else self.smax)
                 lo = Vec3f(min(lo.x, q.x), min(lo.y, q.y), min(lo.z, q.z)); hi = Vec3f(max(hi.x, q.x), max(hi.y, q.y), max(hi.z, q.z))
         return (lo, hi)
 
     @always_inline
-    def n(self, u: Float32, v: Float32) -> Vec3f:
-        return self.nc + self.nu * u + self.nv * v
+    def n(self, uv: Point2f) -> Vec3f:
+        return self.nc + self.nu * uv.x + self.nv * uv.y
 
     @always_inline
-    def clamp_uv(self, uv: SIMD[DType.float32, 2]) -> SIMD[DType.float32, 2]:
+    def clamp_uv(self, uv: Point2f) -> Point2f:
         """Into the triangle's texel box, padded a texel: the ray's projection inside the prism never leaves it."""
-        var lo = SIMD[DType.float32, 2](min(min(self.t[0], self.t[2]), self.t[4]), min(min(self.t[1], self.t[3]), self.t[5])) - Float32(1)
-        var hi = SIMD[DType.float32, 2](max(max(self.t[0], self.t[2]), self.t[4]), max(max(self.t[1], self.t[3]), self.t[5])) + Float32(1)
+        var box = self.uv_box()
+        var lo = box.min - Vec2f(1); var hi = box.max + Vec2f(1)
         var r = uv
-        comptime for k in range(2):
-            if not (r[k] >= lo[k]): r[k] = lo[k]   # NaN too
-            if not (r[k] <= hi[k]): r[k] = hi[k]
+        if not (r.x >= lo.x): r.x = lo.x   # NaN too
+        if not (r.x <= hi.x): r.x = hi.x
+        if not (r.y >= lo.y): r.y = lo.y
+        if not (r.y <= hi.y): r.y = hi.y
         return r
 
     @always_inline
-    def bary(self, u: Float32, v: Float32) -> SIMD[DType.float32, 2]:
-        var du = u - self.t[0]; var dv = v - self.t[1]
-        return SIMD[DType.float32, 2](self.binv[0] * du + self.binv[1] * dv, self.binv[2] * du + self.binv[3] * dv)
+    def bary(self, uv: Point2f) -> Point2f:
+        var du = uv.x - self.t[0]; var dv = uv.y - self.t[1]
+        return Point2f(self.binv[0] * du + self.binv[1] * dv, self.binv[2] * du + self.binv[3] * dv)
 
     @always_inline
     def surface(self, rm: Rmip, i: Int, j: Int) -> Vec3f:
         """The displaced surface at sample (i, j), in absolute texel coordinates."""
         var u = Float32(i) - self.tc[0]; var v = Float32(j) - self.tc[1]
-        var n = self.n(u, v)
-        return self.p(u, v) + n * (rm.sample(i, j) / max(n.length(), Float32(1e-12)))
+        var n = self.n(Point2f(u, v))
+        return self.p(Point2f(u, v)) + n * (rm.sample(i, j) / max(n.length(), Float32(1e-12)))
 
 
 def displaced_tri(p0: Vec3f, p1: Vec3f, p2: Vec3f, n0: Vec3f, n1: Vec3f, n2: Vec3f,
-                  t0: SIMD[DType.float32, 2], t1: SIMD[DType.float32, 2], t2: SIMD[DType.float32, 2],
+                  t0: Point2f, t1: Point2f, t2: Point2f,
                   rm: Rmip) -> DisplacedTri:
     """A base triangle (unit vertex normals, texel coordinates t_i) and its bounding prism over the map."""
-    var tc = (t0 + t1 + t2) * Float32(1.0 / 3.0)
-    var a = t0 - tc; var b = t1 - tc; var c = t2 - tc
-    var du1 = b[0] - a[0]; var dv1 = b[1] - a[1]; var du2 = c[0] - a[0]; var dv2 = c[1] - a[1]
+    var tc = SIMD[DType.float32, 2](t0.x + t1.x + t2.x, t0.y + t1.y + t2.y) * Float32(1.0 / 3.0)
+    var mid = Point2f(tc[0], tc[1])
+    var a = t0 - mid; var b = t1 - mid; var c = t2 - mid
+    var du1 = b.x - a.x; var dv1 = b.y - a.y; var du2 = c.x - a.x; var dv2 = c.y - a.y
     var det = du1 * dv2 - du2 * dv1
     var inv = Float32(1) / det if det != Float32(0) else Float32(0)
     var binv = SIMD[DType.float32, 4](dv2 * inv, -du2 * inv, -dv1 * inv, du1 * inv)
@@ -236,12 +248,12 @@ def displaced_tri(p0: Vec3f, p1: Vec3f, p2: Vec3f, n0: Vec3f, n1: Vec3f, n2: Vec
     var pc = (p0 + p1 + p2) * Float32(1.0 / 3.0)
     var nc = (n0 + n1 + n2) * Float32(1.0 / 3.0)
     var nlo = _min_normal_length(n0, n1, n2)
-    var hb = rm.query(Int(floor(min(min(t0[0], t1[0]), t2[0]))), Int(ceil(max(max(t0[0], t1[0]), t2[0]))),
-                      Int(floor(min(min(t0[1], t1[1]), t2[1]))), Int(ceil(max(max(t0[1], t1[1]), t2[1]))))
-    var pad = (hb[1] - hb[0]) * Float32(0.01) + Float32(1e-6)   # micro-triangles bend off the field a little
-    var smin = min(hb[0] / nlo, hb[0]) - pad
-    var smax = max(hb[1] / nlo, hb[1]) + pad
-    return DisplacedTri(pc, pu, pv, nc, nu, nv, tc, SIMD[DType.float32, 8](a[0], a[1], b[0], b[1], c[0], c[1], 0, 0),
+    var box = Bounds2f.spanning(t0, t1).including(t2)
+    var hb = rm.query(Int(floor(box.min.x)), Int(ceil(box.max.x)), Int(floor(box.min.y)), Int(ceil(box.max.y)))
+    var pad = (hb.hi - hb.lo) * Float32(0.01) + Float32(1e-6)   # micro-triangles bend off the field a little
+    var smin = min(hb.lo / nlo, hb.lo) - pad
+    var smax = max(hb.hi / nlo, hb.hi) + pad
+    return DisplacedTri(pc, pu, pv, nc, nu, nv, tc, SIMD[DType.float32, 8](a.x, a.y, b.x, b.y, c.x, c.y, 0, 0),
                         binv, smin, smax, nlo, Float32(1))
 
 
@@ -310,7 +322,7 @@ def _patch_t(o: Vec3f, d: Vec3f, q00: Vec3f, q10: Vec3f, q11: Vec3f, q01: Vec3f)
 # ── Texture space: inversion and the projected ray ───────────────────────────
 
 @always_inline
-def invert(tri: DisplacedTri, x: Vec3f) -> SIMD[DType.float32, 2]:
+def invert(tri: DisplacedTri, x: Vec3f) -> Point2f:
     """The local (u, v) whose displacement line passes through x: (P - x) x N = 0, Gauss-Newton."""
     # start from x projected onto the base plane
     var n0 = cross(tri.pu, tri.pv)
@@ -320,15 +332,15 @@ def invert(tri: DisplacedTri, x: Vec3f) -> SIMD[DType.float32, 2]:
     var det0 = g00 * g11 - g01 * g01
     var u = (dot(r2, tri.pu) * g11 - dot(r2, tri.pv) * g01) / det0
     var v = (dot(r2, tri.pv) * g00 - dot(r2, tri.pu) * g01) / det0
-    return invert_from(tri, x, u, v)
+    return invert_from(tri, x, Point2f(u, v))
 
 
 @always_inline
-def invert_from(tri: DisplacedTri, x: Vec3f, u_in: Float32, v_in: Float32) -> SIMD[DType.float32, 2]:
+def invert_from(tri: DisplacedTri, x: Vec3f, uv: Point2f) -> Point2f:
     """invert, starting from a nearby (u, v)."""
-    var u = u_in; var v = v_in
+    var u = uv.x; var v = uv.y
     for _ in range(10):
-        var p = tri.p(u, v); var n = tri.n(u, v)
+        var p = tri.p(Point2f(u, v)); var n = tri.n(Point2f(u, v))
         var f = cross(p - x, n)
         var ju = cross(tri.pu, n) + cross(p - x, tri.nu)
         var jv = cross(tri.pv, n) + cross(p - x, tri.nv)
@@ -339,7 +351,7 @@ def invert_from(tri: DisplacedTri, x: Vec3f, u_in: Float32, v_in: Float32) -> SI
         var du = (b0 * a11 - b1 * a01) / det; var dv = (a00 * b1 - a01 * b0) / det
         u += du; v += dv
         if du * du + dv * dv < Float32(1e-10): break
-    return SIMD[DType.float32, 2](u, v)
+    return Point2f(u, v)
 
 
 @fieldwise_init
@@ -348,7 +360,8 @@ struct _Psi(TrivialRegisterPassable):
     var c: SIMD[DType.float32, 8]
 
     @always_inline
-    def at(self, u: Float32, v: Float32) -> Float32:
+    def at(self, uv: Point2f) -> Float32:
+        var u = uv.x; var v = uv.y
         return self.c[0] + self.c[1] * u + self.c[2] * v + self.c[3] * u * u + self.c[4] * u * v + self.c[5] * v * v
 
 
@@ -370,9 +383,9 @@ def _psi(tri: DisplacedTri, o: Vec3f, d: Vec3f) -> _Psi:
 
 
 @always_inline
-def _ray_t(tri: DisplacedTri, o: Vec3f, d: Vec3f, u: Float32, v: Float32) -> Float32:
+def _ray_t(tri: DisplacedTri, o: Vec3f, d: Vec3f, uv: Point2f) -> Float32:
     """The ray distance whose point lies on the displacement line at (u, v): o + t d = P + s N, least squares."""
-    var p = tri.p(u, v) - o; var n = tri.n(u, v)
+    var p = tri.p(uv) - o; var n = tri.n(uv)
     var dd = dot(d, d); var dn = dot(d, n); var nn = dot(n, n)
     var det = dd * nn - dn * dn
     if abs(det) < Float32(1e-20): return dot(p, d) / dd
@@ -417,8 +430,7 @@ struct DisplacedHit(TrivialRegisterPassable):
     var b1: Float32    # base barycentrics
     var b2: Float32
     var ng: Vec3f      # the micro-triangle's normal (unnormalized)
-    var u: Float32     # local texel coordinates of the hit
-    var v: Float32
+    var uv: Point2f    # local texel coordinates of the hit
 
 
 @always_inline
@@ -438,10 +450,10 @@ def _interval_mul(a0: Float32, a1: Float32, b0: Float32, b1: Float32) -> SIMD[DT
 
 
 @always_inline
-def _surface_box(tri: DisplacedTri, rm: Rmip, u0: Float32, u1: Float32, v0: Float32, v1: Float32) -> Tuple[Vec3f, Vec3f]:
+def _surface_box(tri: DisplacedTri, rm: Rmip, r: Bounds2f) -> Tuple[Vec3f, Vec3f]:
     """An AABB of the displaced surface over the local rectangle (affine arithmetic, h from the RMIP)."""
-    var hb = rm.query(Int(floor(u0 + tri.tc[0])), Int(ceil(u1 + tri.tc[0])), Int(floor(v0 + tri.tc[1])), Int(ceil(v1 + tri.tc[1])))
-    var s0 = min(hb[0] / tri.nlo, hb[0] / tri.nhi); var s1 = max(hb[1] / tri.nlo, hb[1] / tri.nhi)
+    var hb = rm.query(Int(floor(r.min.x + tri.tc[0])), Int(ceil(r.max.x + tri.tc[0])), Int(floor(r.min.y + tri.tc[1])), Int(ceil(r.max.y + tri.tc[1])))
+    var s0 = min(hb.lo / tri.nlo, hb.lo / tri.nhi); var s1 = max(hb.hi / tri.nlo, hb.hi / tri.nhi)
     var lo = SIMD[DType.float32, 4](0); var hi = SIMD[DType.float32, 4](0)
     var pc = tri.pc; var pu = tri.pu; var pv = tri.pv; var nc = tri.nc; var nu = tri.nu; var nv = tri.nv
     comptime for k in range(3):
@@ -451,8 +463,8 @@ def _surface_box(tri: DisplacedTri, rm: Rmip, u0: Float32, u1: Float32, v0: Floa
         var nck = nc.x if k == 0 else (nc.y if k == 1 else nc.z)
         var nuk = nu.x if k == 0 else (nu.y if k == 1 else nu.z)
         var nvk = nv.x if k == 0 else (nv.y if k == 1 else nv.z)
-        var a = _interval_mul(puk, puk, u0, u1); var b = _interval_mul(pvk, pvk, v0, v1)
-        var c = _interval_mul(nuk, nuk, u0, u1); var e = _interval_mul(nvk, nvk, v0, v1)
+        var a = _interval_mul(puk, puk, r.min.x, r.max.x); var b = _interval_mul(pvk, pvk, r.min.y, r.max.y)
+        var c = _interval_mul(nuk, nuk, r.min.x, r.max.x); var e = _interval_mul(nvk, nvk, r.min.y, r.max.y)
         var n0 = nck + c[0] + e[0]; var n1 = nck + c[1] + e[1]
         var sn = _interval_mul(s0, s1, n0, n1)
         lo[k] = pck + a[0] + b[0] + sn[0]; hi[k] = pck + a[1] + b[1] + sn[1]
@@ -461,12 +473,12 @@ def _surface_box(tri: DisplacedTri, rm: Rmip, u0: Float32, u1: Float32, v0: Floa
 
 
 @always_inline
-def _march(tri: DisplacedTri, rm: Rmip, o: Vec3f, d: Vec3f, u0: Float32, u1: Float32, v0: Float32, v1: Float32,
+def _march(tri: DisplacedTri, rm: Rmip, o: Vec3f, d: Vec3f, r: Bounds2f,
            tmin: Float32, mut best: DisplacedHit):
     """Intersect the micro-triangles of the texel cells under a local rectangle; keep hits inside the base triangle."""
-    var lo = tri.clamp_uv(SIMD[DType.float32, 2](u0, v0)); var hi = tri.clamp_uv(SIMD[DType.float32, 2](u1, v1))
-    var i0 = Int(floor(lo[0] + tri.tc[0])); var i1 = Int(floor(hi[0] + tri.tc[0]))
-    var j0 = Int(floor(lo[1] + tri.tc[1])); var j1 = Int(floor(hi[1] + tri.tc[1]))
+    var lo = tri.clamp_uv(r.min); var hi = tri.clamp_uv(r.max)
+    var i0 = Int(floor(lo.x + tri.tc[0])); var i1 = Int(floor(hi.x + tri.tc[0]))
+    var j0 = Int(floor(lo.y + tri.tc[1])); var j1 = Int(floor(hi.y + tri.tc[1]))
     for j in range(j0, j1 + 1):
         for i in range(i0, i1 + 1):
             var s00 = tri.surface(rm, i, j); var s10 = tri.surface(rm, i + 1, j)
@@ -487,11 +499,11 @@ def _march(tri: DisplacedTri, rm: Rmip, o: Vec3f, d: Vec3f, u0: Float32, u1: Flo
                 # the triangle owns the points whose displacement line starts in it, as its prism does
                 var hu = Float32(i) + (a + bb if k == 0 else a) - tri.tc[0]
                 var hv = Float32(j) + (a if k == 0 else a + bb) - tri.tc[1]
-                var uv = invert_from(tri, o + d * t, hu, hv)
-                var bc = tri.bary(uv[0], uv[1])
+                var uv = invert_from(tri, o + d * t, Point2f(hu, hv))
+                var bc = tri.bary(uv)
                 comptime EPS = Float32(1e-4)
-                if bc[0] < -EPS or bc[1] < -EPS or bc[0] + bc[1] > Float32(1) + EPS: continue
-                best = DisplacedHit(True, t, bc[0], bc[1], cross(e1, e2), uv[0], uv[1])
+                if bc.x < -EPS or bc.y < -EPS or bc.x + bc.y > Float32(1) + EPS: continue
+                best = DisplacedHit(True, t, bc.x, bc.y, cross(e1, e2), uv)
 
 
 @always_inline
@@ -499,14 +511,15 @@ def intersect_displaced(tri: DisplacedTri, rm: Rmip, o: Vec3f, d: Vec3f, tmax: F
     """The nearest hit of the displaced triangle in (tmin, tmax): RMIP's traversal (its Algorithm 1).
     Its lists live in scalar arrays read through pointers, as the BVH stacks do: a runtime index into a SIMD value
     or an array of structs miscompiles on the Intel GPU (wrong prism distances, then faults)."""
-    var best = DisplacedHit(False, tmax, 0, 0, Vec3f(0), 0, 0)
+    var best = DisplacedHit(False, tmax, 0, 0, Vec3f(0), Point2f(0))
     # the prism: two triangles and three bilinear patches, every crossing in front of the origin
-    var lo0 = tri.p(tri.t[0], tri.t[1]) + tri.n(tri.t[0], tri.t[1]) * tri.smin
-    var lo1 = tri.p(tri.t[2], tri.t[3]) + tri.n(tri.t[2], tri.t[3]) * tri.smin
-    var lo2 = tri.p(tri.t[4], tri.t[5]) + tri.n(tri.t[4], tri.t[5]) * tri.smin
-    var hi0 = tri.p(tri.t[0], tri.t[1]) + tri.n(tri.t[0], tri.t[1]) * tri.smax
-    var hi1 = tri.p(tri.t[2], tri.t[3]) + tri.n(tri.t[2], tri.t[3]) * tri.smax
-    var hi2 = tri.p(tri.t[4], tri.t[5]) + tri.n(tri.t[4], tri.t[5]) * tri.smax
+    var uv0 = tri.vertex_uv[0](); var uv1 = tri.vertex_uv[1](); var uv2 = tri.vertex_uv[2]()
+    var lo0 = tri.p(uv0) + tri.n(uv0) * tri.smin
+    var lo1 = tri.p(uv1) + tri.n(uv1) * tri.smin
+    var lo2 = tri.p(uv2) + tri.n(uv2) * tri.smin
+    var hi0 = tri.p(uv0) + tri.n(uv0) * tri.smax
+    var hi1 = tri.p(uv1) + tri.n(uv1) * tri.smax
+    var hi2 = tri.p(uv2) + tri.n(uv2) * tri.smax
     var c01 = _patch_t(o, d, lo0, lo1, hi1, hi0); var c12 = _patch_t(o, d, lo1, lo2, hi2, hi1); var c20 = _patch_t(o, d, lo2, lo0, hi0, hi2)
     var cand = SIMD[DType.float32, 8](_tri_t(o, d, lo0, lo1, lo2), _tri_t(o, d, hi0, hi1, hi2), c01[0], c01[1], c12[0], c12[1], c20[0], c20[1])
     var tsa = Array[Float32, 8](fill=Float32(3.0e38)); var ts = tsa.unsafe_ptr()
@@ -550,10 +563,10 @@ def intersect_displaced(tri: DisplacedTri, rm: Rmip, o: Vec3f, d: Vec3f, tmax: F
                 var ru = -gv; var rv = gu
                 var a = ps.c[3] * ru * ru + ps.c[4] * ru * rv + ps.c[5] * rv * rv
                 var b = ps.c[1] * ru + ps.c[2] * rv + Float32(2) * ps.c[3] * qu * ru + ps.c[4] * (qu * rv + qv * ru) + Float32(2) * ps.c[5] * qv * rv
-                var r = _quad_roots(a, b, ps.at(qu, qv))
+                var r = _quad_roots(a, b, ps.at(Point2f(qu, qv)))
                 comptime for m in range(2):
                     if r[m] != Float32(3.0e38):
-                        var t = _ray_t(tri, o, d, qu + r[m] * ru, qv + r[m] * rv)
+                        var t = _ray_t(tri, o, d, Point2f(qu + r[m] * ru, qv + r[m] * rv))
                         if t > ta and t < tb and nc < 4:
                             cut[unsafe_offset=nc] = t; nc += 1
         for i in range(1, nc):
@@ -564,64 +577,62 @@ def intersect_displaced(tri: DisplacedTri, rm: Rmip, o: Vec3f, d: Vec3f, tmax: F
         for m in range(nc + 2):
             var t = ta if m == 0 else (tb if m == nc + 1 else cut[unsafe_offset=m - 1])
             var uv = tri.clamp_uv(invert(tri, o + d * t))
-            pt[unsafe_offset=3 * m] = uv[0]; pt[unsafe_offset=3 * m + 1] = uv[1]; pt[unsafe_offset=3 * m + 2] = t
+            pt[unsafe_offset=3 * m] = uv.x; pt[unsafe_offset=3 * m + 1] = uv.y; pt[unsafe_offset=3 * m + 2] = t
         var m = nc
         while m >= 0 and sp < STACK:
             for c in range(6): st[unsafe_offset=6 * sp + c] = pt[unsafe_offset=3 * m + c]
             sp += 1; m -= 1
     while sp > 0:
         sp -= 1
-        var au = st[unsafe_offset=6 * sp]; var av = st[unsafe_offset=6 * sp + 1]; var at = st[unsafe_offset=6 * sp + 2]
-        var bu = st[unsafe_offset=6 * sp + 3]; var bv = st[unsafe_offset=6 * sp + 4]; var bt = st[unsafe_offset=6 * sp + 5]
+        var a = Point2f(st[unsafe_offset=6 * sp], st[unsafe_offset=6 * sp + 1]); var at = st[unsafe_offset=6 * sp + 2]
+        var b = Point2f(st[unsafe_offset=6 * sp + 3], st[unsafe_offset=6 * sp + 4]); var bt = st[unsafe_offset=6 * sp + 5]
         if at >= best.t: continue
-        var u0 = min(au, bu); var u1 = max(au, bu)
-        var v0 = min(av, bv); var v1 = max(av, bv)
-        if u1 - u0 <= Float32(MARCH) and v1 - v0 <= Float32(MARCH):
-            _march(tri, rm, o, d, u0, u1, v0, v1, tmin, best)
+        var r = Bounds2f.spanning(a, b)
+        var size = r.size()
+        if size.x <= Float32(MARCH) and size.y <= Float32(MARCH):
+            _march(tri, rm, o, d, r, tmin, best)
             if best.hit and best.t <= bt:   # front to back: nothing later is nearer
                 return best
             continue
-        var box = _surface_box(tri, rm, u0, u1, v0, v1)
+        var box = _surface_box(tri, rm, r)
         if not _box_hit(o, inv_d, box[0], box[1], at, min(bt, best.t)):
             continue
         # split the longer side in the middle where the projected ray crosses it
-        var along_u = (u1 - u0) >= (v1 - v0)
-        var x = (u0 + u1) * Float32(0.5) if along_u else (v0 + v1) * Float32(0.5)
-        var y = _cross_line(ps, along_u, x, v0 if along_u else u0, v1 if along_u else u1)
-        var mu: Float32; var mv: Float32; var tm: Float32
+        var along_u = size.x >= size.y
+        var x = r.center().x if along_u else r.center().y
+        var y = _cross_line(ps, along_u, x, r.min.y if along_u else r.min.x, r.max.y if along_u else r.max.x)
+        var m: Point2f; var tm: Float32
         if y == Float32(3.0e38):   # numerically missed: split the distance instead
             tm = (at + bt) * Float32(0.5)
-            var uv = tri.clamp_uv(invert(tri, o + d * tm))
-            mu = uv[0]; mv = uv[1]
+            m = tri.clamp_uv(invert(tri, o + d * tm))
         else:
-            mu = x if along_u else y; mv = y if along_u else x
-            tm = _ray_t(tri, o, d, mu, mv)
+            m = Point2f(x if along_u else y, y if along_u else x)
+            tm = _ray_t(tri, o, d, m)
             if not (tm >= at and tm <= bt): tm = (at + bt) * Float32(0.5)   # NaN or off the piece
         # a halving shrinks (du + dv) by a quarter; a split that does not (failed inversion) would recurse 2^STACK times
-        var lim = Float32(0.9) * ((u1 - u0) + (v1 - v0))
-        if not (abs(mu - au) + abs(mv - av) <= lim and abs(bu - mu) + abs(bv - mv) <= lim):
-            _march(tri, rm, o, d, u0, u1, v0, v1, tmin, best)
+        var lim = Float32(0.9) * (size.x + size.y)
+        if not (abs(m.x - a.x) + abs(m.y - a.y) <= lim and abs(b.x - m.x) + abs(b.y - m.y) <= lim):
+            _march(tri, rm, o, d, r, tmin, best)
             if best.hit and best.t <= bt:
                 return best
             continue
         if sp + 2 <= STACK:   # the back half below, the front half on top
-            st[unsafe_offset=6 * sp] = mu; st[unsafe_offset=6 * sp + 1] = mv; st[unsafe_offset=6 * sp + 2] = tm
-            st[unsafe_offset=6 * sp + 3] = bu; st[unsafe_offset=6 * sp + 4] = bv; st[unsafe_offset=6 * sp + 5] = bt
-            st[unsafe_offset=6 * sp + 6] = au; st[unsafe_offset=6 * sp + 7] = av; st[unsafe_offset=6 * sp + 8] = at
-            st[unsafe_offset=6 * sp + 9] = mu; st[unsafe_offset=6 * sp + 10] = mv; st[unsafe_offset=6 * sp + 11] = tm
+            st[unsafe_offset=6 * sp] = m.x; st[unsafe_offset=6 * sp + 1] = m.y; st[unsafe_offset=6 * sp + 2] = tm
+            st[unsafe_offset=6 * sp + 3] = b.x; st[unsafe_offset=6 * sp + 4] = b.y; st[unsafe_offset=6 * sp + 5] = bt
+            st[unsafe_offset=6 * sp + 6] = a.x; st[unsafe_offset=6 * sp + 7] = a.y; st[unsafe_offset=6 * sp + 8] = at
+            st[unsafe_offset=6 * sp + 9] = m.x; st[unsafe_offset=6 * sp + 10] = m.y; st[unsafe_offset=6 * sp + 11] = tm
             sp += 2
         else:
-            _march(tri, rm, o, d, u0, u1, v0, v1, tmin, best)
+            _march(tri, rm, o, d, r, tmin, best)
     return best
 
 
 @always_inline
 def intersect_displaced_brute(tri: DisplacedTri, rm: Rmip, o: Vec3f, d: Vec3f, tmax: Float32, tmin: Float32 = 0) -> DisplacedHit:
     """The same micro-triangles, all of them: the reference the traversal must reproduce."""
-    var best = DisplacedHit(False, tmax, 0, 0, Vec3f(0), 0, 0)
-    var u0 = min(min(tri.t[0], tri.t[2]), tri.t[4]); var u1 = max(max(tri.t[0], tri.t[2]), tri.t[4])
-    var v0 = min(min(tri.t[1], tri.t[3]), tri.t[5]); var v1 = max(max(tri.t[1], tri.t[3]), tri.t[5])
-    _march(tri, rm, o, d, u0 - Float32(1), u1, v0 - Float32(1), v1, tmin, best)
+    var best = DisplacedHit(False, tmax, 0, 0, Vec3f(0), Point2f(0))
+    var box = tri.uv_box()
+    _march(tri, rm, o, d, Bounds2f(box.min - Vec2f(1), box.max), tmin, best)
     return best
 
 
@@ -630,14 +641,14 @@ def _corner_normal(tri: DisplacedTri, rm: Rmip, i: Int, j: Int) -> Vec3f:
     var su = tri.surface(rm, i + 1, j) - tri.surface(rm, i - 1, j)
     var sv = tri.surface(rm, i, j + 1) - tri.surface(rm, i, j - 1)
     var n = cross(su, sv)
-    return n if dot(n, tri.n(Float32(i) - tri.tc[0], Float32(j) - tri.tc[1])) >= Float32(0) else -n
+    return n if dot(n, tri.n(Point2f(Float32(i) - tri.tc[0], Float32(j) - tri.tc[1]))) >= Float32(0) else -n
 
 
 @always_inline
-def displaced_normal(tri: DisplacedTri, rm: Rmip, u: Float32, v: Float32) -> Vec3f:
+def displaced_normal(tri: DisplacedTri, rm: Rmip, uv: Point2f) -> Vec3f:
     """The smooth shading normal at local (u, v): central-difference normals at the texel's corners, interpolated,
     as pbrt recomputes vertex normals after displacing; unit, on the side of N."""
-    var x = u + tri.tc[0]; var y = v + tri.tc[1]
+    var x = uv.x + tri.tc[0]; var y = uv.y + tri.tc[1]
     var i = Int(floor(x)); var j = Int(floor(y))
     var fx = x - Float32(i); var fy = y - Float32(j)
     var n = _corner_normal(tri, rm, i, j).normalize() * ((Float32(1) - fx) * (Float32(1) - fy)) \
@@ -655,11 +666,11 @@ def displaced_hit_normal(disp: Pointer[DisplacedMesh, MutUntrackedOrigin], base_
     var tri = dm.tris[unsafe_offset=base_vidx // 3]
     if not tri.ok():
         return Vec3f(0)
-    var u = tri.t[0] + b1 * (tri.t[2] - tri.t[0]) + b2 * (tri.t[4] - tri.t[0])
-    var v = tri.t[1] + b1 * (tri.t[3] - tri.t[1]) + b2 * (tri.t[5] - tri.t[1])
-    var ns = displaced_normal(tri, dm.rm, u, v)
-    var p0 = tri.p(tri.t[0], tri.t[1])
-    var w = cross(tri.p(tri.t[2], tri.t[3]) - p0, tri.p(tri.t[4], tri.t[5]) - p0)
+    var uv = Point2f(tri.t[0] + b1 * (tri.t[2] - tri.t[0]) + b2 * (tri.t[4] - tri.t[0]),
+                     tri.t[1] + b1 * (tri.t[3] - tri.t[1]) + b2 * (tri.t[5] - tri.t[1]))
+    var ns = displaced_normal(tri, dm.rm, uv)
+    var p0 = tri.p(tri.vertex_uv[0]())
+    var w = cross(tri.p(tri.vertex_uv[1]()) - p0, tri.p(tri.vertex_uv[2]()) - p0)
     return ns if dot(ns, w) >= Float32(0) else -ns
 
 

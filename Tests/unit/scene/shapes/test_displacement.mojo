@@ -2,12 +2,12 @@
 from std.math import abs, sin, cos, min, max
 from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, TestSuite
-from gonzales.core.geometry import Vec3f
+from gonzales.core.geometry import Vec3f, Point2f
 from gonzales.core.rng import PCG32
 from gonzales.scene.shapes.displacement import (Rmip, rmip_build, displaced_tri, intersect_displaced,
     intersect_displaced_brute, displaced_normal)
 
-comptime F2 = SIMD[DType.float32, 2]
+comptime F2 = Point2f
 
 
 def _map(w: Int, hh: Int, mut rng: PCG32) -> Pointer[Float32, MutUntrackedOrigin]:
@@ -33,7 +33,7 @@ def test_rmip_query_matches_brute_force() raises:
             for i in range(i0, i1 + 1):
                 var v = rm.sample(i, j); lo = min(lo, v); hi = max(hi, v)
         var q = rm.query(i0, i1, j0, j1)
-        if q[0] > lo or q[1] < hi: bad += 1   # blocks may loosen, never cut
+        if q.lo > lo or q.hi < hi: bad += 1   # blocks may loosen, never cut
     assert_true(bad == 0)
     h.unsafe_free(); rm.tab.unsafe_free()
 
@@ -88,7 +88,7 @@ def test_normal_of_a_ramp() raises:
     var rm = rmip_build(h, w, hh)
     var up = Vec3f(0, 0, 1)
     var tri = displaced_tri(Vec3f(0, 0, 0), Vec3f(8, 0, 0), Vec3f(0, 8, 0), up, up, up, F2(2, 2), F2(10, 2), F2(2, 10), rm)
-    var n = displaced_normal(tri, rm, Float32(0.3), Float32(-0.2))
+    var n = displaced_normal(tri, rm, Point2f(0.3, -0.2))
     var e = Vec3f(-0.1, 0, 1).normalize()
     assert_true(abs(n.x - e.x) < 1e-4 and abs(n.y - e.y) < 1e-4 and abs(n.z - e.z) < 1e-4)
     h.unsafe_free(); rm.tab.unsafe_free()

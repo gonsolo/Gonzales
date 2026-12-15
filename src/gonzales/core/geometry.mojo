@@ -346,6 +346,62 @@ struct Bounds3f(TrivialRegisterPassable):
     var min: Point3f
     var max: Point3f
 
+@fieldwise_init
+struct Interval(TrivialRegisterPassable):
+    """A scalar range [lo, hi]."""
+    var lo: Float32
+    var hi: Float32
+
+@fieldwise_init
+struct Bounds2f(TrivialRegisterPassable):
+    """An axis-aligned rectangle in parameter (UV) space."""
+    var min: Point2f
+    var max: Point2f
+
+    @staticmethod
+    @always_inline
+    def spanning(a: Point2f, b: Point2f) -> Bounds2f:
+        return Bounds2f(Point2f(min(a.x, b.x), min(a.y, b.y)), Point2f(max(a.x, b.x), max(a.y, b.y)))
+
+    @always_inline
+    def size(self) -> Vec2f:
+        return self.max - self.min
+
+    @always_inline
+    def center(self) -> Point2f:
+        return Point2f((self.min.x + self.max.x) * Float32(0.5), (self.min.y + self.max.y) * Float32(0.5))
+
+    @always_inline
+    def longest_side(self) -> Float32:
+        var s = self.size()
+        return max(s.x, s.y)
+
+    @always_inline
+    def including(self, p: Point2f) -> Bounds2f:
+        return Bounds2f(Point2f(min(self.min.x, p.x), min(self.min.y, p.y)), Point2f(max(self.max.x, p.x), max(self.max.y, p.y)))
+
+    @always_inline
+    def halves(self, along_x: Bool) -> Tuple[Bounds2f, Bounds2f]:
+        """Split in the middle of one side: (lower, upper)."""
+        var s = self.size()
+        var mx = self.min.x + s.x * Float32(0.5) if along_x else self.min.x
+        var my = self.min.y if along_x else self.min.y + s.y * Float32(0.5)
+        return (Bounds2f(self.min, Point2f(mx if along_x else self.max.x, self.max.y if along_x else my)),
+                Bounds2f(Point2f(mx, my), self.max))
+
+    @always_inline
+    def intersect(self, o: Bounds2f) -> Bounds2f:
+        return Bounds2f(Point2f(max(self.min.x, o.min.x), max(self.min.y, o.min.y)),
+                        Point2f(min(self.max.x, o.max.x), min(self.max.y, o.max.y)))
+
+    @always_inline
+    def is_empty(self) -> Bool:
+        return self.max.x < self.min.x or self.max.y < self.min.y
+
+    @always_inline
+    def contains(self, p: Point2f) -> Bool:
+        return p.x >= self.min.x and p.x <= self.max.x and p.y >= self.min.y and p.y <= self.max.y
+
 # ── Color / Spectrum ───────────────────────────────────────────────────────────
 # RGB is used where a quantity genuinely HAS three authored channels: a
 # light's emission/intensity/scale, a medium's sigma_a/sigma_s, the denoiser's
