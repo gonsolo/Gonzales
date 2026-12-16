@@ -426,20 +426,26 @@ def xert_closest(sc: XeScene, ox: Float32, oy: Float32, oz: Float32, dx: Float32
     return xert_trace(sc.accel.unsafe_origin_cast[MutAnyOrigin](), XeRayDesc(ox, oy, oz, dx, dy, dz, tmin, tmax, 0xFF, 0), sc.cv)
 
 
+# A table the scene does not have is 0, which a Pointer cannot hold; the kernels test _is_real_ptr.
+def _xe_ptr[T: AnyType](addr: UInt64) -> Pointer[T, MutUntrackedOrigin]:
+    if addr == 0:
+        return Pointer[T, MutUntrackedOrigin].unsafe_dangling()
+    return Pointer[T, MutUntrackedOrigin](unsafe_from_address=Int(addr))
+
 def xert_scene() -> XeScene:
     return XeScene(
-        Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(external_call["xert_scene_accel", UInt64]())),
+        _xe_ptr[UInt8](external_call["xert_scene_accel", UInt64]()),
         external_call["xert_scene_n_meshes", Int64](), external_call["xert_scene_ord_inst", Int64](),
-        Pointer[Int32, MutUntrackedOrigin](unsafe_from_address=Int(external_call["xert_scene_ord_mesh", UInt64]())),
-        XeProcs(Pointer[Curve, MutUntrackedOrigin](unsafe_from_address=Int(xert_proc_table(0))),
-                 Pointer[PrimId, MutUntrackedOrigin](unsafe_from_address=Int(xert_proc_table(1))),
-                 Pointer[Int32, MutUntrackedOrigin](unsafe_from_address=Int(xert_proc_table(2))),
-                 Pointer[Int32, MutUntrackedOrigin](unsafe_from_address=Int(xert_proc_table(3))),
-                 Pointer[Material, MutUntrackedOrigin](unsafe_from_address=Int(xert_proc_table(4))),
-                 Pointer[Int32, MutUntrackedOrigin](unsafe_from_address=Int(xert_proc_table(5))), Int32(Int(xert_proc_table(6))),
-                 Pointer[TriangleMesh, MutUntrackedOrigin](unsafe_from_address=Int(xert_proc_table(7))), Int32(Int(xert_proc_table(8))),
-                 Pointer[Int32, MutUntrackedOrigin](unsafe_from_address=Int(xert_proc_table(9)))),
-        Pointer[UInt32, MutUntrackedOrigin](unsafe_from_address=Int(external_call["xert_heat", UInt64]())), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Int32(0))
+        _xe_ptr[Int32](external_call["xert_scene_ord_mesh", UInt64]()),
+        XeProcs(_xe_ptr[Curve](xert_proc_table(0)),
+                 _xe_ptr[PrimId](xert_proc_table(1)),
+                 _xe_ptr[Int32](xert_proc_table(2)),
+                 _xe_ptr[Int32](xert_proc_table(3)),
+                 _xe_ptr[Material](xert_proc_table(4)),
+                 _xe_ptr[Int32](xert_proc_table(5)), Int32(Int(xert_proc_table(6))),
+                 _xe_ptr[TriangleMesh](xert_proc_table(7)), Int32(Int(xert_proc_table(8))),
+                 _xe_ptr[Int32](xert_proc_table(9))),
+        _xe_ptr[UInt32](external_call["xert_heat", UInt64]()), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Int32(0))
 
 # One ray r (interop layout) traced into its 8 result words.
 @always_inline
@@ -448,7 +454,7 @@ def xert_trace_interop_one(sc: XeScene, r: SIMD[DType.float32, 8], flags: UInt32
     var o = SIMD[DType.uint32, 8](0)
     if hit.prim < 0:
         return o
-    if Int(sc.heat) != 0:
+    if _is_real_ptr(sc.heat):
         _ = Atomic.fetch_add(sc.heat.unsafe_offset(Int(hit.slot)), UInt32(1))
     var ordinary = sc.ord_inst >= 0 and Int(hit.inst) >= Int(sc.ord_inst)
     o[0] = bitcast[DType.uint32](hit.t)
@@ -472,18 +478,18 @@ def xert_trace_interop_one(sc: XeScene, r: SIMD[DType.float32, 8], flags: UInt32
 # Enqueues the trace of m rays (device addresses, interop layout) against the active scene; any_hit for shadow rays.
 def xert_trace_interop(ctx: DeviceContext, rays: Int, results: Int, m: Int, any_hit: Bool) raises:
     ctx.enqueue_function[xert_trace_interop_gpu](
-        MutPointer[UInt8, MutAnyOrigin](unsafe_from_address=Int(external_call["xert_scene_accel", UInt64]())),
+        _xe_ptr[UInt8](external_call["xert_scene_accel", UInt64]()).unsafe_origin_cast[MutAnyOrigin](),
         MutPointer[Float32, MutAnyOrigin](unsafe_from_address=rays), MutPointer[UInt32, MutAnyOrigin](unsafe_from_address=results),
         Int64(m), XERT_ANY_HIT if any_hit else UInt32(0), external_call["xert_scene_n_meshes", Int64](),
         external_call["xert_scene_ord_inst", Int64](),
-        MutPointer[Int32, MutAnyOrigin](unsafe_from_address=Int(external_call["xert_scene_ord_mesh", UInt64]())),
-        Pointer[Curve, MutUntrackedOrigin](unsafe_from_address=Int(xert_proc_table(0))),
-        Pointer[PrimId, MutUntrackedOrigin](unsafe_from_address=Int(xert_proc_table(1))),
-        Pointer[Int32, MutUntrackedOrigin](unsafe_from_address=Int(xert_proc_table(2))),
-        Pointer[Int32, MutUntrackedOrigin](unsafe_from_address=Int(xert_proc_table(3))),
-        Pointer[Material, MutUntrackedOrigin](unsafe_from_address=Int(xert_proc_table(4))),
-        Pointer[Int32, MutUntrackedOrigin](unsafe_from_address=Int(xert_proc_table(5))), Int32(Int(xert_proc_table(6))),
-        Pointer[TriangleMesh, MutUntrackedOrigin](unsafe_from_address=Int(xert_proc_table(7))), Int32(Int(xert_proc_table(8))),
-        MutPointer[UInt32, MutAnyOrigin](unsafe_from_address=Int(external_call["xert_heat", UInt64]())),
-        Pointer[Int32, MutUntrackedOrigin](unsafe_from_address=Int(xert_proc_table(9))),
+        _xe_ptr[Int32](external_call["xert_scene_ord_mesh", UInt64]()).unsafe_origin_cast[MutAnyOrigin](),
+        _xe_ptr[Curve](xert_proc_table(0)),
+        _xe_ptr[PrimId](xert_proc_table(1)),
+        _xe_ptr[Int32](xert_proc_table(2)),
+        _xe_ptr[Int32](xert_proc_table(3)),
+        _xe_ptr[Material](xert_proc_table(4)),
+        _xe_ptr[Int32](xert_proc_table(5)), Int32(Int(xert_proc_table(6))),
+        _xe_ptr[TriangleMesh](xert_proc_table(7)), Int32(Int(xert_proc_table(8))),
+        _xe_ptr[UInt32](external_call["xert_heat", UInt64]()).unsafe_origin_cast[MutAnyOrigin](),
+        _xe_ptr[Int32](xert_proc_table(9)),
         grid_dim=ceildiv(m, 256), block_dim=256)
