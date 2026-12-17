@@ -4,7 +4,7 @@ from max.gpu.host import DeviceContext
 from gonzales.core.geometry import Vec3f, _is_real_ptr
 from gonzales.scene.accel.bvh import SceneView, trace_moving
 from gonzales.scene.shapes.primitives import PrimKind
-from max.gpu.host._nvidia_cuda import CUDA
+from max.gpu.host import CUDA
 from gonzales.scene.accel.rtcore import rtcore_active, rtcore_alpha_enabled, rtcore_shadow_enabled, rtcore_trace, rtcore_trace_interop
 from gonzales.scene.accel.xert import xert_active, xert_alpha, xert_proc_table, xert_shadow_slots, xert_trace_interop
 

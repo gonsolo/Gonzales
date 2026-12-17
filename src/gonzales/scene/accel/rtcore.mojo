@@ -1,5 +1,5 @@
 from std.ffi import external_call
-from max.gpu.host._nvidia_cuda import CUstream
+from max.gpu.host import CUstream
 
 # Hardware ray tracing from a plain CUDA kernel -- Mojo-side FFI wrapper for src/rtcore/rtcore.cpp. See rtcore.h and
 # docs/rtcore/NOTES.md: the kernel is the NVIDIA driver's compiled ray-query code (built into build/rt_trace.cubin by

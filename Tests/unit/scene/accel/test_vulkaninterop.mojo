@@ -1,6 +1,6 @@
 from std.sys import has_accelerator
 from max.gpu.host import DeviceContext, DeviceBuffer
-from max.gpu.host._nvidia_cuda import CUDA
+from max.gpu.host import CUDA
 from std.testing import assert_true, TestSuite
 from gonzales.scene.accel.vulkaninterop import (
     vulkaninterop_create, vulkaninterop_get_cuda_ptr,

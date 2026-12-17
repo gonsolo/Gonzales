@@ -13,7 +13,7 @@ from gonzales.gpu.pt.wavefront import (
 )
 from gonzales.scene.accel.hw_rt import RayTimes, hw_motion_pass, hw_alpha, hw_rt_active, hw_trace_interop
 from gonzales.scene.accel.vulkaninterop import VulkanInteropRtSceneHandle, vulkaninterop_rt_trace
-from max.gpu.host._nvidia_cuda import CUDA
+from max.gpu.host import CUDA
 from gonzales.integrators.vcm.camera import VCMCameraPathState
 from gonzales.integrators.vcm.light import VCMLightPathState
 

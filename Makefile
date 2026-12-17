@@ -400,15 +400,13 @@ GPU_ONLY_TEST_SRCS := Tests/unit/gpu/test_gpu.mojo \
                       Tests/unit/scene/accel/test_rtcore.mojo \
                       Tests/unit/scene/accel/test_xert.mojo
 # Intel Arc (xe driver, no NVIDIA driver): the released Mojo has no Intel target, so tests build with
-# the source-built HAL Mojo, from a copy of src/ that imports _nvidia_cuda from its new place.
+# the source-built HAL Mojo, from a copy of src/ (older HAL toolchains keep CUDA in _legacy).
 HAL_ROOT ?= /mnt/storage/gonzales_cache/mojo-src-hal
-# The plugin toolchain loads its compiler plugin and exports CUDA from max.gpu.host; the HAL one keeps it in _legacy
 INTEL_COMPILER_PLUGIN := $(firstword $(wildcard $(HAL_ROOT)/lib/plugins/*CompilerPlugin.so))
 # The driver plugin and the target: the Level Zero plugin by default, GZ_BACKEND=opencl for Modular's OpenCL plugin
 GZ_BACKEND ?= intel
 GZ_ACCEL = $(if $(filter opencl,$(GZ_BACKEND)),opencl:bmg-g21,intel:xe2)
 GZ_DRIVER = $(if $(filter opencl,$(GZ_BACKEND)),opencl@$(HAL_ROOT)/lib/plugins/OpenCLDriverPlugin.so,level_zero@$(HAL_ROOT)/lib/plugins/LevelZeroPlugin.so)
-CUDA_PORT_MODULE := $(if $(INTEL_COMPILER_PLUGIN),max.gpu.host,max.gpu.host._legacy._nvidia_cuda)
 HAL_ENV = . $(HAL_ROOT)/env.sh && $(if $(INTEL_COMPILER_PLUGIN),export MODULAR_COMPILER_PLUGINS=$(INTEL_COMPILER_PLUGIN) &&)
 # Patched IGC until intel/intel-graphics-compiler#463 reaches the installed package
 IGC_FIX_LIB ?= $(HOME)/src/igc-ws/build/IGC/Release
@@ -551,8 +549,8 @@ smoketest: release
 	exit $$rc
 
 ut: unittest
-# Rewrite the _nvidia_cuda imports in a copy for the HAL Mojo, so the working tree stays untouched
-PORT_SRC = @grep -rl 'max.gpu.host._nvidia_cuda' $(1) | xargs -r sed -i 's/max\.gpu\.host\._nvidia_cuda/$(CUDA_PORT_MODULE)/'
+# Without a compiler plugin the HAL Mojo keeps CUDA in _legacy: rewrite those imports in a copy of src/
+PORT_SRC = $(if $(INTEL_COMPILER_PLUGIN),@:,@grep -rlE 'from max\.gpu\.host import (CUDA|CUstream)' $(1) | xargs -r sed -i -E 's/from max\.gpu\.host import (CUDA|CUstream)/from max.gpu.host._legacy._nvidia_cuda import \1/')
 unittest-intel-src:
 	@mkdir -p $(BUILD_DIR)/intel-src && rsync -a --delete src/ $(BUILD_DIR)/intel-src/
 	$(call PORT_SRC,$(BUILD_DIR)/intel-src)

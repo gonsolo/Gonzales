@@ -4,7 +4,7 @@ from std.os.path import exists
 from std.testing import assert_true, TestSuite
 from std.math import abs, sin, cos
 from max.gpu.host import DeviceContext
-from max.gpu.host._nvidia_cuda import CUDA
+from max.gpu.host import CUDA
 from gonzales.scene.shapes.primitives import TriangleMesh
 from gonzales.scene.accel.vulkanrt import (
     vulkanrt_build_scene, vulkanrt_trace_rays, vulkanrt_destroy_scene, vulkanrt_debug_read_as,
