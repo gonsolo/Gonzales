@@ -401,7 +401,7 @@ GPU_ONLY_TEST_SRCS := Tests/unit/gpu/test_gpu.mojo \
                       Tests/unit/scene/accel/test_xert.mojo
 # Intel Arc (xe driver, no NVIDIA driver): the released Mojo has no Intel target, so tests build with
 # the source-built HAL Mojo, from a copy of src/ (older HAL toolchains keep CUDA in _legacy).
-HAL_ROOT ?= /mnt/storage/gonzales_cache/mojo-src-hal
+HAL_ROOT ?= /mnt/storage/gonzales_cache/mojo-src-plugin-intelgpu
 INTEL_COMPILER_PLUGIN := $(firstword $(wildcard $(HAL_ROOT)/lib/plugins/*CompilerPlugin.so))
 # The driver plugin and the target: the Level Zero plugin by default, GZ_BACKEND=opencl for Modular's OpenCL plugin
 GZ_BACKEND ?= intel
