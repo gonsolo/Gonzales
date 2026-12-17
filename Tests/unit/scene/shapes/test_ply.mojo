@@ -108,7 +108,7 @@ def _load(path: String, mut r: _PlyResult) -> Int32:
     var path_ptr = _path_cstr(path)
     var ok = load_ply(
         path_ptr, r.pts, r.n_verts, r.idx, r.n_tris, r.uvs, r.has_uvs,
-        r.normals, r.has_normals,
+        r.normals, r.has_normals, quiet=True,
     )
     path_ptr.unsafe_free()
     return ok
