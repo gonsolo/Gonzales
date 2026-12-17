@@ -441,7 +441,7 @@ def _volume_area_light_nee(
                         crosses_interface = exit_mat.type == MatKind.interface
                     # Density fields ratio-track every lane up to t_med: a grid's box can reach past the medium's
                     # shape, where it is vacuum. Homogeneous media take Beer-Lambert per lane below.
-                    var T_lanes = SpectralSample(Float32(1))
+                    var T_lanes: SpectralSample
                     if crosses_interface:
                         T_lanes = _volume_walk_transmittance(shad_org, Vec3f(shadow_dir[0], shadow_dir[1], shadow_dir[2]), shad_tmax,
                             med_idx, path_ptr[].wavelengths, path_ptr[].time, pcg, sd)

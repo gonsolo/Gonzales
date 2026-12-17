@@ -67,7 +67,7 @@ def main():
         lines.append(f"from {mod} import {real} as _k_{mod.replace('.', '_')}_{real}")
     lines += ["", "", "def compile_kernels(ctx: DeviceContext, verbose: Bool = False, part: Int = 0, parts: Int = 1) -> Int:",
               '    """Compiles every launched kernel with index % parts == part; the number that failed."""',
-              "    var failed = 0", "    var t = perf_counter_ns()"]
+              "    var failed = 0", "    var t: Int"]
     for i, (mod, real, v) in enumerate(sorted(kernels)):
         lines += [f"    if {i} % parts == part:",
                   f'        if verbose: print("kernel {i}: {mod}.{real}{v}", end="", flush=True)',

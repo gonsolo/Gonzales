@@ -193,7 +193,7 @@ def xert_trace(accel: MutPointer[UInt8, MutAnyOrigin], ray: XeRayDesc, cv: XePro
     comptime if is_gpu() and not is_nvidia_gpu() and not is_amd_gpu() and not is_apple_gpu():   # Intel: no is_intel_gpu in released Mojo
         var desc = ray
         var q = external_call["intel_ray_query_init", OpaquePointer[MutAnyOrigin]](
-            Pointer(to=desc), accel.unsafe_address_space_cast[AddressSpace.GLOBAL]())
+            Pointer(to=desc), accel.unsafe_address_space_cast[AddressSpace.global]())
         external_call["intel_ray_query_start_traversal", NoneType](q)
         external_call["intel_ray_query_sync", NoneType](q)
         var curve = Int32(-1)   # the committed procedural's leaf; -2: a subdivision sub-square (sd_tri, sd_geom)
@@ -366,7 +366,7 @@ def xert_trace_rays_gpu(accel: MutPointer[UInt8, MutAnyOrigin], rays: MutPointer
     var none = XeProcs(Pointer[Curve, MutUntrackedOrigin].unsafe_dangling(), Pointer[PrimId, MutUntrackedOrigin].unsafe_dangling(),
                         Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
                         Pointer[Material, MutUntrackedOrigin].unsafe_dangling(), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-                        Int32.MAX, Pointer[TriangleMesh, MutUntrackedOrigin].unsafe_dangling(), leaf_ids, Pointer[Int32, MutUntrackedOrigin].unsafe_dangling())
+                        Int32.max, Pointer[TriangleMesh, MutUntrackedOrigin].unsafe_dangling(), leaf_ids, Pointer[Int32, MutUntrackedOrigin].unsafe_dangling())
     var hit = xert_trace(accel, XeRayDesc(r[0], r[1], r[2], r[4], r[5], r[6], r[3], r[7], 0xFF, flags), none)
     var o = results.unsafe_offset(8 * i)
     o[unsafe_offset=0] = bitcast[DType.uint32](hit.t)
@@ -412,7 +412,7 @@ def xe_scene_none() -> XeScene:
                    XeProcs(Pointer[Curve, MutUntrackedOrigin].unsafe_dangling(), Pointer[PrimId, MutUntrackedOrigin].unsafe_dangling(),
                            Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
                            Pointer[Material, MutUntrackedOrigin].unsafe_dangling(), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-                           Int32.MAX, Pointer[TriangleMesh, MutUntrackedOrigin].unsafe_dangling(), Int32(0), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()),
+                           Int32.max, Pointer[TriangleMesh, MutUntrackedOrigin].unsafe_dangling(), Int32(0), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()),
                    Pointer[UInt32, MutUntrackedOrigin].unsafe_dangling(), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Int32(0))
 
 

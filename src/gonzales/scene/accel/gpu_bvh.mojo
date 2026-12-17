@@ -89,7 +89,7 @@ def _seg_of(seg_start: Pointer[Int32, MutUntrackedOrigin], nseg: Int, i: Int) ->
 
 def _scan_kernel(data: Pointer[Int32, MutUntrackedOrigin], n_dp: Int64, sums: Pointer[Int32, MutUntrackedOrigin]):
     var n = Int(n_dp)
-    var sh = stack_allocation[TPB, Scalar[DType.int32], address_space=AddressSpace.SHARED]()
+    var sh = stack_allocation[TPB, Scalar[DType.int32], address_space=AddressSpace.shared]()
     var k = Int(thread_idx.x)
     var base = Int(block_idx.x) * TPB * 4 + k * 4
     var v = SIMD[DType.int32, 4](0)
@@ -157,7 +157,7 @@ def _bounds_kernel(boxes: Pointer[Float32, MutUntrackedOrigin], n_dp: Int64, seg
     var first = Int(block_idx.x) * TPB
     var s_first = _seg_of(seg_start, nseg, first)
     if s_first == _seg_of(seg_start, nseg, min(first + TPB, n) - 1):
-        var sh = stack_allocation[TPB * 8, Scalar[DType.float32], address_space=AddressSpace.SHARED]()
+        var sh = stack_allocation[TPB * 8, Scalar[DType.float32], address_space=AddressSpace.shared]()
         var k = Int(thread_idx.x)
         sh.unsafe_store(8 * k, lo); sh.unsafe_store(8 * k + 4, hi)
         barrier()
@@ -171,13 +171,13 @@ def _bounds_kernel(boxes: Pointer[Float32, MutUntrackedOrigin], n_dp: Int64, seg
         if k == 0:
             lo = sh.unsafe_load[width=4](0); hi = sh.unsafe_load[width=4](4)
             for q in range(3):
-                _ = Atomic.min[ordering=Ordering.RELAXED](sb.unsafe_offset(6 * s_first + q), _ord(lo[q]))
-                _ = Atomic.max[ordering=Ordering.RELAXED](sb.unsafe_offset(6 * s_first + 3 + q), _ord(hi[q]))
+                _ = Atomic.min[ordering=Ordering.relaxed](sb.unsafe_offset(6 * s_first + q), _ord(lo[q]))
+                _ = Atomic.max[ordering=Ordering.relaxed](sb.unsafe_offset(6 * s_first + 3 + q), _ord(hi[q]))
     elif t < n:
         var s = _seg_of(seg_start, nseg, t)
         for q in range(3):
-            _ = Atomic.min[ordering=Ordering.RELAXED](sb.unsafe_offset(6 * s + q), _ord(lo[q]))
-            _ = Atomic.max[ordering=Ordering.RELAXED](sb.unsafe_offset(6 * s + 3 + q), _ord(hi[q]))
+            _ = Atomic.min[ordering=Ordering.relaxed](sb.unsafe_offset(6 * s + q), _ord(lo[q]))
+            _ = Atomic.max[ordering=Ordering.relaxed](sb.unsafe_offset(6 * s + 3 + q), _ord(hi[q]))
 
 
 @always_inline
@@ -225,7 +225,7 @@ def _digits(keys: Pointer[UInt32, MutUntrackedOrigin], n: Int, base: Int, shift:
 @always_inline
 def _block_scan16(v: U16x16) -> Tuple[U16x16, U16x16]:
     """(exclusive prefix over the block's threads, block total), per digit."""
-    var sh = stack_allocation[TPB * 16, Scalar[DType.uint16], address_space=AddressSpace.SHARED]()
+    var sh = stack_allocation[TPB * 16, Scalar[DType.uint16], address_space=AddressSpace.shared]()
     var k = Int(thread_idx.x)
     var acc = v
     sh.unsafe_store(16 * k, acc)
@@ -294,7 +294,7 @@ def _delta(keys: Pointer[UInt32, MutUntrackedOrigin], i: Int) -> UInt64:
 @always_inline
 def _exchange(p: Pointer[Int32, MutUntrackedOrigin], v: Int32) -> Int32:
     var e = Int32(-1)
-    while not Atomic.compare_exchange[success_ordering=Ordering.RELAXED, failure_ordering=Ordering.RELAXED](p, e, v):
+    while not Atomic.compare_exchange[success_ordering=Ordering.relaxed, failure_ordering=Ordering.relaxed](p, e, v):
         pass
     return e
 
@@ -326,7 +326,7 @@ def _hploc_kernel(keys: Pointer[UInt32, MutUntrackedOrigin], n_dp: Int64, seg_sh
     var min_leaf = Int32(min_leaf_dp); var max_leaf = Int32(max_leaf_dp)
     var lane = Int(lane_id())
     var wbase = (Int(thread_idx.x) // WARP_SIZE) * WARP_SIZE
-    var s_id = stack_allocation[TPB, Scalar[DType.int32], address_space=AddressSpace.SHARED]()
+    var s_id = stack_allocation[TPB, Scalar[DType.int32], address_space=AddressSpace.shared]()
     var below = (Scalar[MaskT](1) << Scalar[MaskT](lane)) - Scalar[MaskT](1)
     var i = _tid()
     var L = i
@@ -348,7 +348,7 @@ def _hploc_kernel(keys: Pointer[UInt32, MutUntrackedOrigin], n_dp: Int64, seg_sh
                     split = L; L = Int(prev)
             if prev == Int32(-1):
                 active = False
-        fence[ordering=Ordering.SEQUENTIAL, scope=_FENCE_SCOPE]()                                    # acquire: the sibling's clusters and nodes, written before its exchange
+        fence[ordering=Ordering.sequential, scope=_FENCE_SCOPE]()                                    # acquire: the sibling's clusters and nodes, written before its exchange
         var merge = False
         var whole = False
         if active:
@@ -405,7 +405,7 @@ def _hploc_kernel(keys: Pointer[UInt32, MutUntrackedOrigin], n_dp: Int64, seg_sh
                 var makers = vote[MaskT](mutual and lane < bj)
                 var base = Int32(0)
                 if makers != Scalar[MaskT](0) and lane == Int(count_trailing_zeros(makers)):
-                    base = Atomic.fetch_add[ordering=Ordering.RELAXED](counter, Int32(pop_count(makers)))
+                    base = Atomic.fetch_add[ordering=Ordering.relaxed](counter, Int32(pop_count(makers)))
                 base = shuffle_idx(base, UInt32(count_trailing_zeros(makers | (Scalar[MaskT](1) << Scalar[MaskT](WARP_SIZE - 1)))))
                 if mutual and lane < bj:
                     var a = Int(id); var b = Int(pid)
@@ -425,7 +425,7 @@ def _hploc_kernel(keys: Pointer[UInt32, MutUntrackedOrigin], n_dp: Int64, seg_sh
                     id = Int32(nid)
                 elif mutual:
                     id = Int32(-1)
-                fence[ordering=Ordering.SEQUENTIAL, scope=_FENCE_SCOPE]()
+                fence[ordering=Ordering.sequential, scope=_FENCE_SCOPE]()
                 keep = vote[MaskT](id >= Int32(0))
                 if Int(pop_count(keep)) == num:          # no mutual pair: only a bug gets here; don't hang the GPU
                     break
@@ -433,7 +433,7 @@ def _hploc_kernel(keys: Pointer[UInt32, MutUntrackedOrigin], n_dp: Int64, seg_sh
             syncwarp()
             if lane < n_load:
                 cl[unsafe_offset=bl + lane] = id
-        fence[ordering=Ordering.SEQUENTIAL, scope=_FENCE_SCOPE]()
+        fence[ordering=Ordering.sequential, scope=_FENCE_SCOPE]()
 
 
 # ---- depth-first layout ----
@@ -499,7 +499,7 @@ def _layout_kernel(front: Pointer[Int32, MutUntrackedOrigin], nfront_dp: Int64, 
     var leader = Int(count_trailing_zeros(push))
     var base = Int32(0)
     if lane == leader:
-        base = Atomic.fetch_add[ordering=Ordering.RELAXED](nnext, Int32(2 * pop_count(push)))
+        base = Atomic.fetch_add[ordering=Ordering.relaxed](nnext, Int32(2 * pop_count(push)))
     base = shuffle_idx(base, UInt32(leader))
     if a >= 0:
         var k = Int(base) + 2 * Int(pop_count(push & ((Scalar[MaskT](1) << Scalar[MaskT](lane)) - Scalar[MaskT](1))))

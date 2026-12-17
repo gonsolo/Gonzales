@@ -1,5 +1,5 @@
 from std.collections import Array
-from std.memory import bitcast
+from std.memory import MutOpaquePointer, bitcast
 from std.sys import is_gpu
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
 from std.memory.alloc import unsafe_alloc

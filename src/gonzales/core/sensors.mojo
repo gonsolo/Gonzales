@@ -992,7 +992,7 @@ def scan_film_sensor_params(scene_text: String) raises -> Tuple[String, Float32]
                     break
                 j += 1
             if q2 > q1:
-                sensor_name = String(StringSlice(unsafe_from_utf8=bytes[q1 + 1:q2]))
+                sensor_name = String(StringSpan(unsafe_from_utf8=bytes[q1 + 1:q2]))
 
     var k = _end_of(scene_text, '"float whitebalance"')
     if k >= 0:
@@ -1004,6 +1004,6 @@ def scan_film_sensor_params(scene_text: String) raises -> Tuple[String, Float32]
                              or bytes[k] == UInt8(13) or bytes[k] == UInt8(93) or bytes[k] == UInt8(34)):
             k += 1     # stop at space/tab/newline/cr/']'/'"'
         if k > start:
-            var numstr = String(StringSlice(unsafe_from_utf8=bytes[start:k]))
+            var numstr = String(StringSpan(unsafe_from_utf8=bytes[start:k]))
             wb = Float32(atof(numstr))
     return (sensor_name, wb)

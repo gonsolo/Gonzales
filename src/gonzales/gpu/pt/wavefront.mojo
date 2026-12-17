@@ -28,13 +28,13 @@ from gonzales.scene.accel.hw_rt import RayTimes, hw_motion_pass, hw_alpha, hw_cu
 from gonzales.scene.accel.optixcurves import oxc_active, oxc_scratch, oxc_trace_closest, oxc_trace_shadow
 from max.gpu import WARP_SIZE, barrier, block_dim, block_idx, lane_id, thread_idx
 from max.gpu.memory import AddressSpace
-from std.memory import bitcast, stack_allocation
+from std.memory import MutOpaquePointer, bitcast, stack_allocation
 from max.gpu.primitives.warp import vote
 from std.bit import pop_count
 from std.memory.alloc import unsafe_alloc
 from std.ffi import external_call
 from max.gpu.host import DeviceBuffer, DeviceContext
-from max.gpu.host._nvidia_cuda import CUDA
+from max.gpu.host import CUDA
 from std.atomic import Atomic
 from std.math import ceildiv, sqrt
 from std.sys import has_accelerator, size_of
@@ -884,8 +884,8 @@ def _alpha_rejects(
 # was already the bottleneck): every thread of the block must call this (no early return before it). Returns -1 if !live.
 @always_inline
 def warp_append(counter: Pointer[Int32, MutUntrackedOrigin], live: Bool) -> Int:
-    var warp_counts = stack_allocation[256 // WARP_SIZE, Scalar[DType.int32], address_space=AddressSpace.SHARED]()   # one per warp of the 256-thread block
-    var block_base = stack_allocation[1, Scalar[DType.int32], address_space=AddressSpace.SHARED]()
+    var warp_counts = stack_allocation[256 // WARP_SIZE, Scalar[DType.int32], address_space=AddressSpace.shared]()   # one per warp of the 256-thread block
+    var block_base = stack_allocation[1, Scalar[DType.int32], address_space=AddressSpace.shared]()
     comptime MaskT = DType.uint32 if WARP_SIZE == 32 else DType.uint64
     var mask = vote[MaskT](live)
     var lane = lane_id()

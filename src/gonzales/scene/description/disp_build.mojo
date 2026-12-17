@@ -242,7 +242,7 @@ def load_disp_mesh(ptx: String, o: DispOptions, corners: Int = 0, cache: Int = 0
     c.unsafe_free(); view.unsafe_free()
     if hd == 0:
         raise Error("cannot read " + ptx)
-    var np = Int(counts[0]); var nf = Int(counts[1]); var npyr = Int(counts[2]); var nchain = Int(counts[3])
+    var np = Int(counts[unsafe_offset=0]); var nf = Int(counts[unsafe_offset=1]); var npyr = Int(counts[unsafe_offset=2]); var nchain = Int(counts[unsafe_offset=3])
     counts.unsafe_free()
     var cpf = unsafe_alloc[Float32](48 * np)
     var sq = unsafe_alloc[Float32](3 * np); var face = unsafe_alloc[Int32](np)

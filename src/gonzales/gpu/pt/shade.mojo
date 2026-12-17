@@ -329,7 +329,7 @@ comptime GSMS_FIRST_ROUNDS = get_defined_int["GSMS_FIRST_ROUNDS", 4]()
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(GSMS_GROUP)))
 def resolve_gsms_gpu[long: Bool](sd: SceneView, gsms_queue: Pointer[UInt8, MutUntrackedOrigin]):
-    var sh = stack_allocation[2, Scalar[DType.int32], address_space=AddressSpace.SHARED]()
+    var sh = stack_allocation[2, Scalar[DType.int32], address_space=AddressSpace.shared]()
     var lane = Int(thread_idx.x)
     var g = Int(block_idx.x)
     var ctx = _shade_context(sd, Pointer[UInt32, MutUntrackedOrigin].unsafe_dangling())
@@ -347,14 +347,14 @@ def resolve_gsms_gpu[long: Bool](sd: SceneView, gsms_queue: Pointer[UInt8, MutUn
         var nxt = Pointer(to=tp[].next).unsafe_origin_cast[MutUntrackedOrigin]()
         var fst = Pointer(to=tp[].first).unsafe_origin_cast[MutUntrackedOrigin]()
         if lane == 0:   # the group's next GSMS_GROUP trial indices, or none
-            var lim = Atomic.load[ordering=Ordering.RELAXED](fst)
-            var n_at = Atomic.load[ordering=Ordering.RELAXED](nxt)
+            var lim = Atomic.load[ordering=Ordering.relaxed](fst)
+            var n_at = Atomic.load[ordering=Ordering.relaxed](nxt)
             var stop = lim if long else min(lim, Int32(GSMS_GROUP * GSMS_FIRST_ROUNDS))
             var base = lim
             if n_at < stop:
-                base = Atomic.fetch_add[ordering=Ordering.RELAXED](nxt, Int32(GSMS_GROUP))
+                base = Atomic.fetch_add[ordering=Ordering.relaxed](nxt, Int32(GSMS_GROUP))
             elif not long and n_at < lim:   # out of first-pass takes, unfinished
-                long_list[unsafe_offset=Int(Atomic.fetch_add[ordering=Ordering.RELAXED](head.unsafe_offset(2), Int32(1)))] = Int32(t)
+                long_list[unsafe_offset=Int(Atomic.fetch_add[ordering=Ordering.relaxed](head.unsafe_offset(2), Int32(1)))] = Int32(t)
             sh[unsafe_offset=0] = lim
             sh[unsafe_offset=1] = base
         barrier()
@@ -372,7 +372,7 @@ def resolve_gsms_gpu[long: Bool](sd: SceneView, gsms_queue: Pointer[UInt8, MutUn
         if i < lim:
             var pcg = gsms_trial_rng(task.seed, i)
             if glossy_sms_refinds(ctx, task.x0, task.bsdf, tab, task.wl, task.y, task.ldu, task.ldv, pcg, root, Int(task.n), motion=sd.motion.at(task.time)):
-                _ = Atomic.min[ordering=Ordering.RELAXED](fst, Int32(i))
+                _ = Atomic.min[ordering=Ordering.relaxed](fst, Int32(i))
 
 
 # Each root's contribution times its trial count, the lowest index that found it plus one (the cap when none did).

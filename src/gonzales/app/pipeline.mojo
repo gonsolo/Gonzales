@@ -1164,7 +1164,7 @@ def _xert_placement(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntrac
     var mesh_blas = List[Int]()
     _ = xert_mesh_blas(psc[], pieces, mesh_blas)
     var auto = not env_on["GONZALES_XERT_VRAM_MB"]()
-    var budget = 0
+    var budget: Int
     if auto:
         var reserve = env_int["GONZALES_XERT_RESERVE_MB"](2800)
         budget = Int(ctx.get_memory_info()[0]) - xert_instance_bytes() * n_inst - reserve * 1048576

@@ -72,7 +72,7 @@ struct UNetWeights(Movable):
         var names = List[String](); var shapes = List[List[Int]](); var offs = List[Int]()
         for _ in range(n):
             var ln = _u(raw, pos, 2); pos += 2
-            var name = String(StringSlice(unsafe_from_utf8=Span(raw)[pos:pos + ln])); pos += ln
+            var name = String(StringSpan(unsafe_from_utf8=Span(raw)[pos:pos + ln])); pos += ln
             var nd = _u(raw, pos, 1); pos += 1
             var shape = List[Int]()
             for _ in range(nd):

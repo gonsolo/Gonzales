@@ -3,6 +3,7 @@
 # unit normal (interval arithmetic over the derivative nets, after Munkberg et al. 2010). Gregory patches are exact: their
 # rational interior points become boxes over the sub-domain's blend range (Binder and Keller 3.2). Leaves are boxes no
 # larger than the camera's footprint at them, so every ray sees the same surface and neighbouring depths cannot open cracks.
+from std.memory import MutOpaquePointer
 from std.bit import count_leading_zeros
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
 from std.math import max, min, sqrt, abs, floor, ceil, log2, pow
@@ -175,8 +176,8 @@ def height_range(d: DispSurface, f: Int, uv: Bounds2f) -> Interval:
     var tex = Bounds2f(Point2f(uv.min.x * Float32(w), uv.min.y * Float32(h)), Point2f(uv.max.x * Float32(w), uv.max.y * Float32(h)))
     var node = Int(d.hdr[unsafe_offset=3 * f])
     var k = 2
-    var cw = 1; var ch = 1; var tw = Float32(1); var th = Float32(1)
-    var cx0 = 0; var cx1 = 0; var cy0 = 0; var cy1 = 0
+    var cw: Int; var ch: Int; var tw: Float32; var th: Float32
+    var cx0: Int; var cx1: Int; var cy0: Int; var cy1: Int
     while True:
         cw = max(w >> k, 1); ch = max(h >> k, 1)
         tw = Float32(w // cw); th = Float32(h // ch)
@@ -569,7 +570,7 @@ def _normal_bilerp_error_m(cl: BezierPatch, ch: BezierPatch) -> Float32:
         dsum = dsum + mc[q]
     if not (_len(dsum) > Float32(0)):
         return Float32(1e30)
-    var d = dsum * (Float32(1) / _len(dsum)); var ad = _vabs(d)
+    var d = dsum * (Float32(1) / _len(dsum))
     var mmin = Float32(1e30); var rmax = Float32(0)
     for q in range(36):
         mmin = min(mmin, dot(mc[q], d)); rmax = max(rmax, _len(mr[q]))

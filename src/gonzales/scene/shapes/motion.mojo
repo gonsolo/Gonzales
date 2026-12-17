@@ -1,4 +1,5 @@
 # pbrt-v4's AnimatedTransform for moving instances: matrices are 16 floats, column-major (flat[col*4 + row]).
+from std.memory import MutOpaquePointer
 from std.math import sqrt, sin, cos, asin, abs, min, max
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
 from gonzales.core.geometry import _is_real_ptr, Ray, Point3f, Vec3f

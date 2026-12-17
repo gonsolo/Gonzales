@@ -347,7 +347,7 @@ def _node_bounds_kernel(wbox: Pointer[Float32, MutUntrackedOrigin], perm: Pointe
     var first = Int(block_idx.x) * TPB
     var s0 = Int(_seg_at(seg, first, n))
     if s0 >= 0 and Int(_seg_at(seg, min(first + TPB, n) - 1, n)) == s0:
-        var sh = stack_allocation[TPB * 16, Scalar[DType.float32], address_space=AddressSpace.SHARED]()
+        var sh = stack_allocation[TPB * 16, Scalar[DType.float32], address_space=AddressSpace.shared]()
         var k = Int(thread_idx.x)
         sh.unsafe_store(16 * k, v)
         barrier()
@@ -360,10 +360,10 @@ def _node_bounds_kernel(wbox: Pointer[Float32, MutUntrackedOrigin], perm: Pointe
         if k == 0:
             v = sh.unsafe_load[width=16](0)
             for q in range(12):
-                _ = Atomic.min[ordering=Ordering.RELAXED](nb.unsafe_offset(12 * s0 + q), _ord(v[q]))
+                _ = Atomic.min[ordering=Ordering.relaxed](nb.unsafe_offset(12 * s0 + q), _ord(v[q]))
     elif s >= 0:
         for q in range(12):
-            _ = Atomic.min[ordering=Ordering.RELAXED](nb.unsafe_offset(12 * s + q), _ord(v[q]))
+            _ = Atomic.min[ordering=Ordering.relaxed](nb.unsafe_offset(12 * s + q), _ord(v[q]))
 
 
 @always_inline
@@ -382,7 +382,7 @@ def _bin_kernel(wbox: Pointer[Float32, MutUntrackedOrigin], perm: Pointer[Int32,
     var first = Int(block_idx.x) * TPB
     var s0 = Int(_seg_at(seg, first, n))
     var uniform = s0 >= 0 and Int(_seg_at(seg, min(first + TPB, n) - 1, n)) == s0 and axis[unsafe_offset=s0] >= Int32(0)
-    var sh = stack_allocation[NB * 7, Scalar[DType.int32], address_space=AddressSpace.SHARED]()
+    var sh = stack_allocation[NB * 7, Scalar[DType.int32], address_space=AddressSpace.shared]()
     if uniform:
         if k < NB * 7:
             sh[unsafe_offset=k] = _ord(Float32(1e30)) if k % 7 < 6 else Int32(0)
@@ -395,24 +395,24 @@ def _bin_kernel(wbox: Pointer[Float32, MutUntrackedOrigin], perm: Pointer[Int32,
         if uniform:
             var dst = sh.unsafe_offset(7 * bk)
             for q in range(3):
-                _ = Atomic.min[ordering=Ordering.RELAXED](dst.unsafe_offset(q), _ord(b[unsafe_offset=q]))
-                _ = Atomic.min[ordering=Ordering.RELAXED](dst.unsafe_offset(3 + q), _ord(-b[unsafe_offset=3 + q]))
-            _ = Atomic.fetch_add[ordering=Ordering.RELAXED](dst.unsafe_offset(6), Int32(1))
+                _ = Atomic.min[ordering=Ordering.relaxed](dst.unsafe_offset(q), _ord(b[unsafe_offset=q]))
+                _ = Atomic.min[ordering=Ordering.relaxed](dst.unsafe_offset(3 + q), _ord(-b[unsafe_offset=3 + q]))
+            _ = Atomic.fetch_add[ordering=Ordering.relaxed](dst.unsafe_offset(6), Int32(1))
         else:
             var dst = bins.unsafe_offset((s * NB + bk) * 7)
             for q in range(3):
-                _ = Atomic.min[ordering=Ordering.RELAXED](dst.unsafe_offset(q), _ord(b[unsafe_offset=q]))
-                _ = Atomic.min[ordering=Ordering.RELAXED](dst.unsafe_offset(3 + q), _ord(-b[unsafe_offset=3 + q]))
-            _ = Atomic.fetch_add[ordering=Ordering.RELAXED](dst.unsafe_offset(6), Int32(1))
+                _ = Atomic.min[ordering=Ordering.relaxed](dst.unsafe_offset(q), _ord(b[unsafe_offset=q]))
+                _ = Atomic.min[ordering=Ordering.relaxed](dst.unsafe_offset(3 + q), _ord(-b[unsafe_offset=3 + q]))
+            _ = Atomic.fetch_add[ordering=Ordering.relaxed](dst.unsafe_offset(6), Int32(1))
     if uniform:
         barrier()
         if k < NB * 7:
             var g = bins.unsafe_offset(s0 * NB * 7 + k)
             if k % 7 == 6:
                 if sh[unsafe_offset=k] != Int32(0):
-                    _ = Atomic.fetch_add[ordering=Ordering.RELAXED](g, sh[unsafe_offset=k])
+                    _ = Atomic.fetch_add[ordering=Ordering.relaxed](g, sh[unsafe_offset=k])
             else:
-                _ = Atomic.min[ordering=Ordering.RELAXED](g, sh[unsafe_offset=k])
+                _ = Atomic.min[ordering=Ordering.relaxed](g, sh[unsafe_offset=k])
 
 
 def _partition_kernel(wbox: Pointer[Float32, MutUntrackedOrigin], perm: Pointer[Int32, MutUntrackedOrigin], perm2: Pointer[Int32, MutUntrackedOrigin],
@@ -443,7 +443,7 @@ def _partition_kernel(wbox: Pointer[Float32, MutUntrackedOrigin], perm: Pointer[
     var leader = Int(count_trailing_zeros(peers))
     var base = Int32(0)
     if moving and lane == leader:
-        base = Atomic.fetch_add[ordering=Ordering.RELAXED](cursor.unsafe_offset(2 * s + (0 if left else 1)), Int32(pop_count(peers)))
+        base = Atomic.fetch_add[ordering=Ordering.relaxed](cursor.unsafe_offset(2 * s + (0 if left else 1)), Int32(pop_count(peers)))
     base = shuffle_idx(base, UInt32(leader))
     if moving:
         var st = Int(starts[unsafe_offset=s])
@@ -470,7 +470,7 @@ def _frames_kernel(prim_ids: Pointer[PrimId, MutUntrackedOrigin], curves: Pointe
             acc += SIMD[DType.float32, 16](dx * dx / l, dx * dy / l, dx * dz / l, dy * dy / l, dy * dz / l, dz * dz / l, abs(dx), abs(dy), abs(dz),
                                           0, 0, 0, 0, 0, 0, 0)
         j += TPB
-    var sh = stack_allocation[TPB * 16, Scalar[DType.float32], address_space=AddressSpace.SHARED]()
+    var sh = stack_allocation[TPB * 16, Scalar[DType.float32], address_space=AddressSpace.shared]()
     sh.unsafe_store(16 * k, acc)
     barrier()
     var w = TPB // 2
@@ -541,7 +541,7 @@ def _sah_clusters_kernel(cl_lo: Pointer[Int32, MutUntrackedOrigin], nc_dp: Int64
     var lo = Int(cl_lo[unsafe_offset=c]); var n = Int(cl_lo[unsafe_offset=c + 1]) - lo
     var idx = widx.unsafe_offset(lo); var tmp = wtmp.unsafe_offset(lo)
     var bmn = wmin.unsafe_offset(3 * lo); var bmx = wmax.unsafe_offset(3 * lo)
-    var sh = stack_allocation[CW * NB * 7, Scalar[DType.int32], address_space=AddressSpace.SHARED]().unsafe_offset(w * NB * 7)
+    var sh = stack_allocation[CW * NB * 7, Scalar[DType.int32], address_space=AddressSpace.shared]().unsafe_offset(w * NB * 7)
     var below = (Scalar[MaskT](1) << Scalar[MaskT](lane)) - Scalar[MaskT](1)
     var base = 2 * lo
     var st_s = stack_allocation[64, Int32](); var st_e = stack_allocation[64, Int32](); var st_p = stack_allocation[64, Int32]()
@@ -601,9 +601,9 @@ def _sah_clusters_kernel(cl_lo: Pointer[Int32, MutUntrackedOrigin], nc_dp: Int64
                     var ci = Float32(0.5) * (bmn[unsafe_offset=e + dim] + bmx[unsafe_offset=e + dim])
                     var o = 7 * min(max(Int(Float32(NB) * ((ci - cmin_d) * inv_d)), 0), NB - 1)
                     for q in range(3):
-                        _ = Atomic.min[ordering=Ordering.RELAXED](sh.unsafe_offset(o + q), _ord(bmn[unsafe_offset=e + q]))
-                        _ = Atomic.min[ordering=Ordering.RELAXED](sh.unsafe_offset(o + 3 + q), _ord(-bmx[unsafe_offset=e + q]))
-                    _ = Atomic.fetch_add[ordering=Ordering.RELAXED](sh.unsafe_offset(o + 6), Int32(1))
+                        _ = Atomic.min[ordering=Ordering.relaxed](sh.unsafe_offset(o + q), _ord(bmn[unsafe_offset=e + q]))
+                        _ = Atomic.min[ordering=Ordering.relaxed](sh.unsafe_offset(o + 3 + q), _ord(-bmx[unsafe_offset=e + q]))
+                    _ = Atomic.fetch_add[ordering=Ordering.relaxed](sh.unsafe_offset(o + 6), Int32(1))
                 syncwarp()
                 var cost = SIMD[DType.float32, 16](0)          # cost[sp]: split after bucket sp; every lane the same sweep
                 var pl = SIMD[DType.float32, 4](Float32(1e30)); var pu = SIMD[DType.float32, 4](Float32(1e30))

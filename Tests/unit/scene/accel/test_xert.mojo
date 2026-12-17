@@ -165,7 +165,7 @@ def test_xert_instances() raises:
                                                  Pointer[Curve, MutUntrackedOrigin].unsafe_dangling(), Pointer[PrimId, MutUntrackedOrigin].unsafe_dangling(),
                                                  Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
                                                  Pointer[Material, MutUntrackedOrigin].unsafe_dangling(),
-                                                 Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Int32.MAX,
+                                                 Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Int32.max,
                                                  Pointer[TriangleMesh, MutUntrackedOrigin].unsafe_dangling(), Int32(Int(xert_proc_table(8))), heat.unsafe_ptr(),
                                                  Pointer[Int32, MutUntrackedOrigin](unsafe_from_address=Int(xert_proc_table(9))) if Int(xert_proc_table(9)) != 0 else Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
                                                  grid_dim=(NX * NY + 63) // 64, block_dim=64)

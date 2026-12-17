@@ -141,7 +141,7 @@ from gonzales.scene.accel.xert import xert_trace_interop_gpu as _k_gonzales_scen
 def compile_kernels(ctx: DeviceContext, verbose: Bool = False, part: Int = 0, parts: Int = 1) -> Int:
     """Compiles every launched kernel with index % parts == part; the number that failed."""
     var failed = 0
-    var t = perf_counter_ns()
+    var t: Int
     if 0 % parts == part:
         if verbose: print("kernel 0: gonzales.gpu.denoise.atrous_filter_gpu", end="", flush=True)
         t = perf_counter_ns()

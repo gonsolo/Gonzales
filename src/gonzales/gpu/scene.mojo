@@ -1559,7 +1559,7 @@ def _report_gpu_memory(ctx: DeviceContext, ref s: ParsedScene_Mojo) raises:
     var free_mb = free_bytes // (1024 * 1024)
     var scene_mb = total_scene_bytes // (1024 * 1024)
 
-    print("GPU: " + String(ctx.name()) + " — " + String(free_mb) + " MB free")
+    print("GPU: " + String(ctx.device().get_name()) + " — " + String(free_mb) + " MB free")
 
     if total_scene_bytes > Int(free_bytes):
         print("WARNING: Scene (" + String(scene_mb) + " MB) may exceed available GPU memory (" + String(free_mb) + " MB)!")

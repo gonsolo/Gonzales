@@ -1,5 +1,6 @@
 """Jensen and Buhler 2002's irradiance samples on translucent surfaces and their hierarchical dipole integral."""
 from std.math import floor, max, min, sqrt
+from std.memory import MutOpaquePointer
 from std.memory.alloc import unsafe_alloc
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
 from gonzales.scene.shapes.motion import MotionTable
