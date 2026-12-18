@@ -5,7 +5,7 @@ from std.memory.alloc import unsafe_alloc
 from std.os.path import getsize
 from std.sys.info import num_performance_cores
 from max.algorithm import parallelize
-from gonzales.scene.shapes.ply import load_ply
+from gonzales.scene.shapes.ply import load_ply, PlyStatus
 
 # The scene parse is sequential, but the PLY files it will ask for are independent of each other: a text scan of the
 # scene (and its Include files) finds the plymesh filenames, loader threads load them while the parse runs, and the
@@ -19,7 +19,7 @@ struct PlyPrefetch(Movable):
     var slot: Dict[String, Int]
     var n: Int
     var uses: Ptr[Int32]      # scene references left; the mesh is freed at 0
-    var ok: Ptr[Int32]
+    var ok: Ptr[PlyStatus]
     var pts: Ptr[Ptr[Float32]]
     var nv: Ptr[Int32]
     var idx: Ptr[Ptr[Int32]]
@@ -37,7 +37,7 @@ struct PlyPrefetch(Movable):
         self.slot = Dict[String, Int]()
         self.n = 0
         self.uses = Ptr[Int32].unsafe_dangling()
-        self.ok = Ptr[Int32].unsafe_dangling()
+        self.ok = Ptr[PlyStatus].unsafe_dangling()
         self.pts = Ptr[Ptr[Float32]].unsafe_dangling()
         self.nv = Ptr[Int32].unsafe_dangling()
         self.idx = Ptr[Ptr[Int32]].unsafe_dangling()
@@ -54,7 +54,7 @@ struct PlyPrefetch(Movable):
     def _load_slot(self, k: Int):
         self.ok[unsafe_offset=k] = load_ply(self.cpaths[unsafe_offset=k], self.pts.unsafe_offset(k), self.nv.unsafe_offset(k),
             self.idx.unsafe_offset(k), self.nt.unsafe_offset(k), self.uvs.unsafe_offset(k), self.has_uvs.unsafe_offset(k),
-            self.nrm.unsafe_offset(k), self.has_nrm.unsafe_offset(k), quiet=True)
+            self.nrm.unsafe_offset(k), self.has_nrm.unsafe_offset(k))
         Atomic.store(self.done.unsafe_offset(k), Int32(1))
 
     def run_loader(self):
@@ -81,14 +81,14 @@ struct PlyPrefetch(Movable):
         if i < 0 or self.uses[unsafe_offset=i] <= Int32(0):
             return -1
         self._ensure(i)
-        if self.ok[unsafe_offset=i] == Int32(0):
+        if self.ok[unsafe_offset=i] != PlyStatus.ok:
             return -1
         return i
 
     def _free_slot(self, i: Int):
-        if self.ok[unsafe_offset=i] == Int32(0):
+        if self.ok[unsafe_offset=i] != PlyStatus.ok:
             return
-        self.ok[unsafe_offset=i] = Int32(0)
+        self.ok[unsafe_offset=i] = PlyStatus.none
         self.pts[unsafe_offset=i].unsafe_free()
         self.idx[unsafe_offset=i].unsafe_free()
         if self.has_uvs[unsafe_offset=i] != Int32(0):
@@ -254,7 +254,7 @@ def scan_plys(text: Ptr[UInt8], size: Int, scene_dir: String) -> PlyPrefetch:
     pf.n = n
     pf.slot = slot^
     pf.uses = unsafe_alloc[Int32](n)
-    pf.ok = unsafe_alloc[Int32](n)
+    pf.ok = unsafe_alloc[PlyStatus](n)
     pf.pts = unsafe_alloc[Ptr[Float32]](n)
     pf.nv = unsafe_alloc[Int32](n)
     pf.idx = unsafe_alloc[Ptr[Int32]](n)
@@ -270,7 +270,7 @@ def scan_plys(text: Ptr[UInt8], size: Int, scene_dir: String) -> PlyPrefetch:
     pf.cpaths = unsafe_alloc[Ptr[UInt8]](n)
     for i in range(n):
         pf.uses[unsafe_offset=i] = uses[i]
-        pf.ok[unsafe_offset=i] = Int32(0)
+        pf.ok[unsafe_offset=i] = PlyStatus.none
         pf.claim[unsafe_offset=i] = Int32(0)
         pf.done[unsafe_offset=i] = Int32(0)
         var pl = paths[i].byte_length()

@@ -3,7 +3,7 @@ from std.math import abs
 from std.memory.alloc import unsafe_alloc
 from std.os import remove
 from std.testing import assert_true, TestSuite
-from gonzales.scene.shapes.ply import load_ply
+from gonzales.scene.shapes.ply import load_ply, PlyStatus
 
 comptime EPS: Float32 = 1e-4
 
@@ -105,11 +105,11 @@ def _alloc_ply_result() -> _PlyResult:
     r.has_normals[] = Int32(0)
     return r^
 
-def _load(path: String, mut r: _PlyResult) -> Int32:
+def _load(path: String, mut r: _PlyResult) -> PlyStatus:
     var path_ptr = _path_cstr(path)
     var ok = load_ply(
         path_ptr, r.pts, r.n_verts, r.idx, r.n_tris, r.uvs, r.has_uvs,
-        r.normals, r.has_normals, quiet=True,
+        r.normals, r.has_normals,
     )
     path_ptr.unsafe_free()
     return ok
@@ -149,7 +149,7 @@ def test_ascii_triangle() raises:
 
     var r = _alloc_ply_result()
     var ok = _load(path, r)
-    assert_true(ok == Int32(1))
+    assert_true(ok == PlyStatus.ok)
     assert_true(r.n_verts[] == Int32(3))
     assert_true(r.n_tris[] == Int32(1))
     var pts = r.pts[]
@@ -182,7 +182,7 @@ def test_ascii_negative_and_exponent_values() raises:
 
     var r = _alloc_ply_result()
     var ok = _load(path, r)
-    assert_true(ok == Int32(1))
+    assert_true(ok == PlyStatus.ok)
     var pts = r.pts[]
     assert_true(_close(pts[], Float32(-1.5)) and _close(pts[unsafe_offset=1], Float32(2.25)))
     assert_true(_close(pts[unsafe_offset=3], Float32(100.0)) and _close(pts[unsafe_offset=4], Float32(-0.35)))
@@ -213,7 +213,7 @@ def test_ascii_quad_face_triangulated_into_fan() raises:
 
     var r = _alloc_ply_result()
     var ok = _load(path, r)
-    assert_true(ok == Int32(1))
+    assert_true(ok == PlyStatus.ok)
     assert_true(r.n_verts[] == Int32(4))
     assert_true(r.n_tris[] == Int32(2))
     var idx = r.idx[]
@@ -244,7 +244,7 @@ def test_binary_le_triangle() raises:
 
     var r = _alloc_ply_result()
     var ok = _load(path, r)
-    assert_true(ok == Int32(1))
+    assert_true(ok == PlyStatus.ok)
     assert_true(r.n_verts[] == Int32(3))
     assert_true(r.n_tris[] == Int32(1))
     var pts = r.pts[]
@@ -280,7 +280,7 @@ def test_binary_be_triangle() raises:
 
     var r = _alloc_ply_result()
     var ok = _load(path, r)
-    assert_true(ok == Int32(1))
+    assert_true(ok == PlyStatus.ok)
     assert_true(r.n_verts[] == Int32(3))
     assert_true(r.n_tris[] == Int32(1))
     var pts = r.pts[]
@@ -314,7 +314,7 @@ def test_binary_le_double_precision_positions() raises:
 
     var r = _alloc_ply_result()
     var ok = _load(path, r)
-    assert_true(ok == Int32(1))
+    assert_true(ok == PlyStatus.ok)
     assert_true(r.n_verts[] == Int32(3))
     var pts = r.pts[]
     assert_true(_close(pts[unsafe_offset=3], Float32(3.5)))
@@ -346,7 +346,7 @@ def test_quad_face_triangulated_into_fan() raises:
 
     var r = _alloc_ply_result()
     var ok = _load(path, r)
-    assert_true(ok == Int32(1))
+    assert_true(ok == PlyStatus.ok)
     assert_true(r.n_verts[] == Int32(4))
     # cnt-2 = 2 triangles: fan (face_idx[0], face_idx[ti+1], face_idx[ti+2])
     assert_true(r.n_tris[] == Int32(2))
@@ -378,7 +378,7 @@ def test_face_list_ushort_index_width() raises:
 
     var r = _alloc_ply_result()
     var ok = _load(path, r)
-    assert_true(ok == Int32(1))
+    assert_true(ok == PlyStatus.ok)
     assert_true(r.n_tris[] == Int32(1))
     var idx = r.idx[]
     assert_true(idx[] == Int32(0) and idx[unsafe_offset=1] == Int32(1) and idx[unsafe_offset=2] == Int32(2))
@@ -419,7 +419,7 @@ def test_normals_and_uvs_attached() raises:
 
     var r = _alloc_ply_result()
     var ok = _load(path, r)
-    assert_true(ok == Int32(1))
+    assert_true(ok == PlyStatus.ok)
     assert_true(r.has_normals[] == Int32(1))
     assert_true(r.has_uvs[] == Int32(1))
     var nrm = r.normals[]
@@ -436,7 +436,7 @@ def test_normals_and_uvs_attached() raises:
 
 # ── malformed header (missing vertex/face elements) fails gracefully ───────
 
-def test_missing_elements_returns_failure() raises:
+def test_missing_elements_reports_no_geometry() raises:
     var path = String("/tmp/gonzales_test_bad_header.ply")
     var data = List[UInt8]()
     _append_str(data, String("ply\nformat binary_little_endian 1.0\nend_header\n"))
@@ -444,9 +444,28 @@ def test_missing_elements_returns_failure() raises:
 
     var r = _alloc_ply_result()
     var ok = _load(path, r)
-    assert_true(ok == Int32(0))
+    assert_true(ok == PlyStatus.no_geometry)
     _free(r)
     _cleanup(path)
+
+def _fail_status(path: String, bytes: List[UInt8]) raises -> PlyStatus:
+    _write_file(path, bytes)
+    var r = _alloc_ply_result()
+    var ok = _load(path, r)
+    _free(r)
+    _cleanup(path)
+    return ok
+
+def test_failures_name_their_reason() raises:
+    var text = List[UInt8]()
+    _append_str(text, String("not a mesh\n"))
+    assert_true(_fail_status(String("/tmp/gonzales_test_not_ply.ply"), text) == PlyStatus.not_ply)
+    var gz = List[UInt8]()
+    gz.append(UInt8(0x1f)); gz.append(UInt8(0x8b)); gz.append(UInt8(8))
+    assert_true(_fail_status(String("/tmp/gonzales_test_gzip.ply"), gz) == PlyStatus.gzip)
+    var r = _alloc_ply_result()
+    assert_true(_load(String("/tmp/gonzales_test_does_not_exist.ply"), r) == PlyStatus.unreadable)
+    _free(r)
 
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

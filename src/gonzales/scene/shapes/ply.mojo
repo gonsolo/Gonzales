@@ -2,6 +2,22 @@ from gonzales.core.ptr import Ptr
 from std.memory import unsafe_memcpy
 from std.memory.alloc import unsafe_alloc
 
+
+enum PlyStatus(Writable):
+    case none          # nothing loaded
+    case ok
+    case unreadable
+    case gzip          # still compressed; pbrt_parser's plymesh handler decompresses first
+    case not_ply
+    case no_geometry   # the header declares no vertices or faces
+
+    def text(self) -> String:
+        if self == Self.unreadable: return "cannot open/read"
+        if self == Self.gzip: return "file is still gzip-compressed"
+        if self == Self.not_ply: return "missing 'ply' magic, not a PLY file"
+        if self == Self.no_geometry: return "header declares no vertices or faces"
+        return "ok"
+
 comptime PLY_X    = 0
 comptime PLY_Y    = 1
 comptime PLY_Z    = 2
@@ -201,10 +217,9 @@ def load_ply(
     out_has_uvs: Ptr[Int32],
     out_normals: Ptr[Ptr[Float32]],
     out_has_normals: Ptr[Int32],
-    quiet: Bool = False,
     want_face_ids: Bool = False,
     out_face_ids: Ptr[Ptr[Int32]] = Ptr[Ptr[Int32]].unsafe_dangling(),
-) -> Int32:
+) -> PlyStatus:
     var path_str = String(unsafe_from_utf8_ptr=path_cstr.as_imm())
     var file_buf: Ptr[UInt8]
     var file_size: Int
@@ -215,30 +230,16 @@ def load_ply(
         unsafe_memcpy(dest=file_buf, src=bytes.unsafe_ptr(), count=file_size)
         file_buf[unsafe_offset=file_size] = UInt8(0)
     except:
-        # Every failure path here names the file AND the reason. A mesh that
-        # fails to load doesn't crash the render -- it just isn't there, and
-        # a scene missing its subject still looks like a plausible image
-        # (ganesha rendered its backdrop, light and floor, minus the statue).
-        if not quiet:
-            print("PLY load FAILED (cannot open/read):", path_str)
-        return Int32(0)
+        return PlyStatus.unreadable
 
     var line_buf = unsafe_alloc[UInt8](512)
     var pos = 0
 
     pos = _ply_read_line(file_buf, file_size, pos, line_buf, 512)
     if not _ply_word_eq(line_buf, 0, "ply"):
-        # Most likely a still-compressed file: gzip's magic (0x1f 0x8b) is
-        # not "ply". The .ply.gz decompression lives in pbrt_parser.mojo's
-        # plymesh handler, which passes the decompressed sibling's path.
-        if quiet:
-            pass
-        elif file_size >= 2 and file_buf[] == UInt8(0x1f) and file_buf[unsafe_offset=1] == UInt8(0x8b):
-            print("PLY load FAILED (file is still gzip-compressed):", path_str)
-        else:
-            print("PLY load FAILED (missing 'ply' magic, not a PLY file):", path_str)
+        var gzipped = file_size >= 2 and file_buf[] == UInt8(0x1f) and file_buf[unsafe_offset=1] == UInt8(0x8b)
         line_buf.unsafe_free(); file_buf.unsafe_free()
-        return Int32(0)
+        return PlyStatus.gzip if gzipped else PlyStatus.not_ply
 
     var is_le = True       # little-endian
     var is_ascii = False
@@ -311,12 +312,9 @@ def load_ply(
                 face_extra += _ply_type_size(line_buf, 1)   # per-face scalar (e.g. face_indices) after the index list
 
     if n_verts <= 0 or n_faces <= 0:
-        if not quiet:
-            print("PLY load FAILED (header declares", n_verts, "vertices and",
-                  n_faces, "faces):", path_str)
         line_buf.unsafe_free(); prop_roles.unsafe_free(); prop_sizes.unsafe_free()
         prop_is_double.unsafe_free(); file_buf.unsafe_free()
-        return Int32(0)
+        return PlyStatus.no_geometry
 
     var pts     = unsafe_alloc[Float32](n_verts * 3)
     var uvs_buf = unsafe_alloc[Float32](n_verts * 2)
@@ -493,4 +491,4 @@ def load_ply(
         out_normals[]     = Ptr[Float32].unsafe_dangling()
         out_has_normals[] = Int32(0)
 
-    return Int32(1)
+    return PlyStatus.ok

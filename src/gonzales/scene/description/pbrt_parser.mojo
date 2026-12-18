@@ -37,7 +37,7 @@ from gonzales.core.transform import matrix_multiply, matrix_invert, transform_po
 from gonzales.scene.accel.bvh import BVH2Node, BVH4, SceneView, build_bvh2, build_bvh2_split, build_bvh4, free_bvh4, collapse_bvh_wide
 from gonzales.core.spectrum import SpectralHandle
 from gonzales.core.sampling import gaussian_norm, ThinLens, TileSamplerParams
-from gonzales.scene.shapes.ply import load_ply
+from gonzales.scene.shapes.ply import load_ply, PlyStatus
 from gonzales.scene.shapes.ply_prefetch import PlyPrefetch, scan_plys, load_all_plys
 from gonzales.scene.description.displacement_builder import apply_shape_displacement, apply_subdiv_displacement, subdiv_host_surface, load_subdiv_meshes
 from gonzales.scene.shapes.displacement import DisplacedMesh, DisplacedTri
@@ -1432,7 +1432,7 @@ def handle_shape(handle: Ptr[PbrtScanner],
                        full_path[unsafe_offset=fp_len-3] == UInt8(46) and
                        full_path[unsafe_offset=fp_len-2] == UInt8(103) and
                        full_path[unsafe_offset=fp_len-1] == UInt8(122))
-        var ok = Int32(0)
+        var ok = PlyStatus.none
         var cache_i = -1 if (ends_gz or want_fid) else s[].ply_cache[].lookup(ply_path)
         if cache_i >= 0:
             ref pc = s[].ply_cache[]
@@ -1446,7 +1446,7 @@ def handle_shape(handle: Ptr[PbrtScanner],
             ply_has_nrm[] = pc.has_nrm[unsafe_offset=cache_i]
             if pc.has_nrm[unsafe_offset=cache_i] != Int32(0):
                 ply_nrm[] = pc.nrm[unsafe_offset=cache_i]
-            ok = Int32(1)
+            ok = PlyStatus.ok
         if ends_gz:
             var ap = unsafe_alloc[UInt8](fp_len - 2)
             for ci in range(fp_len - 3): ap[unsafe_offset=ci] = full_path[unsafe_offset=ci]
@@ -1461,12 +1461,13 @@ def handle_shape(handle: Ptr[PbrtScanner],
                     pass
                 if not exists(ap_str):
                     print("PLY gunzip FAILED (is `gzip` installed?):", gz_str)
-            ok = load_ply(ap, ply_pts, ply_nv, ply_idx, ply_nt, ply_uvs, ply_has_uvs, ply_nrm, ply_has_nrm, False, want_fid, ply_fid)
+            ok = load_ply(ap, ply_pts, ply_nv, ply_idx, ply_nt, ply_uvs, ply_has_uvs, ply_nrm, ply_has_nrm, want_face_ids=want_fid, out_face_ids=ply_fid)
             ap.unsafe_free()
-        if ok == 0:
-            ok = load_ply(full_path, ply_pts, ply_nv, ply_idx, ply_nt, ply_uvs, ply_has_uvs, ply_nrm, ply_has_nrm, False, want_fid, ply_fid)
-        if ok == 0:
-            print("PLY load FAILED:", String(unsafe_from_utf8_ptr=full_path.as_imm()))
+        if ok != PlyStatus.ok:
+            ok = load_ply(full_path, ply_pts, ply_nv, ply_idx, ply_nt, ply_uvs, ply_has_uvs, ply_nrm, ply_has_nrm, want_face_ids=want_fid, out_face_ids=ply_fid)
+        if ok != PlyStatus.ok:
+            # A mesh that fails to load is just missing, and a scene without its subject can look plausible: say why.
+            print("PLY load FAILED (" + ok.text() + "):", String(unsafe_from_utf8_ptr=full_path.as_imm()))
             full_path.unsafe_free()
             ply_pts.unsafe_free(); ply_nv.unsafe_free(); ply_idx.unsafe_free(); ply_nt.unsafe_free()
             ply_uvs.unsafe_free(); ply_has_uvs.unsafe_free(); ply_nrm.unsafe_free(); ply_has_nrm.unsafe_free(); ply_fid.unsafe_free()
