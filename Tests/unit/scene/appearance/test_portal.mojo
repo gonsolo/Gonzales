@@ -1,4 +1,4 @@
-"""pbrt's portal light is one-sided: light comes in against portalFrame.z = p03 x p01."""
+"""Portal lights are one-sided as in pbrt: light comes in against portalFrame.z = p03 x p01."""
 from std.testing import assert_true, assert_false, TestSuite
 from gonzales.core.geometry import Point3f, Vec3f
 from gonzales.scene.appearance.portal_light import portal_passes

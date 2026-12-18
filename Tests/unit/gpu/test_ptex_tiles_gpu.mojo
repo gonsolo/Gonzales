@@ -146,7 +146,7 @@ def test_gpu_tiles_match_the_full_face() raises:
                 if bad < 6:
                     print("lookup", i, "gpu", g[3 * i], g[3 * i + 1], g[3 * i + 2], "cpu", c.r, c.g, c.b)
                 bad += 1
-    var asked = 0
+    var asked: Int
     with d_pool.create_sub_buffer[DType.uint8](0, 16).map_to_host() as h:
         asked = Int(h.unsafe_ptr().unsafe_offset(TILE_REQ_COUNT).unsafe_bitcast[UInt32]()[])
     print("tiled lookups on the GPU:", N, "mismatches", bad, "requests", asked)

@@ -1,4 +1,4 @@
-"""pbrt's conductor "reflectance": F0 = r in air, the metal's Fresnel against the coat under one."""
+"""Conductor "reflectance" as in pbrt: F0 = r in air, the metal's Fresnel against the coat under one."""
 from std.math import abs
 from std.testing import assert_true, TestSuite
 from gonzales.core.geometry import RGB

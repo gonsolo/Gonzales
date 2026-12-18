@@ -100,7 +100,7 @@ def test_chromatic_coefficient_is_not_flat() raises:
 
 
 def test_medium_absorption_is_pbrts_sigma_a() raises:
-    """sigma_t - sigma_s on each lane is pbrt's RGBUnboundedSpectrum(sigma_a), not a by-product of fitting the RGB
+    """`sigma_t - sigma_s` on each lane is pbrt's RGBUnboundedSpectrum(sigma_a), not a by-product of fitting the RGB
     sum and ratio (that read 8% low at 550 nm here and rendered the ball 3% bright in green)."""
     var loaded = load_spectral_context(DATA_DIR)
     if not loaded[0]:

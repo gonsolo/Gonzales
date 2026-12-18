@@ -255,7 +255,7 @@ def test_imagemap_uv_mapping_is_recorded() raises:
 
 
 def test_planar_mapping_follows_the_ctm() raises:
-    """pbrt's PlanarMapping reads the hit in the Texture's space: s = du + v1 . (textureFromWorld p)."""
+    """PlanarMapping reads the hit in the Texture's space: s = du + v1 . (textureFromWorld p)."""
     var s = _state()
     for i in range(16): s[].ctm[i] = Float32(1) if i % 5 == 0 else Float32(0)
     s[].ctm[12] = 2   # texture space = world shifted by +2 in x

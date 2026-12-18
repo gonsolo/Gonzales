@@ -1,4 +1,4 @@
-"""pbrt's TextureMapping2D on an image lookup, then its V-flip t -> 1 - t."""
+"""Image lookups use pbrt's TextureMapping2D, then its V-flip t -> 1 - t."""
 from gonzales.core.ptr import Ptr
 from std.math import abs, pi
 from std.memory.alloc import unsafe_alloc
