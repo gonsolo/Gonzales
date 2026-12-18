@@ -30,6 +30,7 @@ from gonzales.transport.shade_context import ShadeContext, LightContext, GIPendi
 from _shade_fixture import make_shade_context, null_light_context
 from gonzales.transport.texturing import _get_tri_verts, _apply_normal_map
 from gonzales.transport.restir_gi import gi_reservoir_io_null
+from gonzales.scene.appearance.materials import MatKind
 
 comptime EPS: Float32 = 1e-3
 
@@ -60,7 +61,7 @@ def _make_triangle_mesh(p0: Vec3f, p1: Vec3f, p2: Vec3f) -> TriangleMesh:
     )
 
 def _make_material(albedo: RGB, normal_tex_idx: Int32) -> Material:
-    return Material(Int8(1), Int8(0), Int8(0), Int8(0), albedo, RGB(Float32(0.0)),
+    return Material(MatKind.diffuse, Int8(0), Int8(0), Int8(0), albedo, RGB(Float32(0.0)),
         Int32(-1), Float32(0.0), Float32(0.0), normal_tex_idx, Int32(-1), Float32(1.0), Int32(-1), Int32(-1),
         RGB(Float32(0.0)), RGB(Float32(0.0)), Float32(1.0), Float32(1.0), Int32(-1), RGB(Float32(1.0)), RGB(Float32(0.0)), RGB(Float32(1.0)), Int32(-1), Float32(1.0), Float32(0.0))
 
@@ -80,7 +81,7 @@ def _make_path(org: Vec3f, dir: Vec3f) -> PathState:
     return PathState(
         Ray(Point3f(org[0], org[1], org[2]), Vec3f(dir[0], dir[1], dir[2])),
         SpectralSample(Float32(1.0)), SpectralSample(Float32(0.0)), RGB(Float32(0.0)),
-        Int32(0), UInt64(1), UInt64(1), Int8(1), Int8(0), Int8(0), Int8(0), Int8(0), Vec3f(Float32(0.0)), Vec3f(Float32(0.0)),
+        Int32(0), UInt64(1), UInt64(1), Int8(1), Int8(0), MatKind.none, Int8(0), Int8(0), Vec3f(Float32(0.0)), Vec3f(Float32(0.0)),
         Float32(0.0), Int32(-1), Float32(1.0), Float32(1.0), Float32(1.0), Int32(0), UInt64(0),
         SampledWavelengths(Float32(0.0), Float32(0.0), Float32(0.0), Float32(0.0)),
         Float32(0.0),   # mis_null_dist

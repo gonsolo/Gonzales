@@ -41,6 +41,7 @@ from std.sys import has_accelerator, size_of
 from gonzales.gpu.scene import GpuSceneHandle
 from gonzales.transport.sss_walk import _sss_walk_step, WalkTracer
 from gonzales.scene.shapes.primitives import PrimKind, is_surface_tri
+from gonzales.scene.appearance.materials import MatKind
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
@@ -311,7 +312,7 @@ def gen_primary_rays_wavefront_gpu(
         SpectralSample(Float32(0.0)),
         RGB(Float32(0.0)),
         Int32(0), pcg_state, pcg_inc,
-        Int8(0) if skip else Int8(1), Int8(0), Int8(0), Int8(0), Int8(0), Vec3f(Float32(0.0)), Vec3f(Float32(0.0)),
+        Int8(0) if skip else Int8(1), Int8(0), MatKind.none, Int8(0), Int8(0), Vec3f(Float32(0.0)), Vec3f(Float32(0.0)),
         Float32(0.0),
         lens.medium,
         Float32(1.0),   # current_dielectric_ior (vacuum)
@@ -365,7 +366,7 @@ def compact_by_kind_gpu(
     var act = False
     if i < Int(src_count[unsafe_offset=0]):
         p = Int(src_idx[unsafe_offset=i])
-        act = Int32(paths[unsafe_offset=p].pending_mat) == kind
+        act = Int32(paths[unsafe_offset=p].pending_mat.index()) == kind
     var pos = warp_append(counter, act)
     if act:
         idx[unsafe_offset=pos] = Int32(p)
@@ -2101,7 +2102,7 @@ def gen_primary_rays_gpu(
         SpectralSample(Float32(0.0)),
         RGB(Float32(0.0)),
         Int32(0), pcg_state, pcg_inc,
-        Int8(1), Int8(0), Int8(0), Int8(0), Int8(0), Vec3f(Float32(0.0)), Vec3f(Float32(0.0)),
+        Int8(1), Int8(0), MatKind.none, Int8(0), Int8(0), Vec3f(Float32(0.0)), Vec3f(Float32(0.0)),
         Float32(0.0),
         lens.medium,
         Float32(1.0),   # current_dielectric_ior (vacuum)

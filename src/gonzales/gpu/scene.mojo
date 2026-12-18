@@ -1075,8 +1075,8 @@ struct GpuSceneHandle(Movable):
     # 1-element buffers, BDPT/SPPM GPU dispatch, Stage 3/4 not wired yet).
     var spectral: SpectralBuffers
 
-    def has_material(self, kind: Int8) -> Bool:
-        return (self.mat_kind_mask >> Int32(kind)) & Int32(1) != Int32(0)
+    def has_material(self, kind: MatKind) -> Bool:
+        return (self.mat_kind_mask >> Int32(kind.index())) & Int32(1) != Int32(0)
 
     def scene_descriptor(mut self) -> SceneView:
         """The whole device-resident scene as ONE kernel argument. Kernels
@@ -1630,10 +1630,10 @@ def gpu_upload_scene(
             var kind_mask = Int32(0)
             var has_walk = False
             for mi in range(Int(s.material_count)):
-                kind_mask |= Int32(1) << Int32(s.materials[unsafe_offset=mi].type)
+                kind_mask |= Int32(1) << Int32(s.materials[unsafe_offset=mi].type.index())
                 if s.materials[unsafe_offset=mi].sss_walk != Int8(0):
                     has_walk = True
-                    kind_mask |= Int32(1) << Int32(MatKind.diffuse)
+                    kind_mask |= Int32(1) << Int32(MatKind.diffuse.index())
                 if s.materials[unsafe_offset=mi].type == MatKind.interface:
                     has_iface_mat = True
                 if s.materials[unsafe_offset=mi].is_specular_glass() and not env_on["GONZALES_NO_MNEE"]():

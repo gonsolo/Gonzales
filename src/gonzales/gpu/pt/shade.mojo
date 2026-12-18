@@ -147,7 +147,7 @@ def shade_diffuse_gpu[mnee: Bool, defer_only: Bool = False](
     var path_ptr = paths.unsafe_offset(tid)
     if path_ptr[].pending_mat != MatKind.diffuse:
         return
-    path_ptr[].pending_mat = Int8(0)
+    path_ptr[].pending_mat = MatKind.none
     var inter = intersections[unsafe_offset=tid]
     if path_ptr[].sss.exiting != Int32(0):
         _shade_sss_exit[True](path_ptr, inter, ctx_ptr[])
@@ -190,7 +190,7 @@ def shade_coated_diffuse_gpu[defer_only: Bool = False](
     var path_ptr = paths.unsafe_offset(tid)
     if path_ptr[].pending_mat != MatKind.coated_diffuse:
         return
-    path_ptr[].pending_mat = Int8(0)
+    path_ptr[].pending_mat = MatKind.none
     var inter = intersections[unsafe_offset=tid]
     var mat = sd.materials[unsafe_offset=Int(inter.primId.materialIndex)]
     mat = mat.glossy_filtered(path_ptr[].min_ray_pdf, sd.filterGlossy)
@@ -216,7 +216,7 @@ def shade_diffuse_transmit_gpu(
     var path_ptr = paths.unsafe_offset(tid)
     if path_ptr[].pending_mat != MatKind.diffuse_transmit:
         return
-    path_ptr[].pending_mat = Int8(0)
+    path_ptr[].pending_mat = MatKind.none
     var inter = intersections[unsafe_offset=tid]
     var ctx = _shade_context(sd, sobol_matrices, path_idx=tid, shadow_tasks=shadow_tasks)
     ctx.motion = ctx.motion.at(path_ptr[].time)
@@ -301,7 +301,7 @@ def shade_conductor_gpu(
     var path_ptr = paths.unsafe_offset(tid)
     if path_ptr[].pending_mat != MatKind.conductor:
         return
-    path_ptr[].pending_mat = Int8(0)
+    path_ptr[].pending_mat = MatKind.none
     var inter = intersections[unsafe_offset=tid]
     var mat = sd.materials[unsafe_offset=Int(inter.primId.materialIndex)]
     mat = mat.glossy_filtered(path_ptr[].min_ray_pdf, sd.filterGlossy)
@@ -412,7 +412,7 @@ def shade_measured_gpu(
     var path_ptr = paths.unsafe_offset(tid)
     if path_ptr[].pending_mat != MatKind.measured:
         return
-    path_ptr[].pending_mat = Int8(0)
+    path_ptr[].pending_mat = MatKind.none
     var inter = intersections[unsafe_offset=tid]
     var mat = sd.materials[unsafe_offset=Int(inter.primId.materialIndex)]
     var ctx = _shade_context(sd, sobol_matrices, path_idx=tid, shadow_tasks=shadow_tasks)
@@ -439,7 +439,7 @@ def shade_dielectric_gpu(
     var path_ptr = paths.unsafe_offset(tid)
     if path_ptr[].pending_mat != MatKind.dielectric:
         return
-    path_ptr[].pending_mat = Int8(0)
+    path_ptr[].pending_mat = MatKind.none
     var inter = intersections[unsafe_offset=tid]
     var mat = sd.materials[unsafe_offset=Int(inter.primId.materialIndex)]
     mat = mat.glossy_filtered(path_ptr[].min_ray_pdf, sd.filterGlossy)
@@ -469,7 +469,7 @@ def shade_thin_dielectric_gpu(
     var path_ptr = paths.unsafe_offset(tid)
     if path_ptr[].pending_mat != MatKind.thin_dielectric:
         return
-    path_ptr[].pending_mat = Int8(0)
+    path_ptr[].pending_mat = MatKind.none
     var inter = intersections[unsafe_offset=tid]
     var mat = sd.materials[unsafe_offset=Int(inter.primId.materialIndex)]
     shade_thin_dielectric(path_ptr, inter, sd.meshes, mat, sd.spheres, sd.cycles, sd.instances, sd.curves, sd.motion)
@@ -494,7 +494,7 @@ def shade_coated_conductor_gpu(
     var path_ptr = paths.unsafe_offset(tid)
     if path_ptr[].pending_mat != MatKind.coated_conductor:
         return
-    path_ptr[].pending_mat = Int8(0)
+    path_ptr[].pending_mat = MatKind.none
     var inter = intersections[unsafe_offset=tid]
     var mat = sd.materials[unsafe_offset=Int(inter.primId.materialIndex)]
     mat = mat.glossy_filtered(path_ptr[].min_ray_pdf, sd.filterGlossy)
@@ -522,7 +522,7 @@ def shade_interface_gpu(
     var path_ptr = paths.unsafe_offset(tid)
     if path_ptr[].pending_mat != MatKind.interface:
         return
-    path_ptr[].pending_mat = Int8(0)
+    path_ptr[].pending_mat = MatKind.none
     var inter = intersections[unsafe_offset=tid]
     shade_interface(path_ptr, inter)
 
@@ -546,7 +546,7 @@ def shade_hair_gpu(
     var path_ptr = paths.unsafe_offset(tid)
     if path_ptr[].pending_mat != MatKind.hair:
         return
-    path_ptr[].pending_mat = Int8(0)
+    path_ptr[].pending_mat = MatKind.none
     var inter = intersections[unsafe_offset=tid]
     var mat = sd.materials[unsafe_offset=Int(inter.primId.materialIndex)]
     mat = mat.glossy_filtered(path_ptr[].min_ray_pdf, sd.filterGlossy)

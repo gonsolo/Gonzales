@@ -25,6 +25,7 @@ from gonzales.transport.restir_gi import GIReservoirIO, gi_reservoir_io_null
 from gonzales.integrators.pt.restir_sms import SMSReservoirIO, sms_reservoir_io_null
 from gonzales.integrators.pt.restir_vol import VolReservoirIO, vol_reservoir_io_null
 from gonzales.scene.shapes.primitives import PrimKind
+from gonzales.scene.appearance.materials import MatKind
 
 
 @always_inline
@@ -205,7 +206,7 @@ def render_tile[Osp: Origin[mut=True]](
                     SpectralSample(Float32(0.0)),
                     RGB(Float32(0.0)),
                     Int32(0), pcg_state, pcg_inc,
-                    Int8(1), Int8(0), Int8(0), Int8(0), Int8(0), Vec3f(Float32(0.0)), Vec3f(Float32(0.0)),
+                    Int8(1), Int8(0), MatKind.none, Int8(0), Int8(0), Vec3f(Float32(0.0)), Vec3f(Float32(0.0)),
                     Float32(0.0),
                     sp.lens.medium,
                     Float32(1.0),   # current_dielectric_ior (vacuum)

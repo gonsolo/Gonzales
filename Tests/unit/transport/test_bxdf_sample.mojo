@@ -1,6 +1,7 @@
 from std.math import abs, sqrt
 from std.testing import assert_true, assert_false, TestSuite
 from gonzales.core.geometry import RGB, Vec3f, reflect, INV_PI, Point2f
+from gonzales.scene.appearance.materials import MatKind
 from gonzales.transport.bxdf import (
     GeomContext, Material, BxDFFlags,
     bxdf_sample_conductor, bxdf_sample_dielectric, bxdf_sample_thin_dielectric,
@@ -19,7 +20,7 @@ def _simd_len(v: Vec3f) -> Float32:
     return sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
 
 def _make_material(albedo: RGB, roughU: Float32, roughV: Float32) -> Material:
-    return Material(Int8(0), Int8(0), Int8(0), Int8(0), albedo, RGB(Float32(0.0)),
+    return Material(MatKind.none, Int8(0), Int8(0), Int8(0), albedo, RGB(Float32(0.0)),
         Int32(-1), roughU, roughV, Int32(-1), Int32(-1), Float32(1.0), Int32(-1), Int32(-1),
         RGB(Float32(0.0)), RGB(Float32(0.0)), Float32(1.0), Float32(1.0), Int32(-1),
         RGB(Float32(1.0)), RGB(Float32(0.0)), RGB(Float32(1.0)), Int32(-1), Float32(1.0), Float32(0.0))

@@ -8,6 +8,7 @@ from gonzales.core.geometry import RGB, Point3f, Vec3f
 from gonzales.transport.render_state import PathState, MIN_RAY_PDF_NONE, SssWalk
 from gonzales.core.geometry import Ray
 from gonzales.core.spectrum import SpectralSample, SampledWavelengths
+from gonzales.scene.appearance.materials import MatKind
 
 comptime EPS: Float32 = 1e-4
 
@@ -30,7 +31,7 @@ def _dummy_path(estimate: SpectralSample, albedo: RGB) -> PathState:
         UInt64(1),          # pcgInc
         Int8(1),            # active
         Int8(0),            # specularBounce
-        Int8(0),            # pending_mat
+        MatKind.none,       # pending_mat
         Int8(0),            # volume_scattered
         Int8(0),            # at_cap
         Vec3f(Float32(0.0)),  # last_ns_n

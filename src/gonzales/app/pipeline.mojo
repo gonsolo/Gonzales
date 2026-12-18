@@ -9,6 +9,7 @@ from std.sys.info import size_of
 from max.gpu.host import DeviceBuffer, DeviceContext, HostBuffer
 from gonzales.scene.appearance.footprint import camera_footprint
 from gonzales.scene.description.pbrt_parser import ParsedScene_Mojo, mojo_parsed_free, mojo_parsed_scene_descriptor, mojo_apply_overrides
+from gonzales.scene.appearance.materials import MatKind
 from gonzales.scene.description.scene_loader import mojo_parse_scene_any
 from gonzales.cpu.pt import render_all_tiles
 from gonzales.integrators.film import normalize_film, apply_film_sensor
@@ -1784,11 +1785,11 @@ def debug_trace_pixel(
                                Vec3f(hx, hy, hz), motion=MotionTable.none())
         var gnx = gn_v.x; var gny = gn_v.y; var gnz = gn_v.z
         if mesh_idx >= 0:
-            print("  bounce", bounce, "HIT mesh", mesh_idx, "matType", Int(mat.type), "t", inter[unsafe_offset=0].tHit, "p", hx, hy, hz, "gN", gnx, gny, gnz)
+            print("  bounce", bounce, "HIT mesh", mesh_idx, "matType", mat.type, "t", inter[unsafe_offset=0].tHit, "p", hx, hy, hz, "gN", gnx, gny, gnz)
         else:
-            print("  bounce", bounce, "HIT sphere", Int(inter[unsafe_offset=0].primId.id1), "matType", Int(mat.type), "t", inter[unsafe_offset=0].tHit, "p", hx, hy, hz, "gN", gnx, gny, gnz)
+            print("  bounce", bounce, "HIT sphere", Int(inter[unsafe_offset=0].primId.id1), "matType", mat.type, "t", inter[unsafe_offset=0].tHit, "p", hx, hy, hz, "gN", gnx, gny, gnz)
 
-        if Int(mat.type) == 4:
+        if mat.type == MatKind.dielectric:
             # Dielectric — mirror shade_dielectric's decision (no RNG: report Fresnel, follow transmit)
             var ior = mat.albedo.r
             var di = dielectric_interface(Vec3f(gnx, gny, gnz), Vec3f(dx, dy, dz), ior,
@@ -1827,7 +1828,7 @@ def debug_trace_pixel(
                     rs = String(il2.pixels_ptr[unsafe_offset=(ay*iw2+ax)*3+0]) + " " + String(il2.pixels_ptr[unsafe_offset=(ay*iw2+ax)*3+1]) + " " + String(il2.pixels_ptr[unsafe_offset=(ay*iw2+ax)*3+2])
                 print("        REFLECT dir", rfx, rfy, rfz, "-> envmap uv", uv2[0], uv2[1], "rgb", rs)
             else:
-                print("        REFLECT dir", rfx, rfy, rfz, "-> hits mesh (occluded), matType", Int(psc[unsafe_offset=0].materials[unsafe_offset=Int(rint[unsafe_offset=0].primId.materialIndex)].type) if rint[unsafe_offset=0].hit != Int8(0) else -1)
+                print("        REFLECT dir", rfx, rfy, rfz, "-> hits mesh (occluded), matType", psc[unsafe_offset=0].materials[unsafe_offset=Int(rint[unsafe_offset=0].primId.materialIndex)].type if rint[unsafe_offset=0].hit != Int8(0) else MatKind.none)
             rint.unsafe_free()
             # Follow transmit branch (what pbrt did) if possible, else reflect
             if tir:
@@ -1846,7 +1847,7 @@ def debug_trace_pixel(
                 current_ior = new_current_ior
                 previous_ior = new_previous_ior
                 print("        -> TRANSMIT dir", dx, dy, dz, "new current_ior", current_ior, "new previous_ior", previous_ior)
-        elif Int(mat.type) == 5:
+        elif mat.type == MatKind.coated_diffuse:
             # CoatedDiffuse — mirror reflection off the coat only (ignore roughness/
             # transmit-into-base for this probe; just checking what the coat's
             # specular-ish lobe geometrically faces).
@@ -1869,12 +1870,12 @@ def debug_trace_pixel(
             else:
                 var ptype5 = Int(rint5[unsafe_offset=0].primId.type)
                 var pmatidx5 = Int(rint5[unsafe_offset=0].primId.materialIndex)
-                print("        COAT REFLECT dir", rfx5, rfy5, rfz5, "-> hit primType", ptype5, "matType", Int(psc[unsafe_offset=0].materials[unsafe_offset=pmatidx5].type), "matIdx", pmatidx5, "t", rint5[unsafe_offset=0].tHit)
+                print("        COAT REFLECT dir", rfx5, rfy5, rfz5, "-> hit primType", ptype5, "matType", psc[unsafe_offset=0].materials[unsafe_offset=pmatidx5].type, "matIdx", pmatidx5, "t", rint5[unsafe_offset=0].tHit)
             rint5.unsafe_free()
             ox = hx+nx5*Float32(0.0001); oy = hy+ny5*Float32(0.0001); oz = hz+nz5*Float32(0.0001)
             dx = rfx5; dy = rfy5; dz = rfz5
             print("        -> FOLLOW coat reflection (probe, ignores roughness)")
-        elif Int(mat.type) == 3:
+        elif mat.type == MatKind.conductor:
             # Conductor — mirror reflection only (ignore roughness for this probe).
             var facing3 = (dx*gnx + dy*gny + dz*gnz) < Float32(0.0)
             var nx3 = gnx if facing3 else -gnx
@@ -1895,12 +1896,12 @@ def debug_trace_pixel(
             else:
                 var ptype3 = Int(rint3[unsafe_offset=0].primId.type)
                 var pmatidx3 = Int(rint3[unsafe_offset=0].primId.materialIndex)
-                print("        REFLECT dir", rfx3, rfy3, rfz3, "-> hit primType", ptype3, "matType", Int(psc[unsafe_offset=0].materials[unsafe_offset=pmatidx3].type), "matIdx", pmatidx3, "t", rint3[unsafe_offset=0].tHit)
+                print("        REFLECT dir", rfx3, rfy3, rfz3, "-> hit primType", ptype3, "matType", psc[unsafe_offset=0].materials[unsafe_offset=pmatidx3].type, "matIdx", pmatidx3, "t", rint3[unsafe_offset=0].tHit)
             rint3.unsafe_free()
             ox = hx+nx3*Float32(0.0001); oy = hy+ny3*Float32(0.0001); oz = hz+nz3*Float32(0.0001)
             dx = rfx3; dy = rfy3; dz = rfz3
             print("        -> FOLLOW conductor reflection (probe, ignores roughness)")
-        elif Int(mat.type) == 1:
+        elif mat.type == MatKind.diffuse:
             # Diffuse — occlusion probe toward every light in the scene, offset
             # along the geometric normal like a real shadow ray would be.
             var ox1 = hx + gnx*Float32(0.0001)

@@ -3,20 +3,39 @@ from std.math import min, max, sqrt
 from gonzales.core.geometry import RGB, safe_sqrt, fast_div, fast_recip
 from gonzales.core.rng import PCG32
 
-struct MatKind:
-    comptime diffuse           = Int8(1)
-    comptime area_light        = Int8(2)
-    comptime conductor         = Int8(3)
-    comptime dielectric        = Int8(4)
-    comptime coated_diffuse    = Int8(5)
-    comptime diffuse_transmit  = Int8(6)
-    comptime coated_conductor  = Int8(7)
-    comptime mix               = Int8(8)
-    comptime thin_dielectric   = Int8(9)
-    comptime interface         = Int8(10)
-    comptime hair              = Int8(11)
-    comptime measured          = Int8(12)
-    comptime lamp              = Int8(13)   # Cycles' lamp: an area light rays pass after taking its light; no shadows
+enum MatKind(Writable):
+    case none   # no material: a GPU path with no per-material kernel pending
+    case diffuse
+    case area_light
+    case conductor
+    case dielectric
+    case coated_diffuse
+    case diffuse_transmit
+    case coated_conductor
+    case mix
+    case thin_dielectric
+    case interface
+    case hair
+    case measured
+    case lamp   # Cycles' lamp: an area light rays pass after taking its light; no shadows
+
+    def index(self) -> Int:
+        """The queue slot and mask bit of this kind."""
+        match self:
+            case .none: return 0
+            case .diffuse: return 1
+            case .area_light: return 2
+            case .conductor: return 3
+            case .dielectric: return 4
+            case .coated_diffuse: return 5
+            case .diffuse_transmit: return 6
+            case .coated_conductor: return 7
+            case .mix: return 8
+            case .thin_dielectric: return 9
+            case .interface: return 10
+            case .hair: return 11
+            case .measured: return 12
+            case .lamp: return 13
 
 struct LobeKind:
     """The BSDF a STORED vertex is re-evaluated with when something connects
@@ -50,7 +69,7 @@ struct PhotonKind:
 
 @fieldwise_init
 struct Material(TrivialRegisterPassable):
-    var type: Int8
+    var type: MatKind
     # 1 when this material is the BOUNDARY of a subsurface interior (its
     # medium interface's inside medium has Medium.is_sss). Set by
     # pbrt_parser's medium-interface binding pass. Boundary interactions on

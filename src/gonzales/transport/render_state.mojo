@@ -9,6 +9,7 @@ else was comments matching a name."""
 from gonzales.core.spectrum import SpectralSample, SampledWavelengths
 from gonzales.core.geometry import Point3f, Vec3f, RGB
 from gonzales.core.geometry import Ray
+from gonzales.scene.appearance.materials import MatKind
 
 @fieldwise_init
 struct FilterParams(TrivialRegisterPassable):
@@ -73,7 +74,7 @@ struct PathState(TrivialRegisterPassable):
     var pcgInc: UInt64
     var active: Int8
     var specularBounce: Int8   # 1 if previous scatter was a delta BSDF (mirror/glass)
-    var pending_mat: Int8      # GPU only: MatKind of material awaiting per-material kernel (0 = none)
+    var pending_mat: MatKind   # GPU only: the material awaiting its per-material kernel
     var volume_scattered: Int8 # 1 if this bounce was a volume scatter; shade_nee_core skips miss handling
     # 1 once this path has used its full `maxdepth` budget of REAL scattering
     # events. It is NOT dead yet: pbrt checks `depth++ >= maxDepth` at a

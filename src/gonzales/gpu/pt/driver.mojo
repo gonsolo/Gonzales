@@ -367,14 +367,14 @@ def _gpu_bounce_kernels(
     _bench_stage(handle, 16)
     if handle[].has_material(MatKind.mix):
         handle[].ctx.enqueue_function[compact_by_kind_gpu](
-            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + Int(MatKind.mix)), Int32(MatKind.mix),
+            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + MatKind.mix.index()), Int32(MatKind.mix.index()),
             grid_dim=grid_dim, block_dim=block_size,
         )
         handle[].ctx.enqueue_function[shade_mix_gpu](
             handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
             handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
             sd,
-            Int64(n), kind_idx, live_count.unsafe_offset(1 + Int(MatKind.mix)),
+            Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.mix.index()),
             grid_dim=grid_dim,
             block_dim=block_size,
         )
@@ -407,7 +407,7 @@ def _gpu_bounce_kernels(
     # (b) restricting deferral to a genuinely single-candidate call site.
     # --rt-hardware: the shade kernels defer their shadow rays (SHADOW_SLOTS per path) and the RT cores trace them after
     # the last material kernel. Without it shadow_ptr is dangling and every shadow ray is traced inline, as before.
-    _bench_stage(handle, 17 + Int(MatKind.mix))
+    _bench_stage(handle, 17 + MatKind.mix.index())
     var hw_shadow = use_vulkan_rt and hw_shadow_slots() > 0 and Int(handle[].shadow_slots) == SHADOW_SLOTS
     var usable_slots = hw_shadow_slots() if hw_shadow else 0
     var shadow_slots = SHADOW_SLOTS if hw_shadow else 1
@@ -450,7 +450,7 @@ def _gpu_bounce_kernels(
     handle[].ctx.enqueue_copy(handle[].shade_ctx_buf, Pointer(to=shared_ctx).unsafe_bitcast[UInt8]())
     if handle[].has_glass_material:
         handle[].ctx.enqueue_function[compact_by_kind_gpu](
-            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + Int(MatKind.diffuse)), Int32(MatKind.diffuse),
+            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + MatKind.diffuse.index()), Int32(MatKind.diffuse.index()),
             grid_dim=grid_dim, block_dim=block_size,
         )
         handle[].ctx.enqueue_function[shade_diffuse_gpu[True]](
@@ -458,7 +458,7 @@ def _gpu_bounce_kernels(
             handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
             sd,
             handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
-            Int64(n), kind_idx, live_count.unsafe_offset(1 + Int(MatKind.diffuse)),
+            Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.diffuse.index()),
             Int32(1) if use_restir else Int32(0),
             restir_read,
             restir_write,
@@ -475,7 +475,7 @@ def _gpu_bounce_kernels(
         )
     else:
         handle[].ctx.enqueue_function[compact_by_kind_gpu](
-            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + Int(MatKind.diffuse)), Int32(MatKind.diffuse),
+            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + MatKind.diffuse.index()), Int32(MatKind.diffuse.index()),
             grid_dim=grid_dim, block_dim=block_size,
         )
         if sw_shadow:
@@ -484,7 +484,7 @@ def _gpu_bounce_kernels(
                 handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
                 sd,
                 handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
-                Int64(n), kind_idx, live_count.unsafe_offset(1 + Int(MatKind.diffuse)),
+                Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.diffuse.index()),
                 Int32(1) if use_restir else Int32(0),
                 restir_read,
                 restir_write,
@@ -505,7 +505,7 @@ def _gpu_bounce_kernels(
                 handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
                 sd,
                 handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
-                Int64(n), kind_idx, live_count.unsafe_offset(1 + Int(MatKind.diffuse)),
+                Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.diffuse.index()),
                 Int32(1) if use_restir else Int32(0),
                 restir_read,
                 restir_write,
@@ -520,10 +520,10 @@ def _gpu_bounce_kernels(
                 grid_dim=grid_dim,
                 block_dim=block_size,
             )
-    _bench_stage(handle, 17 + Int(MatKind.diffuse))
+    _bench_stage(handle, 17 + MatKind.diffuse.index())
     if handle[].has_material(MatKind.coated_diffuse):
         handle[].ctx.enqueue_function[compact_by_kind_gpu](
-            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + Int(MatKind.coated_diffuse)), Int32(MatKind.coated_diffuse),
+            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + MatKind.coated_diffuse.index()), Int32(MatKind.coated_diffuse.index()),
             grid_dim=grid_dim, block_dim=block_size,
         )
         if sw_shadow:
@@ -532,7 +532,7 @@ def _gpu_bounce_kernels(
                 handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
                 sd,
                 handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
-                Int64(n), kind_idx, live_count.unsafe_offset(1 + Int(MatKind.coated_diffuse)),
+                Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.coated_diffuse.index()),
                 shadow_ptr,
                 handle[].shade_ctx_buf.unsafe_ptr().unsafe_bitcast[ShadeContext]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
                 grid_dim=grid_dim,
@@ -544,16 +544,16 @@ def _gpu_bounce_kernels(
                 handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
                 sd,
                 handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
-                Int64(n), kind_idx, live_count.unsafe_offset(1 + Int(MatKind.coated_diffuse)),
+                Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.coated_diffuse.index()),
                 shadow_ptr,
                 handle[].shade_ctx_buf.unsafe_ptr().unsafe_bitcast[ShadeContext]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
                 grid_dim=grid_dim,
                 block_dim=block_size,
             )
-    _bench_stage(handle, 17 + Int(MatKind.coated_diffuse))
+    _bench_stage(handle, 17 + MatKind.coated_diffuse.index())
     if handle[].has_material(MatKind.diffuse_transmit):
         handle[].ctx.enqueue_function[compact_by_kind_gpu](
-            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + Int(MatKind.diffuse_transmit)), Int32(MatKind.diffuse_transmit),
+            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + MatKind.diffuse_transmit.index()), Int32(MatKind.diffuse_transmit.index()),
             grid_dim=grid_dim, block_dim=block_size,
         )
         handle[].ctx.enqueue_function[shade_diffuse_transmit_gpu](
@@ -561,15 +561,15 @@ def _gpu_bounce_kernels(
             handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
             sd,
             handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
-            Int64(n), kind_idx, live_count.unsafe_offset(1 + Int(MatKind.diffuse_transmit)),
+            Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.diffuse_transmit.index()),
             shadow_ptr,
             grid_dim=grid_dim,
             block_dim=block_size,
         )
-    _bench_stage(handle, 17 + Int(MatKind.diffuse_transmit))
+    _bench_stage(handle, 17 + MatKind.diffuse_transmit.index())
     if handle[].has_material(MatKind.conductor):
         handle[].ctx.enqueue_function[compact_by_kind_gpu](
-            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + Int(MatKind.conductor)), Int32(MatKind.conductor),
+            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + MatKind.conductor.index()), Int32(MatKind.conductor.index()),
             grid_dim=grid_dim, block_dim=block_size,
         )
         handle[].ctx.enqueue_function[shade_conductor_gpu](
@@ -577,16 +577,16 @@ def _gpu_bounce_kernels(
             handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
             sd,
             handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
-            Int64(n), kind_idx, live_count.unsafe_offset(1 + Int(MatKind.conductor)),
+            Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.conductor.index()),
             shadow_ptr,
             _gsms_queue(handle),
             grid_dim=grid_dim,
             block_dim=block_size,
         )
-    _bench_stage(handle, 17 + Int(MatKind.conductor))
+    _bench_stage(handle, 17 + MatKind.conductor.index())
     if handle[].has_material(MatKind.measured):
         handle[].ctx.enqueue_function[compact_by_kind_gpu](
-            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + Int(MatKind.measured)), Int32(MatKind.measured),
+            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + MatKind.measured.index()), Int32(MatKind.measured.index()),
             grid_dim=grid_dim, block_dim=block_size,
         )
         handle[].ctx.enqueue_function[shade_measured_gpu](
@@ -594,15 +594,15 @@ def _gpu_bounce_kernels(
             handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
             sd,
             handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
-            Int64(n), kind_idx, live_count.unsafe_offset(1 + Int(MatKind.measured)),
+            Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.measured.index()),
             shadow_ptr,
             grid_dim=grid_dim,
             block_dim=block_size,
         )
-    _bench_stage(handle, 17 + Int(MatKind.measured))
+    _bench_stage(handle, 17 + MatKind.measured.index())
     if handle[].has_material(MatKind.dielectric):
         handle[].ctx.enqueue_function[compact_by_kind_gpu](
-            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + Int(MatKind.dielectric)), Int32(MatKind.dielectric),
+            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + MatKind.dielectric.index()), Int32(MatKind.dielectric.index()),
             grid_dim=grid_dim, block_dim=block_size,
         )
         handle[].ctx.enqueue_function[shade_dielectric_gpu](
@@ -610,29 +610,29 @@ def _gpu_bounce_kernels(
             handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
             sd,
             handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
-            Int64(n), kind_idx, live_count.unsafe_offset(1 + Int(MatKind.dielectric)),
+            Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.dielectric.index()),
             shadow_ptr,
             grid_dim=grid_dim,
             block_dim=block_size,
         )
-    _bench_stage(handle, 17 + Int(MatKind.dielectric))
+    _bench_stage(handle, 17 + MatKind.dielectric.index())
     if handle[].has_material(MatKind.thin_dielectric):
         handle[].ctx.enqueue_function[compact_by_kind_gpu](
-            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + Int(MatKind.thin_dielectric)), Int32(MatKind.thin_dielectric),
+            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + MatKind.thin_dielectric.index()), Int32(MatKind.thin_dielectric.index()),
             grid_dim=grid_dim, block_dim=block_size,
         )
         handle[].ctx.enqueue_function[shade_thin_dielectric_gpu](
             handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
             handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
             sd,
-            Int64(n), kind_idx, live_count.unsafe_offset(1 + Int(MatKind.thin_dielectric)),
+            Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.thin_dielectric.index()),
             grid_dim=grid_dim,
             block_dim=block_size,
         )
-    _bench_stage(handle, 17 + Int(MatKind.thin_dielectric))
+    _bench_stage(handle, 17 + MatKind.thin_dielectric.index())
     if handle[].has_material(MatKind.coated_conductor):
         handle[].ctx.enqueue_function[compact_by_kind_gpu](
-            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + Int(MatKind.coated_conductor)), Int32(MatKind.coated_conductor),
+            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + MatKind.coated_conductor.index()), Int32(MatKind.coated_conductor.index()),
             grid_dim=grid_dim, block_dim=block_size,
         )
         handle[].ctx.enqueue_function[shade_coated_conductor_gpu](
@@ -640,22 +640,22 @@ def _gpu_bounce_kernels(
             handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
             sd,
             handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
-            Int64(n), kind_idx, live_count.unsafe_offset(1 + Int(MatKind.coated_conductor)),
+            Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.coated_conductor.index()),
             shadow_ptr,
             grid_dim=grid_dim,
             block_dim=block_size,
         )
-    _bench_stage(handle, 17 + Int(MatKind.coated_conductor))
+    _bench_stage(handle, 17 + MatKind.coated_conductor.index())
     if handle[].has_material(MatKind.interface) or handle[].media.n_mediums > 0:
         handle[].ctx.enqueue_function[compact_by_kind_gpu](
-            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + Int(MatKind.interface)), Int32(MatKind.interface),
+            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + MatKind.interface.index()), Int32(MatKind.interface.index()),
             grid_dim=grid_dim, block_dim=block_size,
         )
         handle[].ctx.enqueue_function[shade_interface_gpu](
             handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
             handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
             sd,
-            Int64(n), kind_idx, live_count.unsafe_offset(1 + Int(MatKind.interface)),
+            Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.interface.index()),
             grid_dim=grid_dim,
             block_dim=block_size,
         )
@@ -668,10 +668,10 @@ def _gpu_bounce_kernels(
             grid_dim=grid_dim,
             block_dim=block_size,
         )
-    _bench_stage(handle, 17 + Int(MatKind.interface))
+    _bench_stage(handle, 17 + MatKind.interface.index())
     if handle[].has_material(MatKind.hair):
         handle[].ctx.enqueue_function[compact_by_kind_gpu](
-            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + Int(MatKind.hair)), Int32(MatKind.hair),
+            path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(1 + MatKind.hair.index()), Int32(MatKind.hair.index()),
             grid_dim=grid_dim, block_dim=block_size,
         )
         handle[].ctx.enqueue_function[shade_hair_gpu](
@@ -679,12 +679,12 @@ def _gpu_bounce_kernels(
             handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
             sd,
             handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
-            Int64(n), kind_idx, live_count.unsafe_offset(1 + Int(MatKind.hair)),
+            Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.hair.index()),
             hair_shadow_ptr,
             grid_dim=grid_dim,
             block_dim=block_size,
         )
-    _bench_stage(handle, 17 + Int(MatKind.hair))
+    _bench_stage(handle, 17 + MatKind.hair.index())
     _bench_stage(handle, 5)
     if sw_shadow or sw_shadow_hair:
         shadow_ptr = hair_shadow_ptr

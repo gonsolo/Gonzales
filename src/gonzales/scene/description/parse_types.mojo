@@ -1,5 +1,6 @@
 from std.collections import Array
 from gonzales.core.geometry import RGB, Vec3f, Point3f
+from gonzales.scene.appearance.materials import MatKind
 from gonzales.scene.shapes.displacement import DisplacedMesh, Rmip
 from gonzales.scene.description.disp_build import DispMesh
 from std.os.path import exists
@@ -64,7 +65,7 @@ struct AttributeState(Copyable, ImplicitlyCopyable, Movable):
 struct NamedMaterial(Copyable, ImplicitlyCopyable, Movable):
     var name:           String
     var albedo:         RGB
-    var kind:           Int8
+    var kind:           MatKind
     var ior:            Float32
     var coat_thickness: Float32   # coateddiffuse "thickness"
     var coat_alpha:     Float32   # coatedconductor "interface.roughness" as a GGX alpha
@@ -138,7 +139,7 @@ struct NamedMaterial(Copyable, ImplicitlyCopyable, Movable):
     def __init__(out self, name: String):
         self.name           = name
         self.albedo         = RGB(Float32(0.8), Float32(0.8), Float32(0.8))
-        self.kind           = Int8(0)
+        self.kind           = MatKind.none
         self.ior            = Float32(1.5)
         self.coat_thickness = Float32(0.01)
         self.coat_alpha     = Float32(0)
