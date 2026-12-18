@@ -1218,19 +1218,14 @@ def _hair_sample_dir_u(
 def ray_sphere_hit(center: Point3f, radius: Float32,
                   ray: Ray, t_min: Float32, t_max: Float32) -> Float32:
     """Exact ray-sphere intersection. Returns t of first hit in (t_min, t_max), or -1."""
-    var ocx = ray.origin.x - center.x
-    var ocy = ray.origin.y - center.y
-    var ocz = ray.origin.z - center.z
+    var oc = ray.origin - center
     # Use half-b form to avoid catastrophic cancellation
-    var a = ray.direction.x*ray.direction.x + ray.direction.y*ray.direction.y + ray.direction.z*ray.direction.z
-    var half_b = ocx*ray.direction.x + ocy*ray.direction.y + ocz*ray.direction.z
+    var a = ray.direction.length_sq()
+    var half_b = oc.dot(ray.direction)
     # pbrt-v4's discriminant a(r - |f|)(r + |f|), f the ray's closest point to the centre: half_b^2 - a*c cancels
     # for a distant origin, and the hit then lies inside the sphere far enough to shadow itself.
     var s = half_b / a
-    var fx = ocx - s * ray.direction.x
-    var fy = ocy - s * ray.direction.y
-    var fz = ocz - s * ray.direction.z
-    var lf = sqrt(fx*fx + fy*fy + fz*fz)
+    var lf = (oc - ray.direction * s).length()
     var disc = a * (radius - lf) * (radius + lf)
     if disc < Float32(0.0):
         return Float32(-1.0)
@@ -2453,10 +2448,8 @@ struct BVH4(TrivialRegisterPassable):
 
 
 def _bvh2_area(n: BVH2Node) -> Float32:
-    var dx = n.max.x - n.min.x
-    var dy = n.max.y - n.min.y
-    var dz = n.max.z - n.min.z
-    return dx * dy + dy * dz + dz * dx
+    var d = n.max - n.min
+    return d.x * d.y + d.y * d.z + d.z * d.x
 
 
 def _bvh4_collapse(

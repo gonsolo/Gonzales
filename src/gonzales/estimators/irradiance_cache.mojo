@@ -229,8 +229,7 @@ def _build_node(mut t: _Tree, mut order: List[Int], pts: List[Point3f], lo: Int,
     if hi - lo <= _LEAF:
         t.begin[k] = Int32(lo); t.end[k] = Int32(hi)
     else:
-        var ex = mx.x - mn.x; var ey = mx.y - mn.y; var ez = mx.z - mn.z
-        var axis = 0 if ex >= ey and ex >= ez else (1 if ey >= ez else 2)
+        var axis = (mx - mn).max_axis()
         var mid = (lo + hi) // 2
         _select(order, pts, lo, hi, mid, axis)
         _build_node(t, order, pts, lo, mid, near, d + 1)
@@ -269,8 +268,7 @@ def _select(mut order: List[Int], pts: List[Point3f], lo: Int, hi: Int, kth: Int
 
 @always_inline
 def _dist2(a: Point3f, b: Point3f) -> Float32:
-    var dx = a.x - b.x; var dy = a.y - b.y; var dz = a.z - b.z
-    return dx * dx + dy * dy + dz * dz
+    return (a - b).length_sq()
 
 
 def _outside_ior(ref sd: SceneView, x: Point3f, n: Vec3f, hit: Pointer[Intersection, MutUntrackedOrigin], *, motion: MotionTable) -> Float32:

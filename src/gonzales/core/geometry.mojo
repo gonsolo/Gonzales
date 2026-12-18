@@ -174,6 +174,10 @@ struct Vec3f(TrivialRegisterPassable, Writable):
         return self.x * b.x + self.y * b.y + self.z * b.z
 
     @always_inline
+    def max_axis(self) -> Int:
+        return 0 if self.x >= self.y and self.x >= self.z else (1 if self.y >= self.z else 2)
+
+    @always_inline
     def to_simd(self) -> Vec3f:
         return Vec3f(self.x, self.y, self.z)
 

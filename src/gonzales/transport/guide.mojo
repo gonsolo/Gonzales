@@ -396,14 +396,7 @@ struct _SplitCandidate(TrivialRegisterPassable):
     var hi: Point3f
 
 def _longest_axis(lo: Point3f, hi: Point3f) -> Int32:
-    var ex = hi.x - lo.x
-    var ey = hi.y - lo.y
-    var ez = hi.z - lo.z
-    if ex >= ey and ex >= ez:
-        return Int32(0)
-    if ey >= ez:
-        return Int32(1)
-    return Int32(2)
+    return Int32((hi - lo).max_axis())
 
 def _axis_mid(lo: Point3f, hi: Point3f, axis: Int32) -> Float32:
     if axis == Int32(0):

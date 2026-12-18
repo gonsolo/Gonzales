@@ -463,8 +463,8 @@ def _frames_kernel(prim_ids: Pointer[PrimId, MutUntrackedOrigin], curves: Pointe
         var curve = curve_at(curves, Int(p.id1))
         for piece in range(Int(p.id2) // 8, Int(p.id2) // 8 + Int(p.id2) % 8):
             var e = curve_piece_endpoints(curve, piece)
-            var dx = e[1].x - e[0].x; var dy = e[1].y - e[0].y; var dz = e[1].z - e[0].z
-            var l = sqrt(dx * dx + dy * dy + dz * dz)
+            var d = e[1] - e[0]; var dx = d.x; var dy = d.y; var dz = d.z
+            var l = d.length()
             if l < Float32(1e-20):
                 continue
             acc += SIMD[DType.float32, 16](dx * dx / l, dx * dy / l, dx * dz / l, dy * dy / l, dy * dz / l, dz * dz / l, abs(dx), abs(dy), abs(dz),

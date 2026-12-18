@@ -537,9 +537,8 @@ def grid_sample_density(grid: Grid, p_world: Vec3f) -> Float32:
     var py = m[1]*p_world[0] + m[5]*p_world[1] + m[9]*p_world[2] + m[13]
     var pz = m[2]*p_world[0] + m[6]*p_world[1] + m[10]*p_world[2] + m[14]
 
-    var ext_x = grid.p1.x - grid.p0.x
-    var ext_y = grid.p1.y - grid.p0.y
-    var ext_z = grid.p1.z - grid.p0.z
+    var ext = grid.p1 - grid.p0
+    var ext_x = ext.x; var ext_y = ext.y; var ext_z = ext.z
     if ext_x <= Float32(0.0) or ext_y <= Float32(0.0) or ext_z <= Float32(0.0):
         return Float32(0.0)
     var u = (px - grid.p0.x) / ext_x
