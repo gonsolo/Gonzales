@@ -638,10 +638,8 @@ def _sample_sphere_light_nee(
     light NEE block — a real (non-delta) pdf, caller must apply MIS."""
     if sph.isAreaLight == Int8(0):
         return _invalid_light_sample()
-    var to_cx = sph.center.x - hit_point[0]
-    var to_cy = sph.center.y - hit_point[1]
-    var to_cz = sph.center.z - hit_point[2]
-    var dc_sq = to_cx*to_cx + to_cy*to_cy + to_cz*to_cz
+    var to_c = sph.center.to_simd() - hit_point
+    var dc_sq = to_c.length_sq()
     var dc = sqrt(dc_sq)
     if dc < sph.radius or dc_sq == Float32(0.0):
         return _invalid_light_sample()
@@ -649,7 +647,7 @@ def _sample_sphere_light_nee(
     if sin2_max >= Float32(1.0):
         return _invalid_light_sample()
     var cos_max = sqrt(Float32(1.0) - sin2_max)
-    var zc = Vec3f(to_cx / dc, to_cy / dc, to_cz / dc)
+    var zc = to_c / dc
     var xc: Vec3f
     if (zc[0] if zc[0] >= Float32(0.0) else -zc[0]) < Float32(0.9):
         xc = cross(zc, Vec3f(Float32(1), Float32(0), Float32(0)))

@@ -1,6 +1,6 @@
 """The thinned hash grid and the gather disk SPPM's photons and VCM's light vertices share."""
 from gonzales.core.ptr import Ptr
-from std.math import sqrt, cos, sin, abs, min, max
+from std.math import sqrt, cos, sin, abs, min, max, floor
 from std.atomic import Atomic
 from std.collections import Array
 from std.memory import bitcast
@@ -13,6 +13,12 @@ from gonzales.scene.shapes.primitives import PrimKind
 
 
 comptime _HSIZE  = 1048576   # 2^20 hash buckets
+
+
+@always_inline
+def cell_of(p: Point3f, inv_cell: Float32) -> Tuple[Int, Int, Int]:
+    """The grid cell holding p, for cells 1 / inv_cell wide."""
+    return (Int(floor(p.x * inv_cell)), Int(floor(p.y * inv_cell)), Int(floor(p.z * inv_cell)))
 
 
 @always_inline

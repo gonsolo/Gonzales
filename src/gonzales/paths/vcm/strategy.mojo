@@ -193,7 +193,7 @@ def _vcm_merge_radius_at(ref sd: SceneView, p: Point3f, is_volume: Bool = False)
         return sd.vcmMergeR * scale
     var ceil = sd.vcmMergeR * scale
     var d = p - Point3f(sd.vcmCamX, sd.vcmCamY, sd.vcmCamZ)
-    var r = sd.vcmFootprint * scale * sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
+    var r = sd.vcmFootprint * scale * d.length()
     return min(ceil, max(r, ceil * Float32(1e-3)))
 
 

@@ -9,7 +9,7 @@ from gonzales.scene.shapes.motion import MotionTable
 from gonzales.core.geometry import dot, PI, Vec3f
 from gonzales.scene.appearance.materials import LobeKind
 from gonzales.scene.accel.bvh import SceneView, _is_real_ptr, curve_radius
-from gonzales.estimators.photon_grid import disk_measure, ribbon_measure, _HSIZE, _hash_cell, NEIGHBOUR_CELLS, neighbour_buckets, _PHOTON_BUCKET_CAP, grid_keep, grid_weight, gather_disk_coverage, gather_disk_contains, gather_ball_reach
+from gonzales.estimators.photon_grid import cell_of, disk_measure, ribbon_measure, _HSIZE, _hash_cell, NEIGHBOUR_CELLS, neighbour_buckets, _PHOTON_BUCKET_CAP, grid_keep, grid_weight, gather_disk_coverage, gather_disk_contains, gather_ball_reach
 from gonzales.transport.medium import MediumView
 from gonzales.scene.appearance.media import hg_phase
 from gonzales.core.spectrum import SpectralSample
@@ -107,9 +107,7 @@ def _bdpt_merge_from_cache(
     var kernel = MergeKernel.at(sd, cv, r2_pass, norm_pass)
     var r2 = kernel.r2
     var inv_eta_cv = VcmStrategies.inv_merge_density(sd, cv, mis_vc_weight_factor)
-    var cix = Int(floor(cv.pos.x * inv_cell))
-    var ciy = Int(floor(cv.pos.y * inv_cell))
-    var ciz = Int(floor(cv.pos.z * inv_cell))
+    var (cix, ciy, ciz) = cell_of(cv.pos, inv_cell)
     var budget = _vcm_budget_active(sd)
     # The finest level whose cell still covers this query's radius (level 0 --
     # the coarse grid -- when it is wider than a coarse cell, as before).
@@ -123,9 +121,7 @@ def _bdpt_merge_from_cache(
     var cap = Int(heads[unsafe_offset=_VCM_RANGES])
     var lrec = merge_next.unsafe_offset(cap * _VCM_MN_STRIDE + lvl * cap * _VCM_SORTED)
     var lrange = heads.unsafe_offset(_VCM_RANGES + _VCM_RANGE_HDR + 2 * lvl * _HSIZE)
-    var lcix = Int(floor(cv.pos.x * ic))
-    var lciy = Int(floor(cv.pos.y * ic))
-    var lciz = Int(floor(cv.pos.z * ic))
+    var (lcix, lciy, lciz) = cell_of(cv.pos, ic)
     var buckets = neighbour_buckets(lcix, lciy, lciz)
     for b in range(NEIGHBOUR_CELLS):
         var hl = buckets[b]

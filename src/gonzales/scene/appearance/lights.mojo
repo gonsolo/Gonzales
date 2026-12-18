@@ -53,9 +53,7 @@ struct AreaLight(TrivialRegisterPassable):
         self.emission = emission
         self.total_area = total_area
         self.kind = kind
-        self._pad0 = _pad0
-        self._pad1 = _pad1
-        self._pad2 = _pad2
+        self._pad0 = Int8(0); self._pad1 = Int8(0); self._pad2 = Int8(0)
         self.tri_cdf = tri_cdf
 
 
@@ -306,7 +304,7 @@ def point_light_at(motion: MotionTable, lights: Ptr[PointLight], k: Int) -> Poin
                              m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14])
         var a = l.axis
         var ma = Vec3f(m[0] * a.x + m[4] * a.y + m[8] * a.z, m[1] * a.x + m[5] * a.y + m[9] * a.z, m[2] * a.x + m[6] * a.y + m[10] * a.z)
-        var len2 = ma.x * ma.x + ma.y * ma.y + ma.z * ma.z
+        var len2 = ma.length_sq()
         if len2 > Float32(0):
             l.axis = ma * (Float32(1) / sqrt(len2))
     return l
@@ -320,5 +318,5 @@ def distant_light_at(motion: MotionTable, lights: Ptr[DistantLight], k: Int) -> 
     if moving:
         var d = l.direction
         var md = Vec3f(m[0] * d.x + m[4] * d.y + m[8] * d.z, m[1] * d.x + m[5] * d.y + m[9] * d.z, m[2] * d.x + m[6] * d.y + m[10] * d.z)
-        l.direction = md * (Float32(1) / sqrt(md.x * md.x + md.y * md.y + md.z * md.z))
+        l.direction = md.normalize()
     return l

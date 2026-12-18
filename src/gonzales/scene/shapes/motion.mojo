@@ -258,7 +258,7 @@ struct MotionTable(TrivialRegisterPassable, DevicePassable):
         var mo = Point3f(m[0] * o.x + m[4] * o.y + m[8] * o.z + m[12], m[1] * o.x + m[5] * o.y + m[9] * o.z + m[13],
                          m[2] * o.x + m[6] * o.y + m[10] * o.z + m[14])
         var md = Vec3f(m[0] * d.x + m[4] * d.y + m[8] * d.z, m[1] * d.x + m[5] * d.y + m[9] * d.z, m[2] * d.x + m[6] * d.y + m[10] * d.z)
-        return Ray(mo, md * (Float32(1) / sqrt(md.x * md.x + md.y * md.y + md.z * md.z)))
+        return Ray(mo, md.normalize())
 
     @always_inline
     def instance(self, instances: Ptr[Instance], k: Int) -> Instance:

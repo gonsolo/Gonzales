@@ -381,11 +381,7 @@ def shade_nee_core[use_gpu: Bool, enqueue_shadow: Bool](
             else:
                 # MIS: BSDF pdf vs sphere solid-angle pdf from previous shading point
                 var pdf_bsdf = path_ptr[].lastBsdfPdf
-                var ray_org = Vec3f(path_ptr[].ray.origin.x, path_ptr[].ray.origin.y, path_ptr[].ray.origin.z)
-                var to_c_x = sph.center.x - ray_org[0]
-                var to_c_y = sph.center.y - ray_org[1]
-                var to_c_z = sph.center.z - ray_org[2]
-                var dc_sq = to_c_x*to_c_x + to_c_y*to_c_y + to_c_z*to_c_z
+                var dc_sq = (sph.center - path_ptr[].ray.origin).length_sq()
                 var sin2_max = sph.radius * sph.radius / dc_sq
                 if sin2_max < Float32(1.0) and pdf_bsdf > Float32(0.0):
                     var cos_max = sqrt(Float32(1.0) - sin2_max)

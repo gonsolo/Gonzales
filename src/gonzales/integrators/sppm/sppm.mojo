@@ -45,7 +45,7 @@ from gonzales.integrators.pt.common import area_light_hit_cos
 from gonzales.transport.texturing import apply_surface_maps_at_hit, mix_amount_at, emission_at_hit
 from gonzales.scene.shapes.geom_normal import _geom_normal, _shading_normal_at
 from gonzales.estimators.photon_grid import (
-    _HSIZE, _hash_cell, NEIGHBOUR_CELLS, neighbour_buckets, _PHOTON_BUCKET_CAP, grid_reset_cell, grid_count, grid_keep, grid_coin_bits, grid_push, grid_weight,
+    cell_of, _HSIZE, _hash_cell, NEIGHBOUR_CELLS, neighbour_buckets, _PHOTON_BUCKET_CAP, grid_reset_cell, grid_count, grid_keep, grid_coin_bits, grid_push, grid_weight,
     gather_disk_contains, gather_disk_coverage, gather_ball_reach, disk_measure, ball_measure, ribbon_measure,
 )
 from gonzales.transport.shadow_media import shadow_transmittance
@@ -1642,9 +1642,7 @@ def _sppm_gather_one(
     # exactly once on the way into `tau` (see SPPMPixel.tau).
     var phi_rgb = RGB(Float32(0))   # each photon converted at its own wavelengths
     var M = Float32(0)
-    var cix = Int(floor(vp.pos.x * inv_cell))
-    var ciy = Int(floor(vp.pos.y * inv_cell))
-    var ciz = Int(floor(vp.pos.z * inv_cell))
+    var (cix, ciy, ciz) = cell_of(vp.pos, inv_cell)
     var buckets = neighbour_buckets(cix, ciy, ciz)
     for b in range(NEIGHBOUR_CELLS):
         var h = buckets[b]

@@ -237,11 +237,8 @@ struct Camera(TrivialRegisterPassable):
         pixel centres are at integers."""
         var c2w = self._c2w
         var r2c = self._r2c
-        var wx = world.x - c2w[unsafe_offset=12]
-        var wy = world.y - c2w[unsafe_offset=13]
-        var wz = world.z - c2w[unsafe_offset=14]
-        var dist = sqrt(wx*wx + wy*wy + wz*wz)
-        var w = Vec3f(wx, wy, wz)
+        var w = Vec3f(world.x, world.y, world.z) - Vec3f(c2w[unsafe_offset=12], c2w[unsafe_offset=13], c2w[unsafe_offset=14])
+        var dist = w.length()
         var a = Vec3f(c2w[], c2w[unsafe_offset=1], c2w[unsafe_offset=2])
         var b = Vec3f(c2w[unsafe_offset=4], c2w[unsafe_offset=5], c2w[unsafe_offset=6])
         var c = Vec3f(c2w[unsafe_offset=8], c2w[unsafe_offset=9], c2w[unsafe_offset=10])

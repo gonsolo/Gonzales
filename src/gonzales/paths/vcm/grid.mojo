@@ -11,7 +11,7 @@ from gonzales.scene.appearance.materials import LobeKind
 from gonzales.scene.shapes.primitives import Intersection, PrimId
 from gonzales.scene.accel.bvh import traverse_dispatch
 from gonzales.scene.accel.bvh import SceneView, test_spheres
-from gonzales.estimators.photon_grid import _HSIZE, _hash_cell, grid_reset_cell, grid_count, grid_keep, grid_coin_bits, grid_push
+from gonzales.estimators.photon_grid import cell_of, _HSIZE, _hash_cell, grid_reset_cell, grid_count, grid_keep, grid_coin_bits, grid_push
 from gonzales.paths.vcm.vertex import _BDPT_MAX_VERTS, BDPTVertex
 from gonzales.paths.vcm.eval import _bdpt_vertex_mis_scoped
 from gonzales.paths.vcm.strategy import _vcm_budget_active, _vcm_cap, _vcm_keep
@@ -70,9 +70,7 @@ def _bdpt_merge_slot_bucket(
     if not (lv.is_delta == Int32(0) and lv.is_light == Int32(0)
             and lv.mat_kind != LobeKind.sss_exit and _bdpt_vertex_mis_scoped(lv)):
         return -1
-    var ix = Int(floor(lvc[unsafe_offset=k].pos.x * inv_cell))
-    var iy = Int(floor(lvc[unsafe_offset=k].pos.y * inv_cell))
-    var iz = Int(floor(lvc[unsafe_offset=k].pos.z * inv_cell))
+    var (ix, iy, iz) = cell_of(lvc[unsafe_offset=k].pos, inv_cell)
     return _hash_cell(ix, iy, iz)
 
 
