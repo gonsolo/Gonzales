@@ -512,7 +512,7 @@ def sample_area_light_point(
     var lnl = dot(ln, ln)
     if lnl > Float32(0): ln = ln*(Float32(1)/sqrt(lnl))
     # Use shading normals when provided — they give the correct emission hemisphere.
-    if _is_real_ptr(lmesh.normals):
+    if lmesh.normals:
         var sn0 = mesh_normal(lmesh, lv0)
         var sn1 = mesh_normal(lmesh, lv1)
         var sn2 = mesh_normal(lmesh, lv2)

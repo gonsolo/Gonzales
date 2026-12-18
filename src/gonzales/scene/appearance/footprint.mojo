@@ -76,7 +76,7 @@ def tri_world(
     var p2 = mesh_pos(mesh, v2)
     var z = Vec3f(Float32(0), Float32(0), Float32(0))
     var n0 = z; var n1 = z; var n2 = z
-    var has_n = _is_real_ptr(mesh.normals)
+    var has_n = Bool(mesh.normals)
     if has_n:
         n0 = mesh_normal(mesh, v0)
         n1 = mesh_normal(mesh, v1)

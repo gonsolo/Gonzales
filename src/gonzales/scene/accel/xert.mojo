@@ -228,7 +228,7 @@ def xert_trace(accel: MutPointer[UInt8, MutAnyOrigin], ray: XeRayDesc, cv: XePro
                     for j in range(s0 + 1, s1, 5):
                         if pid >= Int(cv.subdiv[unsafe_offset=j]):
                             rec = j
-                    var sub = cv.meshes[unsafe_offset=Int(cv.subdiv[unsafe_offset=rec + 1])].subdiv[]
+                    var sub = cv.meshes[unsafe_offset=Int(cv.subdiv[unsafe_offset=rec + 1])].subdiv.unsafe_value()[]
                     var t_lim = min(ray.tmax, external_call["intel_get_hit_distance", Float32](q, UInt32(0)))
                     var dl = sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2])
                     var sh: Tuple[Bool, Float32, Float32, Float32, Int, Float32]
@@ -274,9 +274,9 @@ def xert_trace(accel: MutPointer[UInt8, MutAnyOrigin], ray: XeRayDesc, cv: XePro
             if is_curve:
                 h = intersect_curve(o3, unit, curve_at(cv.curves, Int(p.id1)), Int(p.id2) // 8, Int(p.id2) % 8, t_max * dlen)
             elif p.type == PrimKind.patch:   # a Bezier patch: id1 its mesh, id2 its stand-in triangle's first vertex index
-                h = intersect_patch(o3, unit, cv.meshes[unsafe_offset=Int(p.id1)].patches[unsafe_offset=Int(p.id2) // 3], t_max * dlen)
+                h = intersect_patch(o3, unit, cv.meshes[unsafe_offset=Int(p.id1)].patches.unsafe_value()[unsafe_offset=Int(p.id2) // 3], t_max * dlen)
             else:   # a displaced triangle: id1 its mesh, id2 its first vertex index
-                var dh = displaced_hit(cv.meshes[unsafe_offset=Int(p.id1)].disp, Int(p.id2) // 3, o3, unit, t_max * dlen, ray.tmin * dlen)
+                var dh = displaced_hit(cv.meshes[unsafe_offset=Int(p.id1)].disp.unsafe_value(), Int(p.id2) // 3, o3, unit, t_max * dlen, ray.tmin * dlen)
                 h = (dh[0] != Float32(0), dh[1], dh[2], dh[3])
             var t = h[1] / dlen
             if h[0] and t >= ray.tmin and t < t_max:
@@ -338,7 +338,7 @@ def xert_trace(accel: MutPointer[UInt8, MutAnyOrigin], ray: XeRayDesc, cv: XePro
                     for j in range(s0 + 1, s1, 5):
                         if cv.subdiv[unsafe_offset=j + 2] == hit.geom and cv.subdiv[unsafe_offset=j + 4] >= 0 and hit.prim >= cv.subdiv[unsafe_offset=j + 3]:
                             var k = Int(hit.prim - cv.subdiv[unsafe_offset=j + 3])
-                            var sub = cv.meshes[unsafe_offset=Int(cv.subdiv[unsafe_offset=j + 1])].subdiv[]
+                            var sub = cv.meshes[unsafe_offset=Int(cv.subdiv[unsafe_offset=j + 1])].subdiv.unsafe_value()[]
                             var prim = Int(cv.subdiv[unsafe_offset=Int(cv.subdiv[unsafe_offset=j + 4]) + k // 2])
                             var pk = prim_patch(sub.d, prim); var pi = pk[0]; var sq = sub_square(pk[2], pk[1])[0]
                             var ls = uv[0] + uv[1] if k % 2 == 0 else uv[0]

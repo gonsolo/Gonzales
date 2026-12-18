@@ -314,7 +314,7 @@ def _tri_point(ref sd: SceneView, p: PrimId, b1: Float32, b2: Float32) -> Tuple[
     var x = p0 * b0 + p1 * b1 + p2 * b2
     var n = cross(p1 - p0, p2 - p0)
     n = n * (Float32(1) / max(sqrt(dot(n, n)), Float32(1e-30)))
-    if _is_real_ptr(m.normals):
+    if m.normals:
         var ns = mesh_normal(m, i0) * b0 + mesh_normal(m, i1) * b1 + mesh_normal(m, i2) * b2
         if dot(ns, n) < Float32(0):
             n = -n

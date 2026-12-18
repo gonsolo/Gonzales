@@ -1366,9 +1366,9 @@ def _mesh_tri_hit(
 def _displaced_tri_hit(mesh: TriangleMesh, base_vidx: Int, ray_org: Vec3f, ray_dir: Vec3f, tMax: Float32) -> Tuple[Bool, Float32, Float32, Float32]:
     """A PrimId.type 9 or 10 triangle: the displaced surface over it (scene/shapes/displacement.mojo) or its Bezier patch,
     as intersect_triangle answers (a patch's (u, v) as the barycentrics)."""
-    if _is_real_ptr(mesh.patches):
-        return intersect_patch(ray_org, ray_dir, mesh.patches[unsafe_offset=base_vidx // 3], tMax)
-    var h = displaced_hit(mesh.disp, base_vidx // 3, ray_org, ray_dir, tMax)
+    if case .some(pa) = mesh.patches:
+        return intersect_patch(ray_org, ray_dir, pa[unsafe_offset=base_vidx // 3], tMax)
+    var h = displaced_hit(mesh.disp.unsafe_value(), base_vidx // 3, ray_org, ray_dir, tMax)
     return (h[0] != Float32(0), h[1], h[2], h[3])
 
 # A merged template's triangles through wide nodes. Returns (hit, tHit, u, v, triangle).

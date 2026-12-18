@@ -405,7 +405,7 @@ def test_shading_normal_at_interpolates_per_vertex_normals_barycentrically() rai
 
     meshes[].points.unsafe_free()
     meshes[].vertexIndices.unsafe_free()
-    meshes[].normals.unsafe_free()
+    meshes[].normals.unsafe_value().unsafe_free()
     meshes.unsafe_free()
 
 # ── _dielectric_bounce ───────────────────────────────────────────────────────

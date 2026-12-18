@@ -389,7 +389,7 @@ def _tex_lookup[use_gpu: Bool](
         var tri = _ptex_tri(inter)
         var pu = inter.u + inter.v   # pbrt's default triangle uv: (0,0), (1,0), (1,1)
         var pv = inter.v
-        if (mesh.uv_corners != Int32(0) or _is_real_ptr(mesh.uvs)):
+        if (mesh.uv_corners != Int32(0) or Bool(mesh.uvs)):
             var pw0 = Float32(1.0) - inter.u - inter.v
             pu = pw0*mesh_uv(mesh, v0)[0]   + inter.u*mesh_uv(mesh, v1)[0]   + inter.v*mesh_uv(mesh, v2)[0]
             pv = pw0*mesh_uv(mesh, v0)[1] + inter.u*mesh_uv(mesh, v1)[1] + inter.v*mesh_uv(mesh, v2)[1]

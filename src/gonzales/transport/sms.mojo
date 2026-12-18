@@ -647,7 +647,7 @@ def sms_mesh_frame(
     """(point, interpolated normal N, orthonormal triangle tangents, dN/ds along each, ok, triangle) at (bu, bv)."""
     var m = meshes[unsafe_offset=mi]
     var z = Vec3f(Float32(0.0))
-    if not _is_real_ptr(m.normals):
+    if not m.normals:
         return (z, z, z, z, z, z, False, Int32(-1))
     var v0 = Int(mesh_vi(m, tri_base)); var v1 = Int(mesh_vi(m, tri_base + 1)); var v2 = Int(mesh_vi(m, tri_base + 2))
     var p0 = mesh_pos(m, v0)

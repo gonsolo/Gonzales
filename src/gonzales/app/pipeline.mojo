@@ -1291,11 +1291,11 @@ def _xert_attach(ctx: DeviceContext, psc: Ptr[ParsedScene_Mojo], curves: Int, ma
                 leaves.append(c)
         if b < n_base:   # displaced triangles are boxes the trace loop intersects (scene/accel/xert.mojo)
             for g in range(len(ms)):
-                if _is_real_ptr(psc[].meshes[unsafe_offset=ms[g]].disp):
+                if case .some(dm) = psc[].meshes[unsafe_offset=ms[g]].disp:
                     for k in range(Int(psc[].mesh_n_tris[unsafe_offset=ms[g]])):
-                        if psc[].meshes[unsafe_offset=ms[g]].disp[].tris[unsafe_offset=k].ok():
+                        if dm[].tris[unsafe_offset=k].ok():
                             leaves.append(PrimId(Int64(ms[g]), Int64(3 * k), Int64(g), Int32(-1), PrimKind.displaced, Int8(0), Int8(0), Int8(0)))
-                elif _is_real_ptr(psc[].meshes[unsafe_offset=ms[g]].patches):   # Bezier patches, likewise
+                elif psc[].meshes[unsafe_offset=ms[g]].patches:   # Bezier patches, likewise
                     for k in range(Int(psc[].mesh_n_tris[unsafe_offset=ms[g]])):
                         leaves.append(PrimId(Int64(ms[g]), Int64(3 * k), Int64(g), Int32(-1), PrimKind.patch, Int8(0), Int8(0), Int8(0)))
         var n_procs = len(leaves) - Int(leaf_base[b])
@@ -1308,21 +1308,21 @@ def _xert_attach(ctx: DeviceContext, psc: Ptr[ParsedScene_Mojo], curves: Int, ma
         if b < n_base:   # displaced subdivision meshes: their sub-squares follow the leaves (scene/accel/xert.mojo)
             for g in range(len(ms)):
                 var sm = psc[].meshes[unsafe_offset=ms[g]]
-                if _is_real_ptr(sm.subdiv):
+                if case .some(sub) = sm.subdiv:
                     rec_at[g] = len(sd_blocks)
                     sd_blocks.append(Int32(n_procs + n_sub)); sd_blocks.append(Int32(ms[g])); sd_blocks.append(Int32(g))
                     sd_blocks.append(Int32(psc[].mesh_n_tris[unsafe_offset=ms[g]])); sd_blocks.append(Int32(-1))
-                    n_sub += Int(sm.subdiv[].d.lv[].prim[LEVELS])
+                    n_sub += Int(sub[].d.lv[].prim[LEVELS])
         sd_total += n_sub
         var proc_bounds = unsafe_alloc[Float32](6 * max(n_procs + n_sub, 1))
         for j in range(n_procs):
             var leaf = leaves[Int(leaf_base[b]) + j]
             var box = SIMD[DType.float32, 8](1e38, 1e38, 1e38, -1e38, -1e38, -1e38, 0, 0)
             if leaf.type == PrimKind.displaced:
-                var pb = psc[].meshes[unsafe_offset=Int(leaf.id1)].disp[].tris[unsafe_offset=Int(leaf.id2) // 3].bounds()
+                var pb = psc[].meshes[unsafe_offset=Int(leaf.id1)].disp.unsafe_value()[].tris[unsafe_offset=Int(leaf.id2) // 3].bounds()
                 box = SIMD[DType.float32, 8](pb[0].x, pb[0].y, pb[0].z, pb[1].x, pb[1].y, pb[1].z, 0, 0)
             elif leaf.type == PrimKind.patch:
-                var pb = patch_bounds(psc[].meshes[unsafe_offset=Int(leaf.id1)].patches[unsafe_offset=Int(leaf.id2) // 3])
+                var pb = patch_bounds(psc[].meshes[unsafe_offset=Int(leaf.id1)].patches.unsafe_value()[unsafe_offset=Int(leaf.id2) // 3])
                 box = SIMD[DType.float32, 8](pb[0].x, pb[0].y, pb[0].z, pb[1].x, pb[1].y, pb[1].z, 0, 0)
             else:
                 var curve = curve_at(psc[].curves, Int(leaf.id1))
@@ -1334,8 +1334,9 @@ def _xert_attach(ctx: DeviceContext, psc: Ptr[ParsedScene_Mojo], curves: Int, ma
                 proc_bounds[unsafe_offset=6 * j + q] = box[q]
         var sd_at = n_procs
         for g in range(len(ms)):
-            if b < n_base and _is_real_ptr(psc[].meshes[unsafe_offset=ms[g]].subdiv):
-                var hd = psc[].meshes[unsafe_offset=ms[g]].subdiv[].d
+            var sub = psc[].meshes[unsafe_offset=ms[g]].subdiv
+            if b < n_base and sub:
+                var hd = sub.value()[].d
                 var cnt = Int(hd.lv[].prim[LEVELS]); var at = sd_at
                 def sub_boxes(c: Int) {imm}:
                     for j in range(c * 4096, min(cnt, c * 4096 + 4096)):
@@ -1425,11 +1426,11 @@ def _xert_attach(ctx: DeviceContext, psc: Ptr[ParsedScene_Mojo], curves: Int, ma
             var t = unsafe_alloc[UInt32](3 * max(n + 2 * nfl, 1))
             for k in range(3 * n):
                 t[unsafe_offset=k] = UInt32(mesh_vi(mesh, 3 * t0 + k))
-            if _is_real_ptr(mesh.disp):   # a displaced triangle is a point here: its procedural box answers for it
+            if case .some(dm) = mesh.disp:   # a displaced triangle is a point here: its procedural box answers for it
                 for k in range(n):
-                    if mesh.disp[].tris[unsafe_offset=t0 + k].ok():
+                    if dm[].tris[unsafe_offset=t0 + k].ok():
                         t[unsafe_offset=3 * k + 1] = t[unsafe_offset=3 * k]; t[unsafe_offset=3 * k + 2] = t[unsafe_offset=3 * k]
-            elif _is_real_ptr(mesh.patches) or _is_real_ptr(mesh.subdiv):   # so is a patch's stand-in triangle, and a subdivision cage
+            elif Bool(mesh.patches) or mesh.subdiv:   # so is a patch's stand-in triangle, and a subdivision cage
                 for k in range(n):
                     t[unsafe_offset=3 * k + 1] = t[unsafe_offset=3 * k]; t[unsafe_offset=3 * k + 2] = t[unsafe_offset=3 * k]
             for k in range(nfl):   # (0,0) (1,0) (1,1), then (0,0) (1,1) (0,1) of the sub-square (xert.mojo maps them back)
@@ -1599,8 +1600,8 @@ def _xert_attach(ctx: DeviceContext, psc: Ptr[ParsedScene_Mojo], curves: Int, ma
 
 def _has_displacement(psc: Ptr[ParsedScene_Mojo]) -> Bool:
     for mi in range(Int(psc[].mesh_count)):
-        if _is_real_ptr(psc[].meshes[unsafe_offset=mi].disp) or _is_real_ptr(psc[].meshes[unsafe_offset=mi].patches) \
-                or _is_real_ptr(psc[].meshes[unsafe_offset=mi].subdiv):
+        if Bool(psc[].meshes[unsafe_offset=mi].disp) or Bool(psc[].meshes[unsafe_offset=mi].patches) \
+                or psc[].meshes[unsafe_offset=mi].subdiv:
             return True
     return False
 

@@ -5,6 +5,7 @@ intersect_triangle/_alpha_hash/alpha_killed were four separate ranges in
 geometry.mojo; every external dependency is the core
 (Point3f/Vec3f/RGB/_is_real_ptr/cross/dot), confirmed by a symbol-reference
 scan of each block with comments and docstrings stripped before moving it."""
+from std.collections import OptionalReg
 from gonzales.core.ptr import Ptr
 from std.math import floor, sqrt, abs, fma
 from std.memory import bitcast
@@ -118,10 +119,10 @@ struct TriangleMesh(TrivialRegisterPassable):
     var points: Ptr[Float32]
     var faceIndices: Ptr[Int32]
     var vertexIndices: Ptr[Int32]
-    var uvs: Ptr[Float32]   # nullable; stride 2 floats per vertex
+    var uvs: OptionalReg[Ptr[Float32]]   # nullable; stride 2 floats per vertex
     # Shading normals, nullable: one 32-bit word a vertex, an octahedral encoding (encode_normal; read with
     # mesh_normal). The pointer is typed Float32 only so that a mesh without normals constructs as before.
-    var normals: Ptr[Float32]
+    var normals: OptionalReg[Ptr[Float32]]
     # pbrt `Shape "texture alpha"` / `"float alpha"` cut-out. `alpha` is an
     # alpha_w x alpha_h byte mask (linear alpha * 255, level 0 only -- pbrt
     # evaluates alpha at intersection time with zero filter width), shared
@@ -145,11 +146,11 @@ struct TriangleMesh(TrivialRegisterPassable):
     # one entry a quad. Read through mesh_vi, mesh_face and mesh_material.
     var quads: Int32
     # Shape-level displacement (scene/shapes/displacement.mojo): its triangles are PrimId.type 9; dangling if none.
-    var disp: Ptr[DisplacedMesh]
+    var disp: OptionalReg[Ptr[DisplacedMesh]]
     # One Bezier patch a triangle (PrimId.type 10): triangle k stands in for patch k, its barycentrics are the patch's (u, v).
-    var patches: Ptr[BezierPatch]
+    var patches: OptionalReg[Ptr[BezierPatch]]
     # A Ptex-displaced Catmull-Clark surface (GONZALES_SUBDIV_DISP): the mesh is its cage, two triangles a Ptex face; dangling if none.
-    var subdiv: Ptr[SubdivSurface]
+    var subdiv: OptionalReg[Ptr[SubdivSurface]]
 
     def __init__(
         out self,
@@ -166,8 +167,8 @@ struct TriangleMesh(TrivialRegisterPassable):
         self.points = points
         self.faceIndices = faceIndices
         self.vertexIndices = vertexIndices
-        self.uvs = uvs
-        self.normals = normals
+        self.uvs = OptionalReg(uvs) if _is_real_ptr(uvs) else None
+        self.normals = OptionalReg(normals) if _is_real_ptr(normals) else None
         self.alpha = alpha
         self.alpha_w = alpha_w
         self.alpha_h = alpha_h
@@ -176,9 +177,9 @@ struct TriangleMesh(TrivialRegisterPassable):
         self.uv_corners = Int32(0)
         self.quads = Int32(0)
         self.emit_two_sided = 0
-        self.disp = Ptr[DisplacedMesh].unsafe_dangling()
-        self.patches = Ptr[BezierPatch].unsafe_dangling()
-        self.subdiv = Ptr[SubdivSurface].unsafe_dangling()
+        self.disp = None
+        self.patches = None
+        self.subdiv = None
 
 @always_inline
 def surface_prim(p: PrimId) -> PrimId:
@@ -407,7 +408,7 @@ def decode_normal(w: UInt32) -> Vec3f:
 @always_inline
 def mesh_normal(mesh: TriangleMesh, v: Int) -> Vec3f:
     """Shading normal of vertex v (the mesh must have normals)."""
-    return decode_normal(mesh.normals.unsafe_bitcast[UInt32]()[unsafe_offset=v])
+    return decode_normal(mesh.normals.unsafe_value().unsafe_bitcast[UInt32]()[unsafe_offset=v])
 
 
 @always_inline
@@ -416,12 +417,13 @@ def mesh_uv(mesh: TriangleMesh, v: Int) -> Tuple[Float32, Float32]:
     if mesh.uv_corners != Int32(0):
         var c = v & 3
         return (Float32(1) if (c == 1 or c == 2) else Float32(0), Float32(1) if c >= 2 else Float32(0))
-    return (mesh.uvs[unsafe_offset=v * 2], mesh.uvs[unsafe_offset=v * 2 + 1])
+    var uv = mesh.uvs.unsafe_value()
+    return (uv[unsafe_offset=v * 2], uv[unsafe_offset=v * 2 + 1])
 
 
 @always_inline
 def mesh_has_uvs(mesh: TriangleMesh) -> Bool:
-    return mesh.uv_corners != Int32(0) or _is_real_ptr(mesh.uvs)
+    return mesh.uv_corners != Int32(0) or Bool(mesh.uvs)
 
 
 @always_inline
@@ -447,7 +449,7 @@ def alpha_killed(mesh: TriangleMesh, v0: Int, v1: Int, v2: Int, bu: Float32, bv:
     var w0 = Float32(1.0) - bu - bv
     var su: Float32
     var tv: Float32
-    if mesh.uv_corners != Int32(0) or _is_real_ptr(mesh.uvs):
+    if mesh.uv_corners != Int32(0) or Bool(mesh.uvs):
         su = w0*mesh_uv(mesh, v0)[0] + bu*mesh_uv(mesh, v1)[0] + bv*mesh_uv(mesh, v2)[0]
         tv = w0*mesh_uv(mesh, v0)[1] + bu*mesh_uv(mesh, v1)[1] + bv*mesh_uv(mesh, v2)[1]
     else:

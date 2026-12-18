@@ -55,10 +55,10 @@ def _prefetch_hit_vertices(inter: Intersection, meshes: Ptr[TriangleMesh]):
         comptime for k in range(3):
             var v = Int(mesh_vi(m, bv + k))
             prefetch(m.points.unsafe_offset((v >> 8) * 390 + 6 + (v & 255) * 3 // 2 if m.quads == Int32(2) else v * 4))
-            if _is_real_ptr(m.uvs):
-                prefetch(m.uvs.unsafe_offset(v * 2))
-            if _is_real_ptr(m.normals):
-                prefetch(m.normals.unsafe_offset(v))
+            if case .some(uv) = m.uvs:
+                prefetch(uv.unsafe_offset(v * 2))
+            if case .some(nrm) = m.normals:
+                prefetch(nrm.unsafe_offset(v))
 
 
 def render_tile[Osp: Origin[mut=True]](

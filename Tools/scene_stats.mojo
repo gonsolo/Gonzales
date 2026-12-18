@@ -74,12 +74,13 @@ def main() raises:
         if Int(psc[].mesh_uv_n_verts[unsafe_offset=m]) == 0:
             continue
         var mesh = psc[].meshes[unsafe_offset=m]
+        var uv = mesh.uvs.unsafe_value()
         for t in range(Int(psc[].mesh_n_tris[unsafe_offset=m])):
             var i0 = Int(mesh.vertexIndices[unsafe_offset=t * 3]); var i1 = Int(mesh.vertexIndices[unsafe_offset=t * 3 + 1])
             var i2 = Int(mesh.vertexIndices[unsafe_offset=t * 3 + 2])
-            var u0 = mesh.uvs[unsafe_offset=i0 * 2]; var v0 = mesh.uvs[unsafe_offset=i0 * 2 + 1]
-            var u1 = mesh.uvs[unsafe_offset=i1 * 2]; var v1 = mesh.uvs[unsafe_offset=i1 * 2 + 1]
-            var u2 = mesh.uvs[unsafe_offset=i2 * 2]; var v2 = mesh.uvs[unsafe_offset=i2 * 2 + 1]
+            var u0 = uv[unsafe_offset=i0 * 2]; var v0 = uv[unsafe_offset=i0 * 2 + 1]
+            var u1 = uv[unsafe_offset=i1 * 2]; var v1 = uv[unsafe_offset=i1 * 2 + 1]
+            var u2 = uv[unsafe_offset=i2 * 2]; var v2 = uv[unsafe_offset=i2 * 2 + 1]
             if u0 == Float32(0) and v0 == Float32(0) and u1 == Float32(1) and v1 == Float32(0) and u2 == Float32(1) and v2 == Float32(1):
                 uv_a += 1
             elif u0 == Float32(0) and v0 == Float32(0) and u1 == Float32(1) and v1 == Float32(1) and u2 == Float32(0) and v2 == Float32(1):
@@ -90,12 +91,14 @@ def main() raises:
     var uv_corner = 0; var uv_verts_seen = 0
     for m in range(Int(psc[].mesh_count)):
         var nuv = Int(psc[].mesh_uv_n_verts[unsafe_offset=m])
-        var mesh = psc[].meshes[unsafe_offset=m]
+        if nuv == 0:
+            continue
+        var uv = psc[].meshes[unsafe_offset=m].uvs.unsafe_value()
         for v in range(nuv):
             var c = v % 4
             var eu = Float32(1) if (c == 1 or c == 2) else Float32(0)
             var ev = Float32(1) if c >= 2 else Float32(0)
-            if mesh.uvs[unsafe_offset=v * 2] == eu and mesh.uvs[unsafe_offset=v * 2 + 1] == ev:
+            if uv[unsafe_offset=v * 2] == eu and uv[unsafe_offset=v * 2 + 1] == ev:
                 uv_corner += 1
         uv_verts_seen += nuv
     print("uv_verts", uv_verts_seen)

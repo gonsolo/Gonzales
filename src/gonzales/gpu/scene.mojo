@@ -293,9 +293,9 @@ struct MeshBuffers(Movable):
             if _on_host(c[2], self.host_kb):
                 m.vertexIndices = _gpu_upload_owned[Int32](ctx, self.vertexIndices_bufs, m.vertexIndices, Int(c[2])); moved += 4 * Int(c[2])
             if _on_host(c[3], self.host_kb):
-                m.uvs = _gpu_upload_owned[Float32](ctx, self.uv_bufs, m.uvs, Int(c[3])); moved += 4 * Int(c[3])
+                m.uvs = _gpu_upload_owned[Float32](ctx, self.uv_bufs, m.uvs.unsafe_value(), Int(c[3])); moved += 4 * Int(c[3])
             if _on_host(c[4], self.host_kb):
-                m.normals = _gpu_upload_owned[Float32](ctx, self.nrm_bufs, m.normals, Int(c[4])); moved += 4 * Int(c[4])
+                m.normals = _gpu_upload_owned[Float32](ctx, self.nrm_bufs, m.normals.unsafe_value(), Int(c[4])); moved += 4 * Int(c[4])
             if _on_host(c[5], self.host_kb):
                 m.materials = _gpu_upload_owned[Int32](ctx, self.faceIndices_bufs, m.materials, Int(c[5])); moved += 4 * Int(c[5])
         ctx.enqueue_copy(self.meshes_buf, structs.unsafe_bitcast[UInt8]())
@@ -358,11 +358,11 @@ struct MeshBuffers(Movable):
             # No UVs: no pointer, so mesh_has_uvs holds on the GPU (a dummy buffer was read out of bounds).
             var uv_dptr = Ptr[Float32].unsafe_dangling()
             if uv_n > 0:
-                uv_dptr = _gpu_place[Float32](ctx, uv_bufs, host_bufs, host_mesh.uvs, uv_n * 2, kb)
+                uv_dptr = _gpu_place[Float32](ctx, uv_bufs, host_bufs, host_mesh.uvs.unsafe_value(), uv_n * 2, kb)
             var nrm_n = Int(s.mesh_nrm_n_verts[unsafe_offset=i])
             var nrm_dptr = Ptr[Float32](unsafe_from_address=1)   # "no normals"
             if nrm_n > 0:
-                nrm_dptr = _gpu_place[Float32](ctx, nrm_bufs, host_bufs, host_mesh.normals, nrm_n, kb)   # one encoded word a vertex
+                nrm_dptr = _gpu_place[Float32](ctx, nrm_bufs, host_bufs, host_mesh.normals.unsafe_value(), nrm_n, kb)   # one encoded word a vertex
             else:
                 _ = _gpu_zeros_owned[Float32](ctx, nrm_bufs, 1)
 
@@ -388,8 +388,8 @@ struct MeshBuffers(Movable):
             if _is_real_ptr(host_mesh.materials):
                 mesh_structs_host[unsafe_offset=i].materials = _gpu_place[Int32](
                     ctx, face_bufs, host_bufs, host_mesh.materials, n_per_face, kb)
-            if _is_real_ptr(host_mesh.disp):
-                var dm = host_mesh.disp[]
+            if case .some(host_dm) = host_mesh.disp:
+                var dm = host_dm[]
                 var key = Int(dm.rm.h)
                 var found = -1
                 for di in range(len(disp_host_keys)):
@@ -407,11 +407,11 @@ struct MeshBuffers(Movable):
                     _gpu_upload_owned[DisplacedTri](ctx, alpha_bufs, dm.tris, Int(s.mesh_n_tris[unsafe_offset=i])), disp_dev[found])
                 disp_temps.append(tmp)
                 mesh_structs_host[unsafe_offset=i].disp = _gpu_upload_owned[DisplacedMesh](ctx, alpha_bufs, tmp, 1)
-            if _is_real_ptr(host_mesh.patches):
+            if case .some(host_pa) = host_mesh.patches:
                 mesh_structs_host[unsafe_offset=i].patches = _gpu_upload_owned[BezierPatch](
-                    ctx, alpha_bufs, host_mesh.patches, Int(s.mesh_n_tris[unsafe_offset=i]))
-            if _is_real_ptr(host_mesh.subdiv):   # its arrays once per Ptex, however many meshes share it
-                var hs = host_mesh.subdiv[]
+                    ctx, alpha_bufs, host_pa, Int(s.mesh_n_tris[unsafe_offset=i]))
+            if case .some(host_sub) = host_mesh.subdiv:   # its arrays once per Ptex, however many meshes share it
+                var hs = host_sub[]
                 var key = Int(hs.d.chain)
                 var found = -1
                 for si in range(len(subdiv_keys)):
@@ -1278,7 +1278,7 @@ struct XertPieces(Movable):
             var curves = Int(s.blas_primid_counts[unsafe_offset=t]) > 0 and rec.type == PrimKind.merged_blas and rec.id2 > Int64(0)
             var disp = False
             for i in range(m0, m1):
-                disp = disp or _is_real_ptr(s.meshes[unsafe_offset=i].disp) or _is_real_ptr(s.meshes[unsafe_offset=i].patches) or _is_real_ptr(s.meshes[unsafe_offset=i].subdiv)
+                disp = disp or Bool(s.meshes[unsafe_offset=i].disp) or Bool(s.meshes[unsafe_offset=i].patches) or Bool(s.meshes[unsafe_offset=i].subdiv)
             if n_inst[t] == 0 or n_inst[t] > 4 or tris <= 16 * XERT_PIECE_TRIS or curves or disp:   # pieces hold no procedural leaves
                 continue
             var rest = 0

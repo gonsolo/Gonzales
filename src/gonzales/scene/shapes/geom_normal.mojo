@@ -54,14 +54,14 @@ def _geom_normal(
     var p1 = mesh_pos(m, v1)
     var p2 = mesh_pos(m, v2)
     var n = cross(p1 - p0, p2 - p0)
-    if _is_real_ptr(m.disp):
-        var dn = displaced_hit_normal(m.disp, bv, inter.u, inter.v)
+    if case .some(dm) = m.disp:
+        var dn = displaced_hit_normal(dm, bv, inter.u, inter.v)
         if dot(dn, dn) > Float32(0): n = dn
-    elif _is_real_ptr(m.patches):
-        var pn = patch_hit_normal(m.patches, bv, Point2f(inter.u, inter.v))
+    elif case .some(pa) = m.patches:
+        var pn = patch_hit_normal(pa, bv, Point2f(inter.u, inter.v))
         if dot(pn, pn) > Float32(0): n = pn
-    elif _is_real_ptr(m.subdiv):
-        var sn = subdiv_tri_normal(m.subdiv, bv, inter.u, inter.v, inter.tHit)
+    elif case .some(sub) = m.subdiv:
+        var sn = subdiv_tri_normal(sub, bv, inter.u, inter.v, inter.tHit)
         if dot(sn, sn) > Float32(0): n = sn
     if inter.primId.instanceIdx >= Int32(0):
         n = transform_normal(Mat4(motion.instance(instances, Int(inter.primId.instanceIdx)).world_to_obj()), n)
@@ -109,21 +109,21 @@ def _shading_normal_at(
     var p2 = mesh_pos(m, v2)
     var gn = cross(p1 - p0, p2 - p0)
     var displaced = False
-    if _is_real_ptr(m.disp):
-        var dn = displaced_hit_normal(m.disp, bv, inter.u, inter.v)
+    if case .some(dm) = m.disp:
+        var dn = displaced_hit_normal(dm, bv, inter.u, inter.v)
         if dot(dn, dn) > Float32(0): gn = dn; displaced = True
-    elif _is_real_ptr(m.patches):
-        var pn = patch_hit_normal(m.patches, bv, Point2f(inter.u, inter.v))
+    elif case .some(pa) = m.patches:
+        var pn = patch_hit_normal(pa, bv, Point2f(inter.u, inter.v))
         if dot(pn, pn) > Float32(0): gn = pn; displaced = True
-    elif _is_real_ptr(m.subdiv):
-        var sn = subdiv_tri_normal(m.subdiv, bv, inter.u, inter.v, inter.tHit)
+    elif case .some(sub) = m.subdiv:
+        var sn = subdiv_tri_normal(sub, bv, inter.u, inter.v, inter.tHit)
         if dot(sn, sn) > Float32(0): gn = sn; displaced = True
     if inter.primId.instanceIdx >= Int32(0):
         gn = transform_normal(Mat4(motion.instance(instances, Int(inter.primId.instanceIdx)).world_to_obj()), gn)
     var gl = dot(gn, gn)
     if gl > Float32(0.0): gn = gn * (Float32(1.0) / sqrt(gl))
     # No per-vertex normals → flat normal (sentinel addr <= 4, see GPU-nullable convention).
-    if not _is_real_ptr(m.normals) or displaced:
+    if not m.normals or displaced:
         return gn
     var w0 = Float32(1.0) - inter.u - inter.v
     var n0 = mesh_normal(m, v0)

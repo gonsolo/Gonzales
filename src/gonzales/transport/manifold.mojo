@@ -51,7 +51,7 @@ def _emitter_face_normal(
     *, motion: MotionTable,
 ) -> Vec3f:
     var gn = cross(p1 - p0, p2 - p0)
-    if not _is_real_ptr(mesh.normals):
+    if not mesh.normals:
         return gn
     var w0 = Float32(1.0) - bu - bv
     var n0 = mesh_normal(mesh, v0)
@@ -100,7 +100,7 @@ def _interp_vertex_normal(
     space and NOT flipped toward anything; the zero vector when the mesh has
     no normals. pbrt treats this N as the surface's outward direction and
     flips the geometric normal to agree with it -- see shade_dielectric."""
-    if not _is_real_ptr(mesh.normals):
+    if not mesh.normals:
         return Vec3f(Float32(0.0))
     var w0 = Float32(1.0) - bu - bv
     var n0 = mesh_normal(mesh, v0)
@@ -410,7 +410,7 @@ def _sms_vertex_geom_from_hit(
         return (sms_vertex_sphere(hit_pt, center, sph.radius, eta, nmap, ior), True)
     elif inter.primId.type == PrimKind.triangle:
         var (mesh, v0, v1, v2, _) = _get_tri_verts(inter, ctx.meshes)
-        if _is_real_ptr(mesh.normals) and inter.primId.instanceIdx < Int32(0):
+        if Bool(mesh.normals) and inter.primId.instanceIdx < Int32(0):
             # A smooth mesh: curved, walked on its interpolated normal (sms.mojo's sms_mesh_frame).
             var ns = _interp_vertex_normal(mesh, v0, v1, v2, inter.u, inter.v, motion=motion)
             var eta_m = ior if dot(ns, shadow_dir) <= Float32(0.0) else (Float32(1.0) / ior)

@@ -7,6 +7,7 @@ the parser or the scene's data changes: only the scene file's path and size, and
 The snapshot is the ParsedScene_Mojo struct as it stands in memory, followed by every array its pointers name.
 Scenes with media or measured materials are not cached.
 """
+from std.collections import OptionalReg
 from gonzales.core.ptr import Ptr
 from std.ffi import external_call
 from gonzales.core.env import env_str, env_on, env_int
@@ -129,7 +130,7 @@ def _unsupported(ref s: ParsedScene_Mojo) -> String:
     if s.bvh4.is_real():
         return "a BVH4"
     for mi in range(Int(s.mesh_count)):
-        if _is_real_ptr(s.meshes[unsafe_offset=mi].patches):
+        if s.meshes[unsafe_offset=mi].patches:
             return "Bezier patches"
     return String("")
 
@@ -251,8 +252,10 @@ def scene_cache_save(psc: Ptr[ParsedScene_Mojo], cache_path: _Ptr, scene_path: _
         _put[Float32](f, m.points, mesh_points_floats(nv, m.quads))
         _put[Int32](f, m.faceIndices, per_face)
         _put[Int32](f, m.vertexIndices, 1 if m.quads != Int32(0) else 3 * nt)
-        _put[Float32](f, m.uvs, 2 * Int(s.mesh_uv_n_verts[unsafe_offset=i]))
-        _put[Float32](f, m.normals, Int(s.mesh_nrm_n_verts[unsafe_offset=i]))
+        if case .some(uv) = m.uvs:
+            _put[Float32](f, uv, 2 * Int(s.mesh_uv_n_verts[unsafe_offset=i]))
+        if case .some(nrm) = m.normals:
+            _put[Float32](f, nrm, Int(s.mesh_nrm_n_verts[unsafe_offset=i]))
         var has_mat = _is_real_ptr(m.materials)
         _put_int(f, 1 if has_mat else 0)
         if has_mat:
@@ -275,14 +278,14 @@ def scene_cache_save(psc: Ptr[ParsedScene_Mojo], cache_path: _Ptr, scene_path: _
     for i in range(nm):
         var m = s.meshes[unsafe_offset=i]
         var k = -1
-        if _is_real_ptr(m.subdiv):
+        if case .some(sub) = m.subdiv:
             for j in range(len(subs)):
-                if subs[j] == Int(m.subdiv):
+                if subs[j] == Int(sub):
                     k = j
             if k < 0:
-                k = len(subs); subs.append(Int(m.subdiv))
+                k = len(subs); subs.append(Int(sub))
                 _put_int(f, k)
-                _put_subdiv(f, m.subdiv)
+                _put_subdiv(f, sub)
                 continue
         _put_int(f, k)
 
@@ -414,11 +417,11 @@ def scene_cache_load(cache_path: _Ptr, scene_path: _Ptr) -> Ptr[ParsedScene_Mojo
         if uvn > 0:
             s.meshes[unsafe_offset=i].uvs = _get[Float32](f, 2 * uvn)
         else:
-            s.meshes[unsafe_offset=i].uvs = Ptr[Float32].unsafe_dangling()
+            s.meshes[unsafe_offset=i].uvs = None
         if nrn > 0:
             s.meshes[unsafe_offset=i].normals = _get[Float32](f, nrn)
         else:
-            s.meshes[unsafe_offset=i].normals = Ptr[Float32].unsafe_dangling()
+            s.meshes[unsafe_offset=i].normals = None
         s.meshes[unsafe_offset=i].alpha = Ptr[UInt8].unsafe_dangling()
         if _get_int(f) == 1:
             s.meshes[unsafe_offset=i].materials = _get[Int32](f, per_face)
@@ -439,7 +442,7 @@ def scene_cache_load(cache_path: _Ptr, scene_path: _Ptr) -> Ptr[ParsedScene_Mojo
         var k = _get_int(f)
         if k == len(subs):
             subs.append(_get_subdiv(f))
-        s.meshes[unsafe_offset=i].subdiv = subs[k] if k >= 0 else Ptr[SubdivSurface].unsafe_dangling()
+        s.meshes[unsafe_offset=i].subdiv = OptionalReg(subs[k]) if k >= 0 else None
 
     s.bvh_nodes = _get[BVH2Node](f, max(Int(s.bvh_node_count), 1)); s.prim_ids = _get[PrimId](f, max(Int(s.prim_count), 1))
     if _get_int(f) == 1:

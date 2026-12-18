@@ -2885,7 +2885,7 @@ def finalize_scene(s: Ptr[SceneParseState],
                     corners = False
                     break
         if corners:
-            meshes[unsafe_offset=i].uvs = Ptr[Float32].unsafe_dangling()
+            meshes[unsafe_offset=i].uvs = None
             meshes[unsafe_offset=i].uv_corners = Int32(1)
             out_uv_nv[unsafe_offset=i] = Int32(0)
         elif len(ma.uvs) >= nv * 2:
@@ -2894,7 +2894,7 @@ def finalize_scene(s: Ptr[SceneParseState],
             meshes[unsafe_offset=i].uvs = uv_c
             out_uv_nv[unsafe_offset=i] = Int32(nv)
         else:
-            meshes[unsafe_offset=i].uvs = Ptr[Float32].unsafe_dangling()
+            meshes[unsafe_offset=i].uvs = None
             out_uv_nv[unsafe_offset=i] = Int32(0)
         meshes[unsafe_offset=i].alpha_const = ma.alpha_const
         meshes[unsafe_offset=i].emit_two_sided = Int32(1) if (ma.is_area_light and ma.al_two_sided) else Int32(0)
@@ -2907,15 +2907,15 @@ def finalize_scene(s: Ptr[SceneParseState],
             meshes[unsafe_offset=i].alpha   = Ptr[UInt8].unsafe_dangling()
             meshes[unsafe_offset=i].alpha_w = Int32(0)
             meshes[unsafe_offset=i].alpha_h = Int32(0)
-        meshes[unsafe_offset=i].disp = Ptr[DisplacedMesh].unsafe_dangling()
+        meshes[unsafe_offset=i].disp = None
         if ma.disp_idx >= Int32(0):
             var dm = unsafe_alloc[DisplacedMesh](1)
             dm[] = s[].disp_meshes[Int(ma.disp_idx)]
             meshes[unsafe_offset=i].disp = dm
-        meshes[unsafe_offset=i].subdiv = Ptr[SubdivSurface].unsafe_dangling()
+        meshes[unsafe_offset=i].subdiv = None
         if ma.subdiv_idx >= Int32(0):
             meshes[unsafe_offset=i].subdiv = subdiv_host_surface(s, Int(ma.subdiv_idx))
-        meshes[unsafe_offset=i].patches = Ptr[BezierPatch].unsafe_dangling()
+        meshes[unsafe_offset=i].patches = None
         if nt > 0 and len(ma.patch_cp) >= nt * 48:
             var pa = unsafe_alloc[BezierPatch](nt)
             for k in range(nt):
@@ -2931,7 +2931,7 @@ def finalize_scene(s: Ptr[SceneParseState],
             meshes[unsafe_offset=i].normals = nrm_c
             out_nrm_nv[unsafe_offset=i] = Int32(nv)
         else:
-            meshes[unsafe_offset=i].normals = Ptr[Float32].unsafe_dangling()
+            meshes[unsafe_offset=i].normals = None
             out_nrm_nv[unsafe_offset=i] = Int32(0)
 
         if ma.is_area_light:
@@ -3393,7 +3393,7 @@ def finalize_scene(s: Ptr[SceneParseState],
                 var oq = Int(q_order[unsafe_offset=k])
                 for c in range(16): n_dq[unsafe_offset=k * 16 + c] = q_pts[unsafe_offset=oq * 16 + c]
                 if has_qn:
-                    for c in range(4): n_nrm[unsafe_offset=k * 4 + c] = o_nrm[unsafe_offset=oq * 4 + c]
+                    for c in range(4): n_nrm[unsafe_offset=k * 4 + c] = o_nrm.unsafe_value()[unsafe_offset=oq * 4 + c]
                 n_fis[unsafe_offset=k] = o_fis[unsafe_offset=oq * 2]
                 n_mats[unsafe_offset=k] = o_mats[unsafe_offset=oq * 2]
             quantise_quads(n_pts, n_dq, nq, q_nodes, Int(q_node_count))
@@ -3401,7 +3401,7 @@ def finalize_scene(s: Ptr[SceneParseState],
             q_pts.unsafe_free(); o_fis.unsafe_free(); o_mats.unsafe_free()
             meshes[unsafe_offset=mstart].vertexIndices.unsafe_free()
             if has_qn:
-                o_nrm.unsafe_free()
+                o_nrm.unsafe_value().unsafe_free()
                 meshes[unsafe_offset=mstart].normals = n_nrm
             else:
                 n_nrm.unsafe_free()
@@ -4587,9 +4587,9 @@ def mojo_parsed_free(psc: Ptr[ParsedScene_Mojo]):
         psc[].mesh_vis[unsafe_offset=i].unsafe_free()
         psc[].mesh_fis[unsafe_offset=i].unsafe_free()
         if psc[].mesh_uv_n_verts[unsafe_offset=i] > Int32(0):
-            psc[].meshes[unsafe_offset=i].uvs.unsafe_free()
+            psc[].meshes[unsafe_offset=i].uvs.unsafe_value().unsafe_free()
         if psc[].mesh_nrm_n_verts[unsafe_offset=i] > Int32(0):
-            psc[].meshes[unsafe_offset=i].normals.unsafe_free()
+            psc[].meshes[unsafe_offset=i].normals.unsafe_value().unsafe_free()
     if psc[].mesh_count > 0:
         psc[].mesh_pts.unsafe_free()
         psc[].mesh_vis.unsafe_free()
