@@ -37,7 +37,7 @@ def main() raises:
     for b in range(nb):
         var nt = _i32(data, off); off += 4
         var tv = unsafe_alloc[Float32](max(nt * 9, 1))
-        var src = (data.unsafe_ptr() + off).bitcast[Float32]()
+        var src = (data.unsafe_ptr() + off).unsafe_bitcast[Float32]()
         for i in range(nt * 9): tv[unsafe_offset=i] = src[unsafe_offset=i]
         off += nt * 36
         var r = rt_build_blas(tv, nt, True, True, False, id_base)
@@ -54,7 +54,7 @@ def main() raises:
     var binst = unsafe_alloc[Int32](max(ni, 1))
     for k in range(ni):
         binst[unsafe_offset=k] = Int32(_i32(data, off)); off += 4
-        var src = (data.unsafe_ptr() + off).bitcast[Float32]()
+        var src = (data.unsafe_ptr() + off).unsafe_bitcast[Float32]()
         for i in range(12): w2o[unsafe_offset=k * 12 + i] = src[unsafe_offset=i]
         off += 48
     var t = rt_build_tlas(w2o, binst, ni, boxes, nb)
