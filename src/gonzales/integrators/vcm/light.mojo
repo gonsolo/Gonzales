@@ -3,7 +3,7 @@
 
 from gonzales.core.ptr import Ptr
 from std.math import sqrt, cos, sin, log, exp, max
-from gonzales.scene.appearance.lights import point_light_at, distant_light_at
+from gonzales.scene.appearance.lights import LightKind, point_light_at, distant_light_at
 from gonzales.scene.shapes.motion import MotionTable
 from gonzales.transport.medium import MediumView
 from gonzales.transport.sss_walk import sss_entered, sss_walks_below, sss_relative_eta
@@ -161,7 +161,7 @@ def _bdpt_light_path_init[use_gpu: Bool](
         lv0_vert.normal = vec3f(ln)
         lv0_vert.shading_normal = vec3f(ln)
         lv0_vert.pdf_bwd = side_pdf   # a light vertex's pdf_bwd carries its emission-face probability
-        mnee_l = VCMMneeLightTrack(lp, ln, side_pdf, Vec3f(Float32(0)), Int32(0)) if al.kind == Int8(0) else mnee_l
+        mnee_l = VCMMneeLightTrack(lp, ln, side_pdf, Vec3f(Float32(0)), Int32(0)) if al.kind == LightKind.mesh else mnee_l
         lv0_vert.beta = SpectralSample(area_weight)
         lv0_vert.alb = al.emission
         lv0_vert.is_surface = Int32(1); lv0_vert.is_light = Int32(1)

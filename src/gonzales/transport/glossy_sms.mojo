@@ -52,13 +52,17 @@ def glossy_sms_live(ctx: ShadeContext) -> Bool:
     return ctx.glossy_sms and ctx.cycles[3] == 0 and ctx.lights.area_light_count > 0
 
 
+enum ChainKind:
+    case none    # not a chain surface
+    case glass   # smooth glass: refracts, or reflects totally
+    case skin    # a smooth skin boundary: reflects, as what it transmits starts a walk
+
+
 @always_inline
-def _chain_kind(mat: Material) -> Int:
-    """0: not a chain surface; 1: smooth glass (refracts, or reflects totally); 2: a smooth skin boundary (reflects,
-    as what it transmits starts a walk)."""
+def _chain_kind(mat: Material) -> ChainKind:
     if mat.type != MatKind.dielectric or mat.is_rough_dielectric():
-        return 0
-    return 2 if mat.sss_walk_interior() else 1
+        return ChainKind.none
+    return ChainKind.skin if mat.sss_walk_interior() else ChainKind.glass
 
 
 @always_inline
@@ -87,10 +91,10 @@ def sms_trace_chain(ctx: ShadeContext, org: Vec3f, dir_in: Vec3f, mut verts: SMS
         var hit = _first_hit(ctx, o, d, Float32(1e30), motion=motion)
         if hit.hit == Int8(0):
             return (-1, hit, o, d)
-        var kind = 0
+        var kind = ChainKind.none
         if hit.primId.type == PrimKind.triangle or hit.primId.type == PrimKind.sphere:
             kind = _chain_kind(ctx.materials[unsafe_offset=Int(hit.primId.materialIndex)])
-        if kind == 0:
+        if kind == ChainKind.none:
             return (n, hit, o, d)
         if n == MAX_SMS_VERTICES:
             return (-1, hit, o, d)
@@ -102,9 +106,9 @@ def sms_trace_chain(ctx: ShadeContext, org: Vec3f, dir_in: Vec3f, mut verts: SMS
         var ci = -dot(d, nf)
         var e = Float32(1) / v.eta   # n_incident / n_transmitted; v.eta > 1 when the ray enters
         var s2 = e * e * (Float32(1) - ci * ci)
-        if kind == 2 and v.eta < Float32(1):
+        if kind == ChainKind.skin and v.eta < Float32(1):
             return (-1, hit, o, d)   # inside skin: the walk's, not a chain's
-        if kind == 2 or s2 >= Float32(1):
+        if kind == ChainKind.skin or s2 >= Float32(1):
             v.refl = Int8(1)
             v.med_out = v.med_in   # a reflection stays on its side: not the skin's walk medium behind it
             d = d + nf * (Float32(2) * ci)

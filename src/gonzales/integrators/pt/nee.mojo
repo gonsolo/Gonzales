@@ -3,7 +3,7 @@ from gonzales.core.ptr import Ptr
 from std.atomic import Atomic
 from std.collections import Array
 from std.math import sqrt
-from gonzales.scene.appearance.lights import point_light_at, distant_light_at
+from gonzales.scene.appearance.lights import LightKind, point_light_at, distant_light_at
 from gonzales.scene.shapes.motion import MotionTable
 from gonzales.core.geometry import offset_point, RGB, Point3f, Point2f, Vec3f, dot, cross, fast_sincos, TWO_PI, _is_real_ptr
 from gonzales.core.geometry import point3f
@@ -251,7 +251,7 @@ def _sample_light_point_and_normal(
     a uniform random triangle rather than area-weighting by triangle.
     A light pick that chose the triangle passes it as `tri` (-1: by area). The last value is the area the point is
     uniform over, the picked triangle's or the whole light's."""
-    if al.kind == Int8(1):
+    if al.kind == LightKind.curve:
         var curve = curve_at(ctx.curves, Int(al.meshIdx))
         var piece = Int(pcg.next_uint() % UInt32(max(Int(curve.n_pieces), 1)))
         var (q0, q1, r0, r1) = curve_piece_endpoints(curve, piece)
@@ -495,7 +495,7 @@ def _mnee_area_light_contribute(
     # tangents (ldp_du_v/ldp_dv_v) — well-defined for a flat mesh triangle,
     # not for a curve's swept tube. Curve lights (kind==1) fall back to
     # plain (non-MNEE) shadow-ray NEE through glass.
-    if al.kind != Int8(0) or not live:
+    if al.kind != LightKind.mesh or not live:
         return False
 
     # Most samples see no glass: skip the solver's heavy setup for them (it would return not-found untouched).
@@ -553,7 +553,7 @@ def _glossy_sms_nee(
     var u_l = pcg.next_float(); var u = pcg.next_2d()
     var (idx, sel_pdf) = light_sampler_sample(ctx.lights.light_sampler, u_l)
     var al = ctx.lights.area_lights[unsafe_offset=idx]
-    if al.kind != Int8(0) or al.total_area <= Float32(0):
+    if al.kind != LightKind.mesh or al.total_area <= Float32(0):
         return
     var (y, ln, du, dv, _) = _sample_light_point_and_normal(ctx, al, -1, u, pcg, hit_point)
     var (ldu, ldv) = mnee_orthonormal_basis(du, dv)
@@ -662,7 +662,7 @@ def sms_generate_reservoir(
     temporal-reuse caller skip ordinary shadow-ray NEE for every mesh
     light in every scene, not just ones with glass in the way."""
     var res = sms_reservoir_init()
-    if al.kind != Int8(0):
+    if al.kind != LightKind.mesh:
         return (False, res^)
     var _probe_res2 = _sms_probe_and_solve(
         ctx, hit_point, shadow_dir, dist, light_point, ldp_du_v, ldp_dv_v, pcg, motion=motion)
@@ -915,7 +915,7 @@ def _nee_area_lights[enqueue_shadow: Bool, mnee: Bool = True, defer_only: Bool =
             # independent of where the BSDF ray goes.
             var used_mnee = False
             comptime if mnee:
-                if _shadow_inline(ctx, guide_write) and live and al.kind == Int8(0):
+                if _shadow_inline(ctx, guide_write) and live and al.kind == LightKind.mesh:
                     # A clear straight ray means no glass is in the way, so the MNEE probe is only needed when
                     # something blocks it (the probe's segment lies inside the shadow ray's).
                     if not _shadow_blocked(ctx, hit_point, shadow_dir, dist * Float32(0.9999), path_ptr[].time):

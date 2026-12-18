@@ -16,9 +16,9 @@ from gonzales.core.geometry import RGB, Point3f, Vec3f, Point2f
 from gonzales.scene.appearance.materials import Material, MatKind, MeasuredBRDF
 from gonzales.transport.render_state import ShadowTask, SuppressTask, PathState, MIN_RAY_PDF_NONE, SssWalk
 from gonzales.scene.appearance.materials import GpuTexture, NormalSlopeMap
-from gonzales.scene.shapes.primitives import PrimId, TriangleMesh, Instance, Sphere
+from gonzales.scene.shapes.primitives import PrimKind, PrimId, TriangleMesh, Instance, Sphere
 from gonzales.core.geometry import Ray
-from gonzales.scene.appearance.lights import LightSampler, AreaLight, DistantLight, PointLight, InfiniteLight
+from gonzales.scene.appearance.lights import LightKind, LightSampler, AreaLight, DistantLight, PointLight, InfiniteLight
 from gonzales.scene.shapes.curves import Curve
 from gonzales.core.spectrum import SpectralSample, null_spectral_handle, SampledWavelengths
 from gonzales.scene.accel.bvh import BVH4, BVH2Node
@@ -123,7 +123,7 @@ def test_sms_generate_curve_light_returns_empty() raises:
     var cdf = unsafe_alloc[Float32](2)
     cdf[] = Float32(0.0); cdf[unsafe_offset=1] = Float32(1.0)
     var area_lights = unsafe_alloc[AreaLight](1)
-    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0)), Float32(0.000002), Int8(1), Int8(0), Int8(0), Int8(0))
+    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0)), Float32(0.000002), LightKind.curve)
     var ctx = _make_ctx(
         Ptr[BVH2Node].unsafe_dangling(),
         Ptr[PrimId].unsafe_dangling(),
@@ -150,11 +150,11 @@ def test_sms_generate_no_glass_in_the_way_returns_empty() raises:
     var bvh = unsafe_alloc[BVH2Node](1)
     bvh[] = _make_one_leaf_bvh(Vec3f(1000.0, 1000.0, 1000.0), Vec3f(1001.0, 1001.0, 1001.0))
     var primIds = unsafe_alloc[PrimId](1)
-    primIds[] = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), Int8(0), Int8(0), Int8(0), Int8(0))
+    primIds[] = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), PrimKind.triangle, Int8(0), Int8(0), Int8(0))
     var meshes = unsafe_alloc[TriangleMesh](1)
     meshes[] = _make_light_mesh()
     var area_lights = unsafe_alloc[AreaLight](1)
-    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0)), Float32(0.000002), Int8(0), Int8(0), Int8(0), Int8(0))
+    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0)), Float32(0.000002), LightKind.mesh)
     var ctx = _make_ctx(bvh, primIds, meshes,
         Ptr[Material].unsafe_dangling(),
         area_lights, 1, cdf)
@@ -182,13 +182,13 @@ def test_sms_generate_real_glass_produces_a_streamed_candidate() raises:
     var bvh = unsafe_alloc[BVH2Node](1)
     bvh[] = _make_one_leaf_bvh(Vec3f(-5.0, -5.0, Float32(0.9)), Vec3f(15.0, 15.0, Float32(1.1)))
     var primIds = unsafe_alloc[PrimId](1)
-    primIds[] = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), Int8(0), Int8(0), Int8(0), Int8(0))
+    primIds[] = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), PrimKind.triangle, Int8(0), Int8(0), Int8(0))
     var meshes = unsafe_alloc[TriangleMesh](1)
     meshes[] = _make_glass_mesh()
     var materials = unsafe_alloc[Material](1)
     materials[] = _make_dielectric(Float32(1.5))
     var area_lights = unsafe_alloc[AreaLight](1)
-    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), Float32(0.000002), Int8(0), Int8(0), Int8(0), Int8(0))
+    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), Float32(0.000002), LightKind.mesh)
     var ctx = _make_ctx(bvh, primIds, meshes, materials, area_lights, 1, cdf)
 
     var hit_point = Vec3f(0.0, 0.0, 0.0)
@@ -243,7 +243,7 @@ def test_sms_resolve_on_empty_reservoir_is_a_noop() raises:
     var bvh = unsafe_alloc[BVH2Node](1)
     bvh[] = _make_one_leaf_bvh(Vec3f(1000.0, 1000.0, 1000.0), Vec3f(1001.0, 1001.0, 1001.0))
     var primIds = unsafe_alloc[PrimId](1)
-    primIds[] = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), Int8(0), Int8(0), Int8(0), Int8(0))
+    primIds[] = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), PrimKind.triangle, Int8(0), Int8(0), Int8(0))
     var meshes = unsafe_alloc[TriangleMesh](1)
     meshes[] = _make_light_mesh()
     var cdf = unsafe_alloc[Float32](1)
@@ -259,7 +259,7 @@ def test_sms_resolve_on_empty_reservoir_is_a_noop() raises:
         ctx, Vec3f(0.0, 0.0, 0.0), Vec3f(0.0, 0.0, 1.0), RGB(Float32(0.8)),
         Vec3f(0.0, 0.0, 1.0), Float32(4.0), Vec3f(0.3, -0.2, 4.0),
         Vec3f(1.0, 0.0, 0.0), Vec3f(0.0, 1.0, 0.0),
-        AreaLight(Int32(0), Int32(1), RGB(Float32(0.0)), Float32(0.0), Int8(0), Int8(0), Int8(0), Int8(0)),
+        AreaLight(Int32(0), Int32(1), RGB(Float32(0.0)), Float32(0.0), LightKind.mesh),
         Float32(1.0), pcg_gen0, motion=MotionTable.none())
     var res = gen_result0[1].copy()
     assert_true(res.n_vertices == Int32(0))
@@ -278,13 +278,13 @@ def test_sms_resolve_on_real_glass_adds_positive_contribution() raises:
     var bvh = unsafe_alloc[BVH2Node](1)
     bvh[] = _make_one_leaf_bvh(Vec3f(-5.0, -5.0, Float32(0.9)), Vec3f(15.0, 15.0, Float32(1.1)))
     var primIds = unsafe_alloc[PrimId](1)
-    primIds[] = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), Int8(0), Int8(0), Int8(0), Int8(0))
+    primIds[] = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), PrimKind.triangle, Int8(0), Int8(0), Int8(0))
     var meshes = unsafe_alloc[TriangleMesh](1)
     meshes[] = _make_glass_mesh()
     var materials = unsafe_alloc[Material](1)
     materials[] = _make_dielectric(Float32(1.5))
     var area_lights = unsafe_alloc[AreaLight](1)
-    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), Float32(0.000002), Int8(0), Int8(0), Int8(0), Int8(0))
+    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), Float32(0.000002), LightKind.mesh)
     var ctx = _make_ctx(bvh, primIds, meshes, materials, area_lights, 1, cdf)
 
     var hit_point = Vec3f(0.0, 0.0, 0.0)
@@ -325,13 +325,13 @@ def test_sms_temporal_step_without_io_still_resolves_like_batch_mode() raises:
     var bvh = unsafe_alloc[BVH2Node](1)
     bvh[] = _make_one_leaf_bvh(Vec3f(-5.0, -5.0, Float32(0.9)), Vec3f(15.0, 15.0, Float32(1.1)))
     var primIds = unsafe_alloc[PrimId](1)
-    primIds[] = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), Int8(0), Int8(0), Int8(0), Int8(0))
+    primIds[] = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), PrimKind.triangle, Int8(0), Int8(0), Int8(0))
     var meshes = unsafe_alloc[TriangleMesh](1)
     meshes[] = _make_glass_mesh()
     var materials = unsafe_alloc[Material](1)
     materials[] = _make_dielectric(Float32(1.5))
     var area_lights = unsafe_alloc[AreaLight](1)
-    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), Float32(0.000002), Int8(0), Int8(0), Int8(0), Int8(0))
+    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), Float32(0.000002), LightKind.mesh)
     var ctx = _make_ctx(bvh, primIds, meshes, materials, area_lights, 1, cdf)
 
     var hit_point = Vec3f(0.0, 0.0, 0.0)
@@ -365,13 +365,13 @@ def test_sms_temporal_step_second_frame_accumulates_confidence() raises:
     var bvh = unsafe_alloc[BVH2Node](1)
     bvh[] = _make_one_leaf_bvh(Vec3f(-5.0, -5.0, Float32(0.9)), Vec3f(15.0, 15.0, Float32(1.1)))
     var primIds = unsafe_alloc[PrimId](1)
-    primIds[] = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), Int8(0), Int8(0), Int8(0), Int8(0))
+    primIds[] = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), PrimKind.triangle, Int8(0), Int8(0), Int8(0))
     var meshes = unsafe_alloc[TriangleMesh](1)
     meshes[] = _make_glass_mesh()
     var materials = unsafe_alloc[Material](1)
     materials[] = _make_dielectric(Float32(1.5))
     var area_lights = unsafe_alloc[AreaLight](1)
-    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), Float32(0.000002), Int8(0), Int8(0), Int8(0), Int8(0))
+    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), Float32(0.000002), LightKind.mesh)
     var ctx = _make_ctx(bvh, primIds, meshes, materials, area_lights, 1, cdf)
 
     var hit_point = Vec3f(0.0, 0.0, 0.0)
@@ -388,7 +388,7 @@ def test_sms_temporal_step_second_frame_accumulates_confidence() raises:
     var res_empty = sms_generate_reservoir(
         ctx, hit_point, normal, alb, shadow_dir, shadow_dist, light_point,
         Vec3f(1.0, 0.0, 0.0), Vec3f(0.0, 1.0, 0.0),
-        AreaLight(Int32(0), Int32(1), RGB(Float32(0.0)), Float32(0.0), Int8(0), Int8(0), Int8(0), Int8(0)),
+        AreaLight(Int32(0), Int32(1), RGB(Float32(0.0)), Float32(0.0), LightKind.mesh),
         Float32(1.0), pcg_seed, motion=MotionTable.none())
     buf_a[] = res_empty[1].copy()
     buf_b[] = res_empty[1].copy()
@@ -452,14 +452,14 @@ def test_shade_diffuse_nee_sms_wiring_accumulates_confidence_across_frames() rai
     # light, sampled directly via ctx.meshes[al.meshIdx], never through
     # the BVH at all.
     var primIds = unsafe_alloc[PrimId](1)
-    primIds[] = PrimId(Int64(1), Int64(0), Int64(0), Int32(-1), Int8(0), Int8(0), Int8(0), Int8(0))
+    primIds[] = PrimId(Int64(1), Int64(0), Int64(0), Int32(-1), PrimKind.triangle, Int8(0), Int8(0), Int8(0))
     var meshes = unsafe_alloc[TriangleMesh](2)
     meshes[] = _make_light_mesh()
     meshes[unsafe_offset=1] = _make_glass_mesh()
     var materials = unsafe_alloc[Material](1)
     materials[] = _make_dielectric(Float32(1.5))
     var area_lights = unsafe_alloc[AreaLight](1)
-    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), Float32(0.000002), Int8(0), Int8(0), Int8(0), Int8(0))
+    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), Float32(0.000002), LightKind.mesh)
     var ctx = _make_ctx(bvh, primIds, meshes, materials, area_lights, 1, cdf)
 
     var hit_point = Vec3f(0.0, 0.0, 0.0)
@@ -475,7 +475,7 @@ def test_shade_diffuse_nee_sms_wiring_accumulates_confidence_across_frames() rai
     var res_empty = sms_generate_reservoir(
         ctx, hit_point, normal, alb, shadow_dir, shadow_dist, Vec3f(0.3, -0.2, 4.0),
         Vec3f(1.0, 0.0, 0.0), Vec3f(0.0, 1.0, 0.0),
-        AreaLight(Int32(0), Int32(1), RGB(Float32(0.0)), Float32(0.0), Int8(0), Int8(0), Int8(0), Int8(0)),
+        AreaLight(Int32(0), Int32(1), RGB(Float32(0.0)), Float32(0.0), LightKind.mesh),
         Float32(1.0), pcg_seed, motion=MotionTable.none())
     buf_a[] = res_empty[1].copy()
     buf_b[] = res_empty[1].copy()
@@ -535,14 +535,14 @@ def test_shade_diffuse_nee_sms_io_inactive_at_bounce_1_uses_plain_mnee() raises:
     var bvh = unsafe_alloc[BVH2Node](1)
     bvh[] = _make_one_leaf_bvh(Vec3f(-5.0, -5.0, Float32(0.9)), Vec3f(15.0, 15.0, Float32(1.1)))
     var primIds = unsafe_alloc[PrimId](1)
-    primIds[] = PrimId(Int64(1), Int64(0), Int64(0), Int32(-1), Int8(0), Int8(0), Int8(0), Int8(0))
+    primIds[] = PrimId(Int64(1), Int64(0), Int64(0), Int32(-1), PrimKind.triangle, Int8(0), Int8(0), Int8(0))
     var meshes = unsafe_alloc[TriangleMesh](2)
     meshes[] = _make_light_mesh()
     meshes[unsafe_offset=1] = _make_glass_mesh()
     var materials = unsafe_alloc[Material](1)
     materials[] = _make_dielectric(Float32(1.5))
     var area_lights = unsafe_alloc[AreaLight](1)
-    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), Float32(0.000002), Int8(0), Int8(0), Int8(0), Int8(0))
+    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), Float32(0.000002), LightKind.mesh)
     var ctx = _make_ctx(bvh, primIds, meshes, materials, area_lights, 1, cdf)
 
     var hit_point = Vec3f(0.0, 0.0, 0.0)
@@ -558,7 +558,7 @@ def test_shade_diffuse_nee_sms_io_inactive_at_bounce_1_uses_plain_mnee() raises:
     var res_empty = sms_generate_reservoir(
         ctx, hit_point, normal, alb, shadow_dir, shadow_dist, Vec3f(0.3, -0.2, 4.0),
         Vec3f(1.0, 0.0, 0.0), Vec3f(0.0, 1.0, 0.0),
-        AreaLight(Int32(0), Int32(1), RGB(Float32(0.0)), Float32(0.0), Int8(0), Int8(0), Int8(0), Int8(0)),
+        AreaLight(Int32(0), Int32(1), RGB(Float32(0.0)), Float32(0.0), LightKind.mesh),
         Float32(1.0), pcg_seed, motion=MotionTable.none())
     # reservoir_update always increments state.m by 1 whether the candidate
     # was accepted or not (Le=0 here forces rejection, but m still moves to

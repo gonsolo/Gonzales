@@ -14,6 +14,10 @@ from gonzales.scene.appearance.portal_light import portal_passes
 from gonzales.scene.appearance.light_tree import (light_tree_present, light_tree_sample, light_tree_pmf, light_tree_emitter,
                                                    light_tree_light)
 
+enum LightKind(Writable):
+    case mesh    # a triangle mesh light
+    case curve   # a native curve light
+
 # ── Lights ────────────────────────────────────────────────────────────────────
 # See: docs/06_lights_and_materials.md
 
@@ -29,7 +33,7 @@ struct AreaLight(TrivialRegisterPassable):
     var n_tris: Int32       # number of triangles in this light mesh (kind==0 only)
     var emission: RGB
     var total_area: Float32 # total surface area of this light mesh or curve tube
-    var kind: Int8          # 0 = mesh triangle light, 1 = curve light
+    var kind: LightKind
     var _pad0: Int8
     var _pad1: Int8
     var _pad2: Int8
@@ -42,7 +46,7 @@ struct AreaLight(TrivialRegisterPassable):
     var tri_cdf: Ptr[Float32]
 
     def __init__(out self, meshIdx: Int32, n_tris: Int32, emission: RGB, total_area: Float32,
-                 kind: Int8, _pad0: Int8, _pad1: Int8, _pad2: Int8,
+                 kind: LightKind = LightKind.mesh,
                  tri_cdf: Ptr[Float32] = Ptr[Float32].unsafe_dangling()):
         self.meshIdx = meshIdx
         self.n_tris = n_tris
@@ -255,8 +259,8 @@ def light_pick(ls: LightSampler, p: Vec3f, n: Vec3f, u: Float32) -> LightPick:
 def light_pdf_area(ls: LightSampler, al: AreaLight, light: Int, tri: Int, tri_area: Float32, p: Vec3f, n: Vec3f) -> Float32:
     """The area density light_pick at (p, n) and the point sampler give a point on triangle tri of this light."""
     if light_tree_present(ls.tree):
-        var pmf = light_tree_pmf(ls.tree, light_tree_emitter(ls.tree, light, tri if al.kind == Int8(0) else 0), p, n)
-        return pmf / max(tri_area if al.kind == Int8(0) else al.total_area, Float32(1e-30))
+        var pmf = light_tree_pmf(ls.tree, light_tree_emitter(ls.tree, light, tri if al.kind == LightKind.mesh else 0), p, n)
+        return pmf / max(tri_area if al.kind == LightKind.mesh else al.total_area, Float32(1e-30))
     return light_sampler_pdf(ls, Int32(light)) / max(al.total_area, Float32(1e-30))
 
 
@@ -288,7 +292,7 @@ def light_sampler_pdf(ls: LightSampler, light_idx: Int32) -> Float32:
 def area_light_side_pdf(al: AreaLight) -> Float32:
     """Probability of the emission side a TWO-SIDED mesh light (pbrt
     "twosided") picks: 1/2, since both faces emit; 1 for one-sided."""
-    return Float32(0.5) if (al.kind == Int8(0) and al._pad0 != Int8(0)) else Float32(1.0)
+    return Float32(0.5) if (al.kind == LightKind.mesh and al._pad0 != Int8(0)) else Float32(1.0)
 
 
 @always_inline

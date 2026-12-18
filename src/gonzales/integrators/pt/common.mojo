@@ -13,7 +13,7 @@ from gonzales.scene.shapes.displaced_patches import subdiv_tri_normal
 from gonzales.scene.shapes.primitives import Intersection, TriangleMesh, Sphere, Instance, mesh_uv, mesh_has_uvs, mesh_face
 from gonzales.core.geometry import Ray
 from gonzales.scene.shapes.primitives import mesh_pos, mesh_vi, alpha_killed
-from gonzales.scene.appearance.lights import AreaLight
+from gonzales.scene.appearance.lights import LightKind, AreaLight
 from gonzales.transport.shadow_media import shadow_transmittance
 from gonzales.scene.shapes.curves import Curve, curve_at, curve_piece_endpoints, curve_hit_normal
 from gonzales.transport.bxdf import BxDFSample, GeomContext, SobolSamples8, BxDFFlags
@@ -91,7 +91,7 @@ def curve_light_hit(
     var al_idx = -1
     for li in range(n_area_lights):
         var cand = area_lights[unsafe_offset=li]
-        if cand.kind == Int8(1) and Int(cand.meshIdx) == curve_idx:
+        if cand.kind == LightKind.curve and Int(cand.meshIdx) == curve_idx:
             al_idx = li
             break
     var curve = curve_at(curves, curve_idx)
@@ -415,7 +415,7 @@ def _to_spec_diffuse_lit(ctx: ShadeContext, alb: RGB, le: RGB, wl: SampledWavele
 @always_inline
 def _emitter_invisible(ctx: ShadeContext, al: AreaLight) -> Bool:
     """An alpha-0 emitter is cut out of every ray, so BSDF sampling never finds it and light sampling takes the whole weight."""
-    if al.kind != Int8(0):
+    if al.kind != LightKind.mesh:
         return False
     return ctx.meshes[unsafe_offset=Int(al.meshIdx)].alpha_w == Int32(0) and ctx.meshes[unsafe_offset=Int(al.meshIdx)].alpha_const <= Float32(0.0)
 

@@ -9,7 +9,7 @@ from gonzales.core.geometry import Point3f, _is_real_ptr, Resolution
 from gonzales.transport.guide import GuideGrid, null_guide
 from gonzales.transport.glossy_sms import gsms_queue_bytes
 from gonzales.scene.appearance.light_tree import light_tree_words
-from gonzales.scene.appearance.lights import AreaLight, DistantLight, InfiniteLight, PointLight, LightSampler, env_build_cdf, env_downsample
+from gonzales.scene.appearance.lights import LightKind, AreaLight, DistantLight, InfiniteLight, PointLight, LightSampler, env_build_cdf, env_downsample
 from gonzales.scene.appearance.materials import MatKind, Material, MeasuredBRDF
 from gonzales.scene.appearance.footprint import CameraFootprint
 from gonzales.scene.appearance.media import Grid, MediumInterface, Medium, NvdbGrid
@@ -602,7 +602,7 @@ struct LightBuffers(Movable):
         var al_host = unsafe_alloc[AreaLight](max(Int(s.area_light_count), 1))
         for ali in range(Int(s.area_light_count)):
             var al_i = s.area_lights[unsafe_offset=ali]
-            if al_i.kind == Int8(0) and _is_real_ptr(al_i.tri_cdf) and al_i.n_tris > Int32(0):
+            if al_i.kind == LightKind.mesh and _is_real_ptr(al_i.tri_cdf) and al_i.n_tris > Int32(0):
                 al_i.tri_cdf = _gpu_upload_owned[Float32](ctx, al_cdf_bufs, al_i.tri_cdf, Int(al_i.n_tris))
             else:
                 al_i.tri_cdf = Ptr[Float32].unsafe_dangling()

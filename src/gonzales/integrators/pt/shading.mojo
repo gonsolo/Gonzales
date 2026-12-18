@@ -14,7 +14,7 @@ from gonzales.scene.shapes.primitives import Intersection, PrimId, TriangleMesh,
 from gonzales.core.geometry import Ray
 from gonzales.scene.shapes.primitives import mesh_pos
 from gonzales.scene.shapes.motion import MotionTable
-from gonzales.scene.appearance.lights import AreaLight, DistantLight, PointLight, InfiniteLight, LightSampler, il_rgb, light_sampler_pdf, light_pdf_area
+from gonzales.scene.appearance.lights import LightKind, AreaLight, DistantLight, PointLight, InfiniteLight, LightSampler, il_rgb, light_sampler_pdf, light_pdf_area
 from gonzales.scene.appearance.media import Medium, MediumInterface, Grid, NvdbGrid
 from gonzales.scene.shapes.curves import Curve
 from gonzales.core.rng import PCG32
@@ -409,7 +409,7 @@ def shade_nee_core[use_gpu: Bool, enqueue_shadow: Bool](
         var hp = Vec3f(path_ptr[].ray.origin.x, path_ptr[].ray.origin.y, path_ptr[].ray.origin.z) \
                  + Vec3f(path_ptr[].ray.direction.x, path_ptr[].ray.direction.y, path_ptr[].ray.direction.z) * inter.tHit
         var shared_with = 0   # 1: MNEE from a diffuse vertex may sample this path, 2: glossy SMS may
-        if path_ptr[].specularBounce == Int8(1) and dot(ns_n, ns_n) > Float32(0.0) and al.kind == Int8(0):   # marked only where MNEE ran
+        if path_ptr[].specularBounce == Int8(1) and dot(ns_n, ns_n) > Float32(0.0) and al.kind == LightKind.mesh:   # marked only where MNEE ran
             # This arrived through a specular chain from a vertex that
             # delegates such paths to MNEE/SMS. Drop it exactly when MNEE
             # owns the point reached, by re-asking MNEE's own questions for
@@ -429,7 +429,7 @@ def shade_nee_core[use_gpu: Bool, enqueue_shadow: Bool](
                     if _mnee_first_probe(ctx, path_ptr[].last_ns_p, seg_dir, seg_len, motion=ctx.motion.at(path_ptr[].time))[0]:
                         shared_with = 1
         elif path_ptr[].gl_pdf >= GLOSSY_SMS_MIN_PDF and path_ptr[].specularBounce == Int8(1) and path_ptr[].ns_spec >= Int8(1) \
-             and al.kind == Int8(0) and glossy_sms_live(ctx):
+             and al.kind == LightKind.mesh and glossy_sms_live(ctx):
             shared_with = 2
         if shared_with != 0:
             comptime if use_gpu:

@@ -28,7 +28,7 @@ from gonzales.scene.appearance.host_textures import HostTextures, TexPrefetch, d
 from gonzales.scene.shapes.primitives import Sphere, TriangleMesh, PrimId, Instance, encode_normal, mesh_points_floats
 from gonzales.scene.accel.quad_pack import quantise_quads
 from gonzales.scene.appearance.media import Medium, MediumInterface, Grid, NvdbGrid
-from gonzales.scene.appearance.lights import AreaLight, DistantLight, PointLight, InfiniteLight, LightSampler, env_build_cdf
+from gonzales.scene.appearance.lights import LightKind, AreaLight, DistantLight, PointLight, InfiniteLight, LightSampler, env_build_cdf
 from gonzales.scene.shapes.curves import Curve, CURVE_N_PIECES, curve_piece_bounds, curve_bspline_point, curve_light_tube_area, curve_piece_endpoints
 from gonzales.scene.appearance.light_tree import LightBounds, build_light_tree, LT_HEADER
 from gonzales.scene.appearance.nanovdb import nvdb_load, nvdb_load_named, nvdb_data, nvdb_size, nvdb_free, nvdb_index_bbox, nvdb_value_range, nvdb_map_invmatf, nvdb_map_vecf
@@ -2995,7 +2995,7 @@ def finalize_scene(s: Ptr[SceneParseState],
             al_list[unsafe_offset=al_idx].n_tris     = Int32(nt)
             al_list[unsafe_offset=al_idx].emission   = em
             al_list[unsafe_offset=al_idx].total_area = t_area
-            al_list[unsafe_offset=al_idx].kind       = Int8(0)
+            al_list[unsafe_offset=al_idx].kind       = LightKind.mesh
             al_list[unsafe_offset=al_idx]._pad0      = Int8(1) if ma.al_two_sided else Int8(0)
             mats[unsafe_offset=al_mat_base + al_idx].type     = MatKind.lamp if ma.al_transparent else MatKind.area_light
             mats[unsafe_offset=al_mat_base + al_idx].albedo   = RGB(Float32(0))
@@ -4231,7 +4231,7 @@ def finalize_scene(s: Ptr[SceneParseState],
             al_list[unsafe_offset=idx].tri_cdf    = Ptr[Float32].unsafe_dangling()
             al_list[unsafe_offset=idx].emission   = s[].curves.emission(i)
             al_list[unsafe_offset=idx].total_area = curve_light_tube_area(psc[].curves[unsafe_offset=i])
-            al_list[unsafe_offset=idx].kind       = Int8(1)
+            al_list[unsafe_offset=idx].kind       = LightKind.curve
             var crv = psc[].curves[unsafe_offset=i]
             var cmin = Vec3f(Float32(3.0e38))
             var cmax = Vec3f(Float32(-3.0e38))

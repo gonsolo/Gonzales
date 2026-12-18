@@ -18,7 +18,7 @@ from gonzales.core.geometry import _is_real_ptr
 from gonzales.scene.accel.bvh import BVH2Node, BVH4
 from gonzales.scene.shapes.curves import Curve
 from gonzales.scene.appearance.light_tree import light_tree_words
-from gonzales.scene.appearance.lights import AreaLight, InfiniteLight, DistantLight, PointLight, LightSampler
+from gonzales.scene.appearance.lights import LightKind, AreaLight, InfiniteLight, DistantLight, PointLight, LightSampler
 from gonzales.scene.appearance.materials import Material
 from gonzales.scene.description.view_settings import CameraMatrices
 from gonzales.scene.description.pbrt_parser import ParsedScene_Mojo, _plan_ptex_budget, mojo_parsed_free
@@ -236,7 +236,7 @@ def scene_cache_save(psc: Ptr[ParsedScene_Mojo], cache_path: _Ptr, scene_path: _
     _put[AreaLight](f, s.area_lights, Int(s.area_light_count))
     for i in range(Int(s.area_light_count)):
         var al = s.area_lights[unsafe_offset=i]
-        var has = al.kind == Int8(0) and _is_real_ptr(al.tri_cdf)
+        var has = al.kind == LightKind.mesh and _is_real_ptr(al.tri_cdf)
         _put_int(f, 1 if has else 0)
         if has:
             _put[Float32](f, al.tri_cdf, Int(al.n_tris))

@@ -11,7 +11,7 @@ from std.math import sqrt, cos, sin, floor, max, min, abs
 from std.memory.alloc import unsafe_alloc
 from std.atomic import Atomic
 from std.memory import bitcast
-from gonzales.scene.appearance.lights import point_light_at, distant_light_at
+from gonzales.scene.appearance.lights import LightKind, point_light_at, distant_light_at
 from gonzales.scene.shapes.motion import MotionTable
 from gonzales.transport.medium import MediumView
 from gonzales.core.geometry import face_toward, Point2i
@@ -482,7 +482,7 @@ def sample_area_light_point(
     (sample_area_light_uniform without its pick). For a caller that chose
     the light itself -- VCM's power-proportional pick, whose densities
     assume the light it picked is the light that emits."""
-    if al.kind == Int8(1):
+    if al.kind == LightKind.curve:
         var curve = curve_at(curves, Int(al.meshIdx))
         var piece = Int(pcg.next_uint() % UInt32(max(Int(curve.n_pieces), 1)))
         var (q0, q1, r0, r1) = curve_piece_endpoints(curve, piece)
@@ -902,7 +902,7 @@ def _sppm_trace_visible_point[use_gpu: Bool](
                     # as _sppm_nee_at's: uniform over the lights, then over the light's area
                     var pdf_l = t_hit * t_hit / (cos_l * Float32(sd.areaLightCount) * al_h.total_area)
                     var w_gs = Float32(1)   # share against glossy SMS from the last glossy vertex
-                    var gs_shared = gs_pdf >= GLOSSY_SMS_MIN_PDF and gs_n >= 1 and al_h.kind == Int8(0)
+                    var gs_shared = gs_pdf >= GLOSSY_SMS_MIN_PDF and gs_n >= 1 and al_h.kind == LightKind.mesh
                     if gs_shared:
                         w_gs = _sppm_gsms_bsdf_weight(sd, gs_x0, gs_pdf, gs_dir, gs_n, hit.to_simd(), inter, gs_med, vp.wavelengths, motion=motion)
                     var le_h = vp.beta * _film_rgb(al_h.emission, vp.wavelengths, sd)
@@ -1949,7 +1949,7 @@ def _sppm_nee_at(
                                     vp.hair_h, vp.hair_v, True, False)
                         var tab_vp = LobeTables(sd.materials, sd.curves, sd.measuredBrdfs, sd.spectral, sd.mediums)
                         var le_vp = bsdf_vp.f[want_pdfs=False](wi, tab_vp, vp.wavelengths)
-                        if shares and al.kind == Int8(0):   # a curve light's hit takes no share: NEE keeps it whole
+                        if shares and al.kind == LightKind.mesh:   # a curve light's hit takes no share: NEE keeps it whole
                             geom *= power_heuristic(dist2 / (cos_light * inv_pdf_area), bsdf_vp.f[want_pdfs=True](wi, tab_vp, vp.wavelengths).pdf_fwd)
                         var light_spec = rgb_illuminant_to_spectral_sample(sd.spectral.coeffs, sd.spectral.res, sd.spectral.cie_x, sd.spectral.cie_y, sd.spectral.cie_z, sd.spectral.d65, al.emission.r, al.emission.g, al.emission.b, vp.wavelengths)
                         ld += le_vp.f_cos * light_spec * geom * tr_a

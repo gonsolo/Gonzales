@@ -17,9 +17,9 @@ from gonzales.core.geometry import RGB, Point3f, Vec3f, Point2f
 from gonzales.scene.appearance.materials import Material, MeasuredBRDF
 from gonzales.transport.render_state import ShadowTask, SuppressTask, PathState, MIN_RAY_PDF_NONE, SssWalk
 from gonzales.scene.appearance.materials import GpuTexture, NormalSlopeMap
-from gonzales.scene.shapes.primitives import PrimId, TriangleMesh, Instance, Sphere
+from gonzales.scene.shapes.primitives import PrimKind, PrimId, TriangleMesh, Instance, Sphere
 from gonzales.core.geometry import Ray
-from gonzales.scene.appearance.lights import LightSampler, AreaLight, DistantLight, PointLight, InfiniteLight
+from gonzales.scene.appearance.lights import LightKind, LightSampler, AreaLight, DistantLight, PointLight, InfiniteLight
 from gonzales.scene.shapes.curves import Curve
 from gonzales.core.spectrum import SpectralSample, null_spectral_handle, SampledWavelengths
 from gonzales.scene.accel.bvh import BVH4, BVH2Node
@@ -107,7 +107,7 @@ def test_gi_generate_no_area_lights_returns_invalid() raises:
     var bvh = unsafe_alloc[BVH2Node](1)
     bvh[] = _make_one_leaf_bvh(Vec3f(1000.0, 1000.0, 1000.0), Vec3f(1001.0, 1001.0, 1001.0))
     var primIds = unsafe_alloc[PrimId](1)
-    primIds[] = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), Int8(0), Int8(0), Int8(0), Int8(0))
+    primIds[] = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), PrimKind.triangle, Int8(0), Int8(0), Int8(0))
     var meshes = unsafe_alloc[TriangleMesh](1)
     meshes[] = _make_light_mesh()
     var ctx = _make_ctx_with_light(bvh, primIds, meshes,
@@ -129,11 +129,11 @@ def test_gi_generate_surface_facing_away_from_light_returns_invalid() raises:
     var bvh = unsafe_alloc[BVH2Node](1)
     bvh[] = _make_one_leaf_bvh(Vec3f(1000.0, 1000.0, 1000.0), Vec3f(1001.0, 1001.0, 1001.0))
     var primIds = unsafe_alloc[PrimId](1)
-    primIds[] = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), Int8(0), Int8(0), Int8(0), Int8(0))
+    primIds[] = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), PrimKind.triangle, Int8(0), Int8(0), Int8(0))
     var meshes = unsafe_alloc[TriangleMesh](1)
     meshes[] = _make_light_mesh()
     var area_lights = unsafe_alloc[AreaLight](1)
-    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), Float32(0.000002), Int8(0), Int8(0), Int8(0), Int8(0))
+    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), Float32(0.000002), LightKind.mesh)
     var ctx = _make_ctx_with_light(bvh, primIds, meshes, area_lights, 1, cdf)
 
     var pcg = PCG32(UInt64(1), UInt64(1))
@@ -155,11 +155,11 @@ def test_gi_generate_unoccluded_light_gives_valid_positive_lo() raises:
     var bvh = unsafe_alloc[BVH2Node](1)
     bvh[] = _make_one_leaf_bvh(Vec3f(1000.0, 1000.0, 1000.0), Vec3f(1001.0, 1001.0, 1001.0))
     var primIds = unsafe_alloc[PrimId](1)
-    primIds[] = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), Int8(0), Int8(0), Int8(0), Int8(0))
+    primIds[] = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), PrimKind.triangle, Int8(0), Int8(0), Int8(0))
     var meshes = unsafe_alloc[TriangleMesh](1)
     meshes[] = _make_light_mesh()
     var area_lights = unsafe_alloc[AreaLight](1)
-    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), Float32(0.000002), Int8(0), Int8(0), Int8(0), Int8(0))
+    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), Float32(0.000002), LightKind.mesh)
     var ctx = _make_ctx_with_light(bvh, primIds, meshes, area_lights, 1, cdf)
 
     var hit_point = Vec3f(0.0, 0.0, 0.0)
@@ -190,7 +190,7 @@ def test_gi_generate_occluded_light_gives_valid_zero_lo() raises:
     var bvh = unsafe_alloc[BVH2Node](1)
     bvh[] = _make_one_leaf_bvh(Vec3f(-1.0, 4.9, -1.0), Vec3f(2.0, 5.1, 2.0))
     var primIds = unsafe_alloc[PrimId](1)
-    primIds[] = PrimId(Int64(1), Int64(0), Int64(0), Int32(-1), Int8(0), Int8(0), Int8(0), Int8(0))
+    primIds[] = PrimId(Int64(1), Int64(0), Int64(0), Int32(-1), PrimKind.triangle, Int8(0), Int8(0), Int8(0))
     var meshes = unsafe_alloc[TriangleMesh](2)
     meshes[] = _make_light_mesh()
     # Occluder: right triangle with the right-angle corner at (-1,5,-1),
@@ -202,7 +202,7 @@ def test_gi_generate_occluded_light_gives_valid_zero_lo() raises:
         Vec3f(2.0, 5.0, -1.0),
         Vec3f(-1.0, 5.0, 2.0))
     var area_lights = unsafe_alloc[AreaLight](1)
-    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), Float32(0.000002), Int8(0), Int8(0), Int8(0), Int8(0))
+    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), Float32(0.000002), LightKind.mesh)
     var ctx = _make_ctx_with_light(bvh, primIds, meshes, area_lights, 1, cdf)
 
     var pcg = PCG32(UInt64(1), UInt64(1))
@@ -254,11 +254,11 @@ def _run_two_bounce(gi_active: Bool) -> SpectralSample:
     var bvh = unsafe_alloc[BVH2Node](1)
     bvh[] = _make_one_leaf_bvh(Vec3f(1000.0, 1000.0, 1000.0), Vec3f(1001.0, 1001.0, 1001.0))
     var primIds = unsafe_alloc[PrimId](1)
-    primIds[] = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), Int8(0), Int8(0), Int8(0), Int8(0))
+    primIds[] = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), PrimKind.triangle, Int8(0), Int8(0), Int8(0))
     var meshes = unsafe_alloc[TriangleMesh](1)
     meshes[] = _make_light_mesh()
     var area_lights = unsafe_alloc[AreaLight](1)
-    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), Float32(0.000002), Int8(0), Int8(0), Int8(0), Int8(0))
+    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), Float32(0.000002), LightKind.mesh)
 
     var gi_pending_buf = unsafe_alloc[GIPendingX1](1)
     gi_pending_buf[] = gi_pending_x1_init()

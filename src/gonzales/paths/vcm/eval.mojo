@@ -8,7 +8,7 @@ from gonzales.scene.shapes.motion import MotionTable
 from gonzales.core.geometry import Point3f, Point2f, Vec3f, RGB, dot, cross, PI, _is_real_ptr
 from gonzales.scene.appearance.materials import LobeKind
 from gonzales.scene.shapes.primitives import Intersection, mesh_vi, mesh_pos
-from gonzales.scene.appearance.lights import area_light_pick_triangle
+from gonzales.scene.appearance.lights import LightKind, area_light_pick_triangle
 from gonzales.scene.appearance.lights import area_light_side_pdf
 from gonzales.transport.manifold import _mnee_first_probe, _mnee_chain, _mnee_chain_t_eta, _mnee_bsdf_over_light, _mnee_reproduce, _emitter_face_normal, _mnee_chain_transmittance, _mnee_pass
 from gonzales.transport.shade_context import _shade_context
@@ -244,7 +244,7 @@ def _vcm_mnee_light_point(
     var none = (False, z, z, z, z, Float32(0), Float32(0), RGB(Float32(0)))
     if slot < Int(sd.areaLightCount):
         var al = sd.areaLights[unsafe_offset=slot]
-        if al.kind != Int8(0) or al.total_area <= Float32(0):
+        if al.kind != LightKind.mesh or al.total_area <= Float32(0):
             return none
         var lmesh = sd.meshes[unsafe_offset=Int(al.meshIdx)]
         var lb = area_light_pick_triangle(al, pcg.next_float()) * 3

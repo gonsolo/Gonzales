@@ -28,10 +28,10 @@ from gonzales.scene.appearance.footprint import CameraFootprint
 from gonzales.core.geometry import RGB, Point3f
 from gonzales.scene.appearance.materials import MeasuredBRDF, Material, MatKind
 from gonzales.scene.appearance.materials import GpuTexture, NormalSlopeMap
-from gonzales.scene.shapes.primitives import Intersection, PrimId, Sphere, Instance, TriangleMesh
+from gonzales.scene.shapes.primitives import PrimKind, Intersection, PrimId, Sphere, Instance, TriangleMesh
 from gonzales.core.geometry import Ray
 from gonzales.scene.appearance.media import Medium, MediumInterface, Grid, NvdbGrid
-from gonzales.scene.appearance.lights import LightSampler, AreaLight, DistantLight, PointLight, InfiniteLight
+from gonzales.scene.appearance.lights import LightKind, LightSampler, AreaLight, DistantLight, PointLight, InfiniteLight
 from gonzales.scene.shapes.curves import Curve
 from gonzales.scene.shapes.motion import MotionTable
 from gonzales.scene.accel.bvh import BVH4, SceneView, BVH2Node, build_bvh2, traverse_bvh2_core
@@ -98,7 +98,7 @@ def _build_scene() -> SceneView:
     var prim_ids = unsafe_alloc[PrimId](n_tris)
     for k in range(n_tris):
         var orig = Int(order[unsafe_offset=k])
-        prim_ids[unsafe_offset=k] = PrimId(Int64(0), Int64(orig * 3), Int64(0), Int32(-1), Int8(0), Int8(0), Int8(0), Int8(0))
+        prim_ids[unsafe_offset=k] = PrimId(Int64(0), Int64(orig * 3), Int64(0), Int32(-1), PrimKind.triangle, Int8(0), Int8(0), Int8(0))
     order.unsafe_free()
 
     var materials = unsafe_alloc[Material](1)
@@ -114,7 +114,7 @@ def _build_scene() -> SceneView:
 
     var area_lights = unsafe_alloc[AreaLight](1)
     # Light triangle area = 0.5 * |cross((0,1,0),(1,0,0))| = 0.5.
-    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(1.0)), Float32(0.5), Int8(0), Int8(0), Int8(0), Int8(0))
+    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(1.0)), Float32(0.5), LightKind.mesh)
 
     return SceneView(
         bvh_nodes, prim_ids, meshes, Int64(1),

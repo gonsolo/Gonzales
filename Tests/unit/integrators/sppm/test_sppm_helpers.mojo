@@ -10,9 +10,9 @@ from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, assert_false, TestSuite
 from gonzales.scene.shapes.motion import MotionTable
 from gonzales.core.geometry import RGB, Vec3f, dot, cross, reflect, Point2f
-from gonzales.scene.shapes.primitives import PrimId, Intersection, TriangleMesh, encode_normal
+from gonzales.scene.shapes.primitives import PrimKind, PrimId, Intersection, TriangleMesh, encode_normal
 from gonzales.scene.appearance.media import Medium, sample_homogeneous_free_flight
-from gonzales.scene.appearance.lights import AreaLight
+from gonzales.scene.appearance.lights import LightKind, AreaLight
 from gonzales.integrators.sppm.sppm import _cosine_hemisphere_sample, sample_area_light_uniform, _shading_normal_at, _dielectric_bounce
 from gonzales.scene.shapes.geom_normal import _geom_normal
 from gonzales.estimators.photon_grid import _hash_cell, _HSIZE
@@ -284,7 +284,7 @@ def test_sample_area_light_uniform_point_is_a_convex_combination_of_vertices() r
     var meshes = unsafe_alloc[TriangleMesh](1)
     meshes[] = mesh
 
-    var al = AreaLight(Int32(0), Int32(1), RGB(Float32(1.0)), Float32(3.0), Int8(0), Int8(0), Int8(0), Int8(0))
+    var al = AreaLight(Int32(0), Int32(1), RGB(Float32(1.0)), Float32(3.0), LightKind.mesh)
     var lights = unsafe_alloc[AreaLight](1)
     lights[] = al
 
@@ -317,7 +317,7 @@ def test_sample_area_light_uniform_normal_matches_geometric_normal_when_no_shadi
     var mesh = _make_triangle_mesh(p0, p1, p2)
     var meshes = unsafe_alloc[TriangleMesh](1)
     meshes[] = mesh
-    var al = AreaLight(Int32(0), Int32(1), RGB(Float32(1.0)), Float32(0.5), Int8(0), Int8(0), Int8(0), Int8(0))
+    var al = AreaLight(Int32(0), Int32(1), RGB(Float32(1.0)), Float32(0.5), LightKind.mesh)
     var lights = unsafe_alloc[AreaLight](1)
     lights[] = al
 
@@ -333,7 +333,7 @@ def test_sample_area_light_uniform_normal_matches_geometric_normal_when_no_shadi
 # ── _geom_normal / _shading_normal_at ────────────────────────────────────────
 
 def _make_hit(u: Float32, v: Float32) -> Intersection:
-    var pid = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), Int8(0), Int8(0), Int8(0), Int8(0))
+    var pid = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), PrimKind.triangle, Int8(0), Int8(0), Int8(0))
     return Intersection(pid, Float32(1.0), u, v, Int8(1), Int8(0), Int8(0), Int8(0))
 
 def test_geom_normal_matches_cross_product_of_the_triangle_edges() raises:

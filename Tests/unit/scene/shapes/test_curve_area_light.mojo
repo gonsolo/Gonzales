@@ -8,7 +8,7 @@ from gonzales.scene.appearance.materials import Material, MatKind
 from gonzales.transport.render_state import PathState, MIN_RAY_PDF_NONE, SssWalk
 from gonzales.scene.shapes.primitives import Intersection, PrimId, TriangleMesh, Sphere
 from gonzales.core.geometry import Ray
-from gonzales.scene.appearance.lights import AreaLight, DistantLight, PointLight, InfiniteLight, LightSampler
+from gonzales.scene.appearance.lights import LightKind, AreaLight, DistantLight, PointLight, InfiniteLight, LightSampler
 from gonzales.scene.shapes.curves import Curve, curve_bspline_point, curve_light_tube_area, _curve_perp_axis
 from gonzales.core.spectrum import SpectralSample, SampledWavelengths
 from gonzales.scene.accel.bvh import BVH2Node
@@ -164,7 +164,7 @@ def test_emissive_curve_bounce_hit_mis_weights_against_its_own_light_pdf() raise
 
     var total_area = curve_light_tube_area(curve)
     var area_lights = unsafe_alloc[AreaLight](1)
-    area_lights[] = AreaLight(Int32(0), Int32(0), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), total_area, Int8(1), Int8(0), Int8(0), Int8(0))
+    area_lights[] = AreaLight(Int32(0), Int32(0), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), total_area, LightKind.curve)
 
     var cdf = unsafe_alloc[Float32](2)
     cdf[] = Float32(0.0); cdf[unsafe_offset=1] = Float32(1.0)
