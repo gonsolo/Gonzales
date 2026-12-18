@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from max.gpu import MAX_THREADS_PER_BLOCK_METADATA
 from std.utils import StaticTuple
 from gonzales.core.camera import Camera
@@ -13,10 +14,10 @@ from gonzales.gpu.scene import GpuSceneHandle
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def normalize_beauty_albedo_gpu(
-    film: Pointer[Float32, MutUntrackedOrigin],
-    albedo_film: Pointer[Float32, MutUntrackedOrigin],
-    beauty_out: Pointer[Float32, MutUntrackedOrigin],
-    albedo_out: Pointer[Float32, MutUntrackedOrigin],
+    film: Ptr[Float32],
+    albedo_film: Ptr[Float32],
+    beauty_out: Ptr[Float32],
+    albedo_out: Ptr[Float32],
     n_pixels_dp: Int64,
     inv_weight: Float32,
     iso_scale: Float32,
@@ -47,10 +48,10 @@ def normalize_beauty_albedo_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def estimate_variance_gpu(
-    beauty: Pointer[Float32, MutUntrackedOrigin],
-    film: Pointer[Float32, MutUntrackedOrigin],
-    film_sq: Pointer[Float32, MutUntrackedOrigin],
-    variance_out: Pointer[Float32, MutUntrackedOrigin],
+    beauty: Ptr[Float32],
+    film: Ptr[Float32],
+    film_sq: Ptr[Float32],
+    variance_out: Ptr[Float32],
     fw_dp: Int64, fh_dp: Int64,
     inv_weight: Float32, iso_scale: Float32, n_samples: Float32,
 ):
@@ -87,8 +88,8 @@ def estimate_variance_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def firefly_clamp_gpu(
-    beauty: Pointer[Float32, MutUntrackedOrigin],
-    output: Pointer[Float32, MutUntrackedOrigin],
+    beauty: Ptr[Float32],
+    output: Ptr[Float32],
     fw_dp: Int64, fh_dp: Int64,
 ):
     """GPU counterpart of postprocess.mojo's _clamp_fireflies, which the GPU
@@ -136,16 +137,16 @@ def firefly_clamp_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def temporal_accumulate_gpu(
-    cur: Pointer[Float32, MutUntrackedOrigin],
-    world_pos: Pointer[Float32, MutUntrackedOrigin],
-    depth: Pointer[Float32, MutUntrackedOrigin],
-    prev_depth: Pointer[Float32, MutUntrackedOrigin],
-    hist: Pointer[Float32, MutUntrackedOrigin],
-    hist_len: Pointer[Float32, MutUntrackedOrigin],
-    r2c: Pointer[Float32, MutUntrackedOrigin],
-    prev_c2w: Pointer[Float32, MutUntrackedOrigin],
-    result: Pointer[Float32, MutUntrackedOrigin],
-    len_out: Pointer[Float32, MutUntrackedOrigin],
+    cur: Ptr[Float32],
+    world_pos: Ptr[Float32],
+    depth: Ptr[Float32],
+    prev_depth: Ptr[Float32],
+    hist: Ptr[Float32],
+    hist_len: Ptr[Float32],
+    r2c: Ptr[Float32],
+    prev_c2w: Ptr[Float32],
+    result: Ptr[Float32],
+    len_out: Ptr[Float32],
     fw_i32: Int32, fh_i32: Int32, n_samples: Float32,
 ):
     """Blend the spatially denoised frame with last frame's output, reprojected through the
@@ -200,13 +201,13 @@ def temporal_accumulate_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def atrous_filter_gpu(
-    input: Pointer[Float32, MutUntrackedOrigin],
-    albedo: Pointer[Float32, MutUntrackedOrigin],
-    variance: Pointer[Float32, MutUntrackedOrigin],
-    normals: Pointer[Float32, MutUntrackedOrigin],
-    depth: Pointer[Float32, MutUntrackedOrigin],
-    curve_mask: Pointer[Float32, MutUntrackedOrigin],
-    output: Pointer[Float32, MutUntrackedOrigin],
+    input: Ptr[Float32],
+    albedo: Ptr[Float32],
+    variance: Ptr[Float32],
+    normals: Ptr[Float32],
+    depth: Ptr[Float32],
+    curve_mask: Ptr[Float32],
+    output: Ptr[Float32],
     fw_i32: Int32, fh_i32: Int32,
     step_i32: Int32,
     sigma_l: Float32,
@@ -273,7 +274,7 @@ def atrous_filter_gpu(
 
 
 def gpu_atrous_denoise[Oo: Origin[mut=True]](
-    handlePtr: Pointer[GpuSceneHandle, MutUntrackedOrigin],
+    handlePtr: Ptr[GpuSceneHandle],
     output: Pointer[Float32, Oo],
     n: Int64,
     frame_count: Int32,

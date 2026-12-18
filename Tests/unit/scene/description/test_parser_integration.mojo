@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.math import abs
 from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, TestSuite
@@ -11,7 +12,7 @@ comptime EPS: Float32 = 1e-4
 def _close(a: Float32, b: Float32) -> Bool:
     return abs(a - b) < EPS
 
-def _scanner_from_string(s: String) -> Pointer[PbrtScanner, MutUntrackedOrigin]:
+def _scanner_from_string(s: String) -> Ptr[PbrtScanner]:
     """Builds a PbrtScanner directly over an in-memory buffer — no temp file
     needed. Handlers are called mid-stream, exactly as parse_scene_file's
     directive dispatch does: the leading keyword (e.g. "MakeNamedMedium") is
@@ -22,10 +23,10 @@ def _scanner_from_string(s: String) -> Pointer[PbrtScanner, MutUntrackedOrigin]:
         buf[unsafe_offset=i] = s.as_bytes()[i]
     buf[unsafe_offset=n] = UInt8(0)
     var handle = unsafe_alloc[PbrtScanner](1)
-    handle[unsafe_offset=0].buffer = buf
-    handle[unsafe_offset=0].total_bytes = Int32(n)
-    handle[unsafe_offset=0].cursor = Int32(0)
-    handle[unsafe_offset=0].is_at_end = Int32(0)
+    handle[].buffer = buf
+    handle[].total_bytes = Int32(n)
+    handle[].cursor = Int32(0)
+    handle[].is_at_end = Int32(0)
     return handle
 
 # ── handle_curve_shape: cp_cap growth past the old fixed 512-point cap ──────
@@ -49,7 +50,7 @@ def test_curve_shape_grows_past_default_control_point_cap() raises:
     handle_curve_shape(handle, s_ptr)
 
     var expected_segments = N_POINTS - 3
-    assert_true(s_ptr[unsafe_offset=0].curves.count() == expected_segments)
+    assert_true(s_ptr[].curves.count() == expected_segments)
     scanner_free(handle)
     _ = s_ptr.unsafe_take_pointee(); s_ptr.unsafe_free()
 
@@ -63,7 +64,7 @@ def test_curve_shape_bezier_segment_count() raises:
     var s_ptr = unsafe_alloc[SceneParseState](1)
     s_ptr.unsafe_write(SceneParseState())
     handle_curve_shape(handle, s_ptr)
-    assert_true(s_ptr[unsafe_offset=0].curves.count() == 2)
+    assert_true(s_ptr[].curves.count() == 2)
     scanner_free(handle)
     _ = s_ptr.unsafe_take_pointee(); s_ptr.unsafe_free()
 
@@ -88,16 +89,16 @@ def test_named_medium_bracket_wrapped_type_does_not_desync() raises:
     s_ptr.unsafe_write(SceneParseState())
     handle_named_medium(handle, s_ptr)
 
-    assert_true(len(s_ptr[unsafe_offset=0].med_names) == 1)
-    assert_true(s_ptr[unsafe_offset=0].med_names[0] == String("fog"))
-    assert_true(s_ptr[unsafe_offset=0].grid_nx[0] == Int32(2))
-    assert_true(s_ptr[unsafe_offset=0].grid_ny[0] == Int32(2))
-    assert_true(s_ptr[unsafe_offset=0].grid_nz[0] == Int32(2))
-    assert_true(_close(s_ptr[unsafe_offset=0].med_sa[0], Float32(1.0)))
-    assert_true(_close(s_ptr[unsafe_offset=0].med_ss[0], Float32(2.0)))
-    assert_true(len(s_ptr[unsafe_offset=0].grid_density) == 8)
-    assert_true(_close(s_ptr[unsafe_offset=0].grid_density[0], Float32(0.1)))
-    assert_true(_close(s_ptr[unsafe_offset=0].grid_density[7], Float32(0.8)))
+    assert_true(len(s_ptr[].med_names) == 1)
+    assert_true(s_ptr[].med_names[0] == String("fog"))
+    assert_true(s_ptr[].grid_nx[0] == Int32(2))
+    assert_true(s_ptr[].grid_ny[0] == Int32(2))
+    assert_true(s_ptr[].grid_nz[0] == Int32(2))
+    assert_true(_close(s_ptr[].med_sa[0], Float32(1.0)))
+    assert_true(_close(s_ptr[].med_ss[0], Float32(2.0)))
+    assert_true(len(s_ptr[].grid_density) == 8)
+    assert_true(_close(s_ptr[].grid_density[0], Float32(0.1)))
+    assert_true(_close(s_ptr[].grid_density[7], Float32(0.8)))
     scanner_free(handle)
     _ = s_ptr.unsafe_take_pointee(); s_ptr.unsafe_free()
 
@@ -128,10 +129,10 @@ def test_named_material_long_normalmap_path_is_not_truncated() raises:
     s_ptr.unsafe_write(SceneParseState())
     _psc_handle_make_named_material(handle, s_ptr, False)
 
-    assert_true(len(s_ptr[unsafe_offset=0].named_materials) == 1)
-    assert_true(s_ptr[unsafe_offset=0].named_materials[0].normal_tex_idx == Int32(0))
-    assert_true(len(s_ptr[unsafe_offset=0].tex_files) == 1)
-    assert_true(s_ptr[unsafe_offset=0].tex_files[0].endswith(long_name))
+    assert_true(len(s_ptr[].named_materials) == 1)
+    assert_true(s_ptr[].named_materials[0].normal_tex_idx == Int32(0))
+    assert_true(len(s_ptr[].tex_files) == 1)
+    assert_true(s_ptr[].tex_files[0].endswith(long_name))
     scanner_free(handle)
     _ = s_ptr.unsafe_take_pointee(); s_ptr.unsafe_free()
 

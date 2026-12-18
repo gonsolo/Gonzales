@@ -1,4 +1,5 @@
 """ReSTIR DI and GI on the path tracer."""
+from gonzales.core.ptr import Ptr
 from std.collections import Array
 from std.math import sqrt, abs
 from gonzales.scene.shapes.motion import MotionTable
@@ -113,7 +114,7 @@ def di_generate_reservoir(
 
 
 def di_resolve(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin], ctx: ShadeContext,
+    path_ptr: Ptr[PathState], ctx: ShadeContext,
     hit_point: Vec3f, normal: Vec3f, alb: RGB,
     mut res: DIReservoir,
     z_norm: Float32 = Float32(-1.0),
@@ -269,7 +270,7 @@ def _gi_generate_recon_candidate(
 
 
 def gi_resolve(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin], ctx: ShadeContext,
+    path_ptr: Ptr[PathState], ctx: ShadeContext,
     hit_point: Vec3f, normal: Vec3f, alb: RGB,
     throughput: SpectralSample,
     res: GIReservoir,
@@ -429,7 +430,7 @@ comptime DI_MAX_FINALIZED_WEIGHT: Float32 = Float32(10.0)
 
 
 def di_temporal_step(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin], ctx: ShadeContext,
+    path_ptr: Ptr[PathState], ctx: ShadeContext,
     hit_point: Vec3f, normal: Vec3f, alb: RGB,
     mut pcg: PCG32,
     restir_io: ReservoirIO = reservoir_io_null(),

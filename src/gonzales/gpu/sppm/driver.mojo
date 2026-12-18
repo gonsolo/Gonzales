@@ -1,6 +1,7 @@
 # SPPM GPU driver.
 # Part of the BDPT/VCM machinery that used to be one file (bdpt_*.mojo).
 
+from gonzales.core.ptr import Ptr, untracked
 from std.sys import has_accelerator
 from max.gpu.host import DeviceContext, DeviceBuffer
 from std.sys.info import size_of
@@ -30,7 +31,7 @@ from gonzales.gpu.sppm.kernels import (
 )
 
 
-def _upload(ctx: DeviceContext, src: Pointer[UInt8, MutUntrackedOrigin], nbytes: Int) raises -> DeviceBuffer[DType.uint8]:
+def _upload(ctx: DeviceContext, src: Ptr[UInt8], nbytes: Int) raises -> DeviceBuffer[DType.uint8]:
     var buf = ctx.enqueue_create_buffer[DType.uint8](max(nbytes, 1))
     with buf.map_to_host() as h:
         var dst = h.unsafe_ptr()
@@ -39,22 +40,22 @@ def _upload(ctx: DeviceContext, src: Pointer[UInt8, MutUntrackedOrigin], nbytes:
     return buf^
 
 
-def _dev[T: AnyType](buf: DeviceBuffer[DType.uint8]) -> Pointer[T, MutUntrackedOrigin]:
-    return buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_bitcast[T]().unsafe_origin_cast[MutUntrackedOrigin]()
+def _dev[T: AnyType](buf: DeviceBuffer[DType.uint8]) -> Ptr[T]:
+    return untracked(buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_bitcast[T]())
 
 
-def _sppm_images(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], vps: Pointer[SPPMPixel, MutUntrackedOrigin], n_pix: Int,
+def _sppm_images(handle: Ptr[GpuSceneHandle], vps: Ptr[SPPMPixel], n_pix: Int,
                  vp_samples: Int, n_done: Int, iso_scale: Float32, out_buf: DeviceBuffer[DType.uint8],
                  caustic_buf: DeviceBuffer[DType.uint8], albedo_buf: DeviceBuffer[DType.uint8]) raises -> Tuple[
-                 Pointer[Float32, MutUntrackedOrigin], Pointer[Float32, MutUntrackedOrigin], Pointer[Float32, MutUntrackedOrigin]]:
+                 Ptr[Float32], Ptr[Float32], Ptr[Float32]]:
     """The image after n_done passes: global, caustic and albedo, on the host."""
     comptime block_size = 256
     var (coeffs, res, cie_x, cie_y, cie_z, d65) = handle[].spectral.unsafe_ptrs()
     handle[].ctx.enqueue_function[sppm_finalize_gpu](
         vps, Int64(n_pix), Int64(vp_samples), Int32(n_done), iso_scale,
-        out_buf.unsafe_ptr().unsafe_bitcast[Float32]().unsafe_origin_cast[MutUntrackedOrigin](),
-        caustic_buf.unsafe_ptr().unsafe_bitcast[Float32]().unsafe_origin_cast[MutUntrackedOrigin](),
-        albedo_buf.unsafe_ptr().unsafe_bitcast[Float32]().unsafe_origin_cast[MutUntrackedOrigin](),
+        untracked(out_buf.unsafe_ptr().unsafe_bitcast[Float32]()),
+        untracked(caustic_buf.unsafe_ptr().unsafe_bitcast[Float32]()),
+        untracked(albedo_buf.unsafe_ptr().unsafe_bitcast[Float32]()),
         coeffs, Int64(res), cie_x, cie_y, cie_z, d65, grid_dim=ceildiv(n_pix, block_size), block_dim=block_size)
     var o = unsafe_alloc[Float32](n_pix * 3)
     var c = unsafe_alloc[Float32](n_pix * 3)
@@ -67,8 +68,8 @@ def _sppm_images(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], vps: Point
 
 
 def sppm_render_gpu(
-    handlePtr: Pointer[GpuSceneHandle, MutUntrackedOrigin],
-    psc:      Pointer[ParsedScene_Mojo, MutUntrackedOrigin],
+    handlePtr: Ptr[GpuSceneHandle],
+    psc:      Ptr[ParsedScene_Mojo],
     ref sd:       SceneView,
     n_passes: Int,
     n_photons_per_pass: Int,
@@ -86,11 +87,11 @@ def sppm_render_gpu(
         print("SPPM: no lights in scene, cannot emit photons")
         return Int32(-1)
 
-    var res = psc[unsafe_offset=0].resolution()
+    var res = psc[].resolution()
     var fw = res.width
     var fh = res.height
     var n_pix = res.pixel_count()
-    var iso_scale = psc[unsafe_offset=0].iso_scale()
+    var iso_scale = psc[].iso_scale()
 
     print("SPPM (GPU): " + String(fw) + "x" + String(fh)
           + " " + String(n_passes) + " passes x "
@@ -125,7 +126,7 @@ def sppm_render_gpu(
             var n_vps = n_pix * vp_samples
             print("SPPM (GPU): " + ("one retraced visible point per pixel per pass" if retrace else String(vp_samples) + " visible points per pixel"))
             # Sized for the worst case, as the CPU driver (_sppm_render_core) does.
-            var max_bounces_per_photon = min(Int(psc[unsafe_offset=0].max_depth), _photon_depth_cap(sd))
+            var max_bounces_per_photon = min(Int(psc[].max_depth), _photon_depth_cap(sd))
             if has_sss_medium:
                 max_bounces_per_photon += SSS_WALK_ROUNDS
             var max_photons = n_photons_per_pass * max(max_bounces_per_photon, 1)
@@ -142,27 +143,27 @@ def sppm_render_gpu(
             var r2c_buf = handle[].ctx.enqueue_create_buffer[DType.uint8](16 * size_of[Float32]())
             with r2c_buf.map_to_host() as host_buf:
                 var dst = host_buf.unsafe_ptr()
-                var src = psc[unsafe_offset=0].camera().raster_data().unsafe_bitcast[UInt8]()
+                var src = psc[].camera().raster_data().unsafe_bitcast[UInt8]()
                 for i in range(16 * size_of[Float32]()):
                     dst[unsafe_offset=i] = src[unsafe_offset=i]
             var c2w_buf = handle[].ctx.enqueue_create_buffer[DType.uint8](16 * size_of[Float32]())
             with c2w_buf.map_to_host() as host_buf:
                 var dst = host_buf.unsafe_ptr()
-                var src = psc[unsafe_offset=0].camera().pose_data().unsafe_bitcast[UInt8]()
+                var src = psc[].camera().pose_data().unsafe_bitcast[UInt8]()
                 for i in range(16 * size_of[Float32]()):
                     dst[unsafe_offset=i] = src[unsafe_offset=i]
 
-            var vps_ptr    = vps_buf.unsafe_ptr().unsafe_bitcast[SPPMPixel]().unsafe_origin_cast[MutUntrackedOrigin]()
-            var photons_ptr = photons_buf.unsafe_ptr().unsafe_bitcast[SPPMPhoton]().unsafe_origin_cast[MutUntrackedOrigin]()
-            var heads_ptr  = heads_buf.unsafe_ptr().unsafe_bitcast[Int32]().unsafe_origin_cast[MutUntrackedOrigin]()
-            var inter_cam_ptr = inter_cam_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_origin_cast[MutUntrackedOrigin]()
-            var inter_ph_ptr  = inter_ph_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_origin_cast[MutUntrackedOrigin]()
-            var counter_ptr = counter_buf.unsafe_ptr().unsafe_bitcast[Int32]().unsafe_origin_cast[MutUntrackedOrigin]()
-            var r2c_ptr = r2c_buf.unsafe_ptr().unsafe_bitcast[Float32]().unsafe_origin_cast[MutUntrackedOrigin]()
-            var c2w_ptr = c2w_buf.unsafe_ptr().unsafe_bitcast[Float32]().unsafe_origin_cast[MutUntrackedOrigin]()
+            var vps_ptr    = untracked(vps_buf.unsafe_ptr().unsafe_bitcast[SPPMPixel]())
+            var photons_ptr = untracked(photons_buf.unsafe_ptr().unsafe_bitcast[SPPMPhoton]())
+            var heads_ptr  = untracked(heads_buf.unsafe_ptr().unsafe_bitcast[Int32]())
+            var inter_cam_ptr = untracked(inter_cam_buf.unsafe_ptr().unsafe_bitcast[Intersection]())
+            var inter_ph_ptr  = untracked(inter_ph_buf.unsafe_ptr().unsafe_bitcast[Intersection]())
+            var counter_ptr = untracked(counter_buf.unsafe_ptr().unsafe_bitcast[Int32]())
+            var r2c_ptr = untracked(r2c_buf.unsafe_ptr().unsafe_bitcast[Float32]())
+            var c2w_ptr = untracked(c2w_buf.unsafe_ptr().unsafe_bitcast[Float32]())
 
             var (spectral_coeffs, spectral_res, spectral_cie_x, spectral_cie_y, spectral_cie_z, spectral_d65) = handle[].spectral.unsafe_ptrs()
-            handle[].cam_fp = camera_footprint(psc[unsafe_offset=0].camera(),
+            handle[].cam_fp = camera_footprint(psc[].camera(),
                 res, _VP_SAMPLES)
             var gsd = handle[].scene_descriptor()
 
@@ -170,8 +171,8 @@ def sppm_render_gpu(
             var grid_hsize = ceildiv(_HSIZE, block_size)
 
             # Jensen-Buhler: the points and their tree are built on the host, then live on the device.
-            var cache = IrradianceCache.build(sd, psc[unsafe_offset=0].prim_ids_cpu, Int(psc[unsafe_offset=0].prim_count_cpu) if jb else 0,
-                                              jb_spacing, jb_near, psc[unsafe_offset=0].rng_seed ^ UInt64(0x51ED))
+            var cache = IrradianceCache.build(sd, psc[].prim_ids_cpu, Int(psc[].prim_count_cpu) if jb else 0,
+                                              jb_spacing, jb_near, psc[].rng_seed ^ UInt64(0x51ED))
             if jb:
                 print("Jensen-Buhler (GPU): " + String(cache.n) + " irradiance points, spacing " + String(cache.spacing)
                       + ", " + String(cache.n_nodes) + " nodes")
@@ -200,7 +201,7 @@ def sppm_render_gpu(
             cache.free()
 
             # Visible points are traced once per render, not per pass, unless retraced.
-            var cam_seed = psc[unsafe_offset=0].rng_seed ^ UInt64(0x9E3779B97F4A7C15 + 7)
+            var cam_seed = psc[].rng_seed ^ UInt64(0x9E3779B97F4A7C15 + 7)
             if not retrace:
                 handle[].ctx.enqueue_function[sppm_gen_vp_gpu](
                     vps_ptr,
@@ -212,8 +213,8 @@ def sppm_render_gpu(
                     c2w_ptr,
                     init_r2,
                     cam_seed,
-                    Int64(psc[unsafe_offset=0].max_depth),
-                    psc[unsafe_offset=0].filter.film_filter(),
+                    Int64(psc[].max_depth),
+                    psc[].filter.film_filter(),
                     gsd,
                     Int32(1) if jb else Int32(0),
                     grid_dim=grid_vps,
@@ -235,13 +236,13 @@ def sppm_render_gpu(
                 handle[].ctx.enqueue_function[sppm_reset_i32_gpu](
                     counter_ptr, grid_dim=1, block_dim=1)
 
-                var pass_seed = psc[unsafe_offset=0].rng_seed ^ UInt64(pass_idx * 2654435761 + 1)
+                var pass_seed = psc[].rng_seed ^ UInt64(pass_idx * 2654435761 + 1)
                 if retrace:
                     handle[].ctx.enqueue_function[sppm_retrace_vp_gpu](
                         vps_ptr, inter_cam_ptr, Int64(n_pix), Int32(res.width),
                         r2c_ptr, c2w_ptr, init_r2, cam_seed ^ UInt64(pass_idx * 0x94D049BB133111EB + 5),
-                        Int64(psc[unsafe_offset=0].max_depth),
-                        psc[unsafe_offset=0].filter.film_filter(),
+                        Int64(psc[].max_depth),
+                        psc[].filter.film_filter(),
                         Int64(pass_idx), gsd, Int32(1) if jb else Int32(0),
                         grid_dim=grid_vps, block_dim=block_size)
                 var grid_emit = ceildiv(max(n_photons_per_pass, 1), block_size)
@@ -254,7 +255,7 @@ def sppm_render_gpu(
                     default_emit_med,
                     pass_seed,
                     Int64(pass_idx),
-                    Int64(psc[unsafe_offset=0].max_depth),
+                    Int64(psc[].max_depth),
                     gsd,
                     Int32(1) if jb else Int32(0),
                     grid_dim=grid_emit,
@@ -265,7 +266,7 @@ def sppm_render_gpu(
                 var n_stored_raw: Int32
                 with counter_buf.map_to_host() as host_buf:
                     var src = host_buf.unsafe_ptr().unsafe_bitcast[Int32]()
-                    n_stored_raw = src[unsafe_offset=0]
+                    n_stored_raw = src[]
                 # Dropped deposits still count in the emitted total, so the image darkens: say so.
                 if Int(n_stored_raw) > max_photons:
                     print("Warning: SPPM photon buffer saturated ("
@@ -302,7 +303,7 @@ def sppm_render_gpu(
                             heads_ptr, Int64(_HSIZE), grid_dim=grid_hsize, block_dim=block_size)
                     var r2 = init_r2 * pow(Float32(pass_idx + 1), _ALPHA - Float32(1))
                     handle[].ctx.enqueue_function[sppm_jb_points_gpu](
-                        dcache, photons_ptr, heads_ptr, inv_cell, r2, psc[unsafe_offset=0].rng_seed, Int64(pass_idx), gsd,
+                        dcache, photons_ptr, heads_ptr, inv_cell, r2, psc[].rng_seed, Int64(pass_idx), gsd,
                         grid_dim=ceildiv(cache.n, block_size), block_dim=block_size)
                     for lv in range(dcache.max_depth, -1, -1):
                         handle[].ctx.enqueue_function[sppm_jb_aggregate_gpu](
@@ -310,7 +311,7 @@ def sppm_render_gpu(
                     handle[].ctx.enqueue_function[sppm_jb_vp_gpu](
                         vps_ptr, Int64(n_vps), dcache, Int64(pass_idx), gsd, grid_dim=grid_vps, block_dim=block_size)
 
-                var nee_seed = psc[unsafe_offset=0].rng_seed ^ UInt64(pass_idx * 0xBF58476D1CE4E5B9 + 3)
+                var nee_seed = psc[].rng_seed ^ UInt64(pass_idx * 0xBF58476D1CE4E5B9 + 3)
                 handle[].ctx.enqueue_function[sppm_nee_gpu](
                     vps_ptr,
                     Int64(n_vps),

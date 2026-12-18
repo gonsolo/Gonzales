@@ -7,6 +7,7 @@ the parser or the scene's data changes: only the scene file's path and size, and
 The snapshot is the ParsedScene_Mojo struct as it stands in memory, followed by every array its pointers name.
 Scenes with media or measured materials are not cached.
 """
+from gonzales.core.ptr import Ptr
 from std.ffi import external_call
 from gonzales.core.env import env_str, env_on, env_int
 from std.memory.alloc import unsafe_alloc
@@ -31,12 +32,12 @@ from gonzales.scene.shapes.patches import BezierPatch
 comptime _MAGIC: Int = 0x474E5A53434143
 comptime _FORMAT: Int = 20   # 14: distant and point lights, normal slope maps; 15: alpha masks; 16: TriangleMesh.patches; 17: light tree; 18: subdiv; 19: spot lights; 20: FilmSensor
 
-comptime _Ptr = Pointer[UInt8, MutUntrackedOrigin]
+comptime _Ptr = Ptr[UInt8]
 
 
 def _fopen(path: _Ptr, write: Bool) -> Int:
     var mode = unsafe_alloc[UInt8](3)
-    mode[unsafe_offset=0] = UInt8(119) if write else UInt8(114)   # w / r
+    mode[] = UInt8(119) if write else UInt8(114)   # w / r
     mode[unsafe_offset=1] = UInt8(98)                              # b
     mode[unsafe_offset=2] = UInt8(0)
     var f = external_call["fopen", Int, _Ptr, _Ptr](path, mode)
@@ -48,12 +49,12 @@ def _fclose(f: Int):
     _ = external_call["fclose", Int32, Int](f)
 
 
-def _put[T: AnyType](f: Int, p: Pointer[T, MutUntrackedOrigin], n: Int):
+def _put[T: AnyType](f: Int, p: Ptr[T], n: Int):
     if n > 0:
         _ = external_call["fwrite", Int, _Ptr, Int, Int, Int](p.unsafe_bitcast[UInt8](), 1, n * size_of[T](), f)
 
 
-def _get[T: AnyType](f: Int, n: Int) -> Pointer[T, MutUntrackedOrigin]:
+def _get[T: AnyType](f: Int, n: Int) -> Ptr[T]:
     """n elements read into an allocation of at least one, which is zero when n is 0 (an empty BVH's root)."""
     if n * size_of[T]() >= 100 * 1024 * 1024 and env_on["GONZALES_SCENE_CACHE_LOG"]():
         print("scene cache: array of", n * size_of[T]() // (1024 * 1024), "MB,", size_of[T](), "bytes an element")
@@ -74,14 +75,14 @@ def _get[T: AnyType](f: Int, n: Int) -> Pointer[T, MutUntrackedOrigin]:
 
 def _put_int(f: Int, v: Int):
     var p = unsafe_alloc[Int](1)
-    p[unsafe_offset=0] = v
+    p[] = v
     _put[Int](f, p, 1)
     p.unsafe_free()
 
 
 def _get_int(f: Int) -> Int:
     var p = _get[Int](f, 1)
-    var v = p[unsafe_offset=0]
+    var v = p[]
     p.unsafe_free()
     return v
 
@@ -166,27 +167,27 @@ def scene_cache_variant() -> Int:
 
 
 # A displaced surface's arrays, as disp_build.upload_surface sends them to the card.
-def _put_subdiv(f: Int, p: Pointer[SubdivSurface, MutUntrackedOrigin]):
-    ref d = p[unsafe_offset=0].d
-    var np = Int(d.lv[].patch[LEVELS]); var nf = Int(p[unsafe_offset=0].nf)
+def _put_subdiv(f: Int, p: Ptr[SubdivSurface]):
+    ref d = p[].d
+    var np = Int(d.lv[].patch[LEVELS]); var nf = Int(p[].nf)
     _put[SubdivSurface](f, p, 1); _put[Levels](f, d.lv, 1)
     _put[BezierPatch](f, d.patches, np); _put[Float32](f, d.sq, 3 * np); _put[Int32](f, d.face, np)
-    _put[Int32](f, d.hdr, 3 * nf); _put[UInt8](f, d.pyr, Int(p[unsafe_offset=0].npyr)); _put[Int32](f, d.chain_off, nf)
-    _put[UInt8](f, d.chain, Int(p[unsafe_offset=0].nchain)); _put[Float32](f, d.fm, 12 * np); _put[UInt8](f, d.greg, np)
+    _put[Int32](f, d.hdr, 3 * nf); _put[UInt8](f, d.pyr, Int(p[].npyr)); _put[Int32](f, d.chain_off, nf)
+    _put[UInt8](f, d.chain, Int(p[].nchain)); _put[Float32](f, d.fm, 12 * np); _put[UInt8](f, d.greg, np)
     _put[Float32](f, d.corners, Int(d.lv[].corner[LEVELS]))
-    _put[Int32](f, p[unsafe_offset=0].face_off, nf + 1); _put[Int32](f, p[unsafe_offset=0].face_patch, np)
+    _put[Int32](f, p[].face_off, nf + 1); _put[Int32](f, p[].face_patch, np)
 
 
-def _get_subdiv(f: Int) -> Pointer[SubdivSurface, MutUntrackedOrigin]:
+def _get_subdiv(f: Int) -> Ptr[SubdivSurface]:
     var p = _get[SubdivSurface](f, 1)
-    ref d = p[unsafe_offset=0].d
+    ref d = p[].d
     d.lv = _get[Levels](f, 1)
-    var np = Int(d.lv[].patch[LEVELS]); var nf = Int(p[unsafe_offset=0].nf)
+    var np = Int(d.lv[].patch[LEVELS]); var nf = Int(p[].nf)
     d.patches = _get[BezierPatch](f, np); d.sq = _get[Float32](f, 3 * np); d.face = _get[Int32](f, np)
-    d.hdr = _get[Int32](f, 3 * nf); d.pyr = _get[UInt8](f, Int(p[unsafe_offset=0].npyr)); d.chain_off = _get[Int32](f, nf)
-    d.chain = _get[UInt8](f, Int(p[unsafe_offset=0].nchain)); d.fm = _get[Float32](f, 12 * np); d.greg = _get[UInt8](f, np)
+    d.hdr = _get[Int32](f, 3 * nf); d.pyr = _get[UInt8](f, Int(p[].npyr)); d.chain_off = _get[Int32](f, nf)
+    d.chain = _get[UInt8](f, Int(p[].nchain)); d.fm = _get[Float32](f, 12 * np); d.greg = _get[UInt8](f, np)
     d.corners = _get[Float32](f, Int(d.lv[].corner[LEVELS]))
-    p[unsafe_offset=0].face_off = _get[Int32](f, nf + 1); p[unsafe_offset=0].face_patch = _get[Int32](f, np)
+    p[].face_off = _get[Int32](f, nf + 1); p[].face_patch = _get[Int32](f, np)
     return p
 
 
@@ -209,8 +210,8 @@ def _is_cache_of_other_scene(cache_path: _Ptr, scene_path: _Ptr) -> Bool:
     return other
 
 
-def scene_cache_save(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], cache_path: _Ptr, scene_path: _Ptr) -> Bool:
-    var why = _unsupported(psc[unsafe_offset=0])
+def scene_cache_save(psc: Ptr[ParsedScene_Mojo], cache_path: _Ptr, scene_path: _Ptr) -> Bool:
+    var why = _unsupported(psc[])
     if why.byte_length() > 0:
         print("scene cache: not written, the scene has " + why)
         return False
@@ -222,7 +223,7 @@ def scene_cache_save(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], cache_p
     if f == 0:
         print("scene cache: cannot write it")
         return False
-    ref s = psc[unsafe_offset=0]
+    ref s = psc[]
     _put_int(f, _MAGIC); _put_int(f, _FORMAT); _put_int(f, size_of[ParsedScene_Mojo]())
     _put_cstr(f, scene_path); _put_int(f, _file_size(scene_path)); _put_int(f, scene_cache_variant())
     _put[ParsedScene_Mojo](f, psc, 1)
@@ -323,11 +324,11 @@ def scene_cache_save(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], cache_p
 
     # The textures the decoder threads were given, so a load can start the same ones.
     var pf = s.tex_prefetch
-    var npf = pf[unsafe_offset=0].n if _is_real_ptr(pf) else 0
+    var npf = pf[].n if _is_real_ptr(pf) else 0
     _put_int(f, npf)
     for i in range(npf):
-        _put_cstr(f, pf[unsafe_offset=0].files[unsafe_offset=i])
-        _put_int(f, 1 if pf[unsafe_offset=0].raw[unsafe_offset=i] else 0)
+        _put_cstr(f, pf[].files[unsafe_offset=i])
+        _put_int(f, 1 if pf[].raw[unsafe_offset=i] else 0)
     _put_int(f, Int(s.tex_count))
     for ti in range(Int(s.tex_count)):
         _put_cstr(f, s.tex_filenames[unsafe_offset=ti])
@@ -343,7 +344,7 @@ def scene_cache_save(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], cache_p
     return True
 
 
-def _static(n: Int) -> Pointer[Int32, MutUntrackedOrigin]:
+def _static(n: Int) -> Ptr[Int32]:
     """A no-motion index array: only scenes without motion are cached."""
     var p = unsafe_alloc[Int32](max(n, 1))
     for i in range(max(n, 1)):
@@ -351,9 +352,9 @@ def _static(n: Int) -> Pointer[Int32, MutUntrackedOrigin]:
     return p
 
 
-def scene_cache_load(cache_path: _Ptr, scene_path: _Ptr) -> Pointer[ParsedScene_Mojo, MutUntrackedOrigin]:
+def scene_cache_load(cache_path: _Ptr, scene_path: _Ptr) -> Ptr[ParsedScene_Mojo]:
     """The cached scene, or a dangling pointer (not _is_real_ptr) when there is no usable cache."""
-    var none = Pointer[ParsedScene_Mojo, MutUntrackedOrigin].unsafe_dangling()
+    var none = Ptr[ParsedScene_Mojo].unsafe_dangling()
     var f = _fopen(cache_path, False)
     if f == 0:
         return none
@@ -379,7 +380,7 @@ def scene_cache_load(cache_path: _Ptr, scene_path: _Ptr) -> Pointer[ParsedScene_
         return none
 
     var psc = _get[ParsedScene_Mojo](f, 1)
-    ref s = psc[unsafe_offset=0]
+    ref s = psc[]
     s.instance_motion = _static(Int(s.instance_count)); s.sphere_motion = _static(Int(s.sphere_count))
     s.point_motion = _static(Int(s.point_count)); s.distant_motion = _static(Int(s.distant_count))
     s.moving_instances = _static(0); s.moving_count = 0; s.motions = unsafe_alloc[InstanceMotion](1)
@@ -393,15 +394,15 @@ def scene_cache_load(cache_path: _Ptr, scene_path: _Ptr) -> Pointer[ParsedScene_
         if _get_int(f) == 1:
             s.area_lights[unsafe_offset=i].tri_cdf = _get[Float32](f, Int(s.area_lights[unsafe_offset=i].n_tris))
         else:
-            s.area_lights[unsafe_offset=i].tri_cdf = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
+            s.area_lights[unsafe_offset=i].tri_cdf = Ptr[Float32].unsafe_dangling()
 
     var nm = Int(s.mesh_count)
     s.meshes = _get[TriangleMesh](f, nm)
     s.mesh_n_verts = _get[Int32](f, nm); s.mesh_n_tris = _get[Int32](f, nm)
     s.mesh_uv_n_verts = _get[Int32](f, nm); s.mesh_nrm_n_verts = _get[Int32](f, nm)
-    s.mesh_pts = unsafe_alloc[Pointer[Float32, MutUntrackedOrigin]](max(nm, 1))
-    s.mesh_vis = unsafe_alloc[Pointer[Int32, MutUntrackedOrigin]](max(nm, 1))
-    s.mesh_fis = unsafe_alloc[Pointer[Int32, MutUntrackedOrigin]](max(nm, 1))
+    s.mesh_pts = unsafe_alloc[Ptr[Float32]](max(nm, 1))
+    s.mesh_vis = unsafe_alloc[Ptr[Int32]](max(nm, 1))
+    s.mesh_fis = unsafe_alloc[Ptr[Int32]](max(nm, 1))
     for i in range(nm):
         var nv = Int(s.mesh_n_verts[unsafe_offset=i]); var nt = Int(s.mesh_n_tris[unsafe_offset=i])
         var quads = s.meshes[unsafe_offset=i].quads
@@ -413,32 +414,32 @@ def scene_cache_load(cache_path: _Ptr, scene_path: _Ptr) -> Pointer[ParsedScene_
         if uvn > 0:
             s.meshes[unsafe_offset=i].uvs = _get[Float32](f, 2 * uvn)
         else:
-            s.meshes[unsafe_offset=i].uvs = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
+            s.meshes[unsafe_offset=i].uvs = Ptr[Float32].unsafe_dangling()
         if nrn > 0:
             s.meshes[unsafe_offset=i].normals = _get[Float32](f, nrn)
         else:
-            s.meshes[unsafe_offset=i].normals = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
-        s.meshes[unsafe_offset=i].alpha = Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling()
+            s.meshes[unsafe_offset=i].normals = Ptr[Float32].unsafe_dangling()
+        s.meshes[unsafe_offset=i].alpha = Ptr[UInt8].unsafe_dangling()
         if _get_int(f) == 1:
             s.meshes[unsafe_offset=i].materials = _get[Int32](f, per_face)
         else:
-            s.meshes[unsafe_offset=i].materials = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
+            s.meshes[unsafe_offset=i].materials = Ptr[Int32].unsafe_dangling()
         s.mesh_pts[unsafe_offset=i] = s.meshes[unsafe_offset=i].points
         s.mesh_vis[unsafe_offset=i] = s.meshes[unsafe_offset=i].vertexIndices
         s.mesh_fis[unsafe_offset=i] = s.meshes[unsafe_offset=i].faceIndices
-    var masks = List[Pointer[UInt8, MutUntrackedOrigin]]()
+    var masks = List[Ptr[UInt8]]()
     for i in range(nm):
         var k = _get_int(f)
         if k == len(masks):
             masks.append(_get[UInt8](f, Int(s.meshes[unsafe_offset=i].alpha_w) * Int(s.meshes[unsafe_offset=i].alpha_h)))
         if k >= 0:
             s.meshes[unsafe_offset=i].alpha = masks[k]
-    var subs = List[Pointer[SubdivSurface, MutUntrackedOrigin]]()
+    var subs = List[Ptr[SubdivSurface]]()
     for i in range(nm):
         var k = _get_int(f)
         if k == len(subs):
             subs.append(_get_subdiv(f))
-        s.meshes[unsafe_offset=i].subdiv = subs[k] if k >= 0 else Pointer[SubdivSurface, MutUntrackedOrigin].unsafe_dangling()
+        s.meshes[unsafe_offset=i].subdiv = subs[k] if k >= 0 else Ptr[SubdivSurface].unsafe_dangling()
 
     s.bvh_nodes = _get[BVH2Node](f, max(Int(s.bvh_node_count), 1)); s.prim_ids = _get[PrimId](f, max(Int(s.prim_count), 1))
     if _get_int(f) == 1:
@@ -450,8 +451,8 @@ def scene_cache_load(cache_path: _Ptr, scene_path: _Ptr) -> Pointer[ParsedScene_
 
     var nb = Int(s.blas_total)
     s.blas_node_counts = _get[Int32](f, nb); s.blas_primid_counts = _get[Int32](f, nb)
-    s.blas_nodes_arr = unsafe_alloc[Pointer[BVH2Node, MutUntrackedOrigin]](nb + 1)
-    s.blas_primids_arr = unsafe_alloc[Pointer[PrimId, MutUntrackedOrigin]](nb + 1)
+    s.blas_nodes_arr = unsafe_alloc[Ptr[BVH2Node]](nb + 1)
+    s.blas_primids_arr = unsafe_alloc[Ptr[PrimId]](nb + 1)
     for bi in range(nb):
         s.blas_nodes_arr[unsafe_offset=bi] = _get[BVH2Node](f, max(Int(s.blas_node_counts[unsafe_offset=bi]), 1))
         s.blas_primids_arr[unsafe_offset=bi] = _get[PrimId](f, max(Int(s.blas_primid_counts[unsafe_offset=bi]), 1))
@@ -472,14 +473,14 @@ def scene_cache_load(cache_path: _Ptr, scene_path: _Ptr) -> Pointer[ParsedScene_
             s.infinite_lights[unsafe_offset=i].cdf_ptr = _get[Float32](f, (h + 1) + h * (w + 1))
             if _get_int(f) == 1:
                 # Released with free() by mojo_parsed_free (free_texture_rgb), so it comes from malloc.
-                var px = external_call["malloc", Pointer[Float32, MutUntrackedOrigin], Int](w * h * 3 * 4)
+                var px = external_call["malloc", Ptr[Float32], Int](w * h * 3 * 4)
                 _ = external_call["fread", Int, _Ptr, Int, Int, Int](px.unsafe_bitcast[UInt8](), 1, w * h * 3 * 4, f)
                 s.infinite_lights[unsafe_offset=i].pixels_ptr = px
             else:
-                s.infinite_lights[unsafe_offset=i].pixels_ptr = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
+                s.infinite_lights[unsafe_offset=i].pixels_ptr = Ptr[Float32].unsafe_dangling()
         else:
-            s.infinite_lights[unsafe_offset=i].cdf_ptr = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
-            s.infinite_lights[unsafe_offset=i].pixels_ptr = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
+            s.infinite_lights[unsafe_offset=i].cdf_ptr = Ptr[Float32].unsafe_dangling()
+            s.infinite_lights[unsafe_offset=i].pixels_ptr = Ptr[Float32].unsafe_dangling()
         s.infinite_lights[unsafe_offset=i].world_to_light = _get[Float32](f, 16)
 
     var npf = _get_int(f)
@@ -495,7 +496,7 @@ def scene_cache_load(cache_path: _Ptr, scene_path: _Ptr) -> Pointer[ParsedScene_
     for ti in range(n_tex):
         s.tex_filenames[unsafe_offset=ti] = _get_cstr(f)
     s.tex_map = _get[Float32](f, 16 * n_tex)
-    s.nmaps = Pointer[NormalSlopeMap, MutUntrackedOrigin].unsafe_dangling()
+    s.nmaps = Ptr[NormalSlopeMap].unsafe_dangling()
     if n_tex > 0:
         s.nmaps = unsafe_alloc[NormalSlopeMap](n_tex)
         for ti in range(n_tex):
@@ -510,8 +511,8 @@ def scene_cache_load(cache_path: _Ptr, scene_path: _Ptr) -> Pointer[ParsedScene_
 
     # What parsing leaves for later: a fresh seed, and the decoder threads on the textures the scene names.
     s.rng_seed = UInt64(perf_counter_ns())
-    s.host_textures = Pointer[GpuTexture, MutUntrackedOrigin].unsafe_dangling()
-    s.tex_prefetch = Pointer[TexPrefetch, MutUntrackedOrigin].unsafe_dangling()
+    s.host_textures = Ptr[GpuTexture].unsafe_dangling()
+    s.tex_prefetch = Ptr[TexPrefetch].unsafe_dangling()
     var plan_names = names.copy()
     if len(plan_names) == 0:    # USD scenes start no prefetch: plan over their texture files
         var seen = Dict[String, Bool]()
@@ -523,8 +524,8 @@ def scene_cache_load(cache_path: _Ptr, scene_path: _Ptr) -> Pointer[ParsedScene_
     _plan_ptex_budget(plan_names)
     var tex_pf = unsafe_alloc[TexPrefetch](1)
     tex_pf.unsafe_write(TexPrefetch())
-    tex_pf[unsafe_offset=0].start(names, raws, min(12, num_performance_cores()))
-    tex_pf[unsafe_offset=0].join()
+    tex_pf[].start(names, raws, min(12, num_performance_cores()))
+    tex_pf[].join()
     s.tex_prefetch = tex_pf
     print("scene cache: loaded in " + String(Float64(perf_counter_ns() - t0) / 1.0e9) + " s")
     return psc

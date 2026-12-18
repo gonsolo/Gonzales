@@ -1,5 +1,6 @@
 """pbrt's shape-level `"texture displacement"`: the mesh just stored becomes displaced triangles (PrimId.type 9)
 over the texture's height map instead of pbrt's pre-tessellation to "edgelength" (see scene/shapes/displacement.mojo)."""
+from gonzales.core.ptr import Ptr
 from std.math import sqrt, abs, tan, min, max
 from std.os import getenv
 from std.memory import bitcast
@@ -20,22 +21,22 @@ def _skip(name: String, why: String):
     warn_unsupported_in("displacement", why, "texture", name, "the shape renders undisplaced", "imagemap with uv mapping")
 
 
-def apply_shape_displacement(s: Pointer[SceneParseState, MutUntrackedOrigin], params: ParameterDictionary):
+def apply_shape_displacement(s: Ptr[SceneParseState], params: ParameterDictionary):
     var name = params.get_string("displacement", "")
     if name == "":
         return
-    ref ma = s[unsafe_offset=0].meshes[len(s[unsafe_offset=0].meshes) - 1]
+    ref ma = s[].meshes[len(s[].meshes) - 1]
     if ma.is_area_light:
         _skip(name, "on an area light"); return
-    var ti = len(s[unsafe_offset=0].tex_names) - 1
-    while ti >= 0 and s[unsafe_offset=0].tex_names[ti] != name:
+    var ti = len(s[].tex_names) - 1
+    while ti >= 0 and s[].tex_names[ti] != name:
         ti -= 1
     if ti < 0:
         _skip(name, "not an imagemap"); return
     var m = GpuTexture.UV_IDENTITY
-    for k in range(len(s[unsafe_offset=0].map_tex_idx)):
-        if s[unsafe_offset=0].map_tex_idx[k] == ti:
-            for c in range(16): m[c] = s[unsafe_offset=0].map_tex_map[16 * k + c]
+    for k in range(len(s[].map_tex_idx)):
+        if s[].map_tex_idx[k] == ti:
+            for c in range(16): m[c] = s[].map_tex_map[16 * k + c]
     if Int(m[15]) != GpuTexture.MAP_UV:
         _skip(name, "a non-uv mapping"); return
     var nv = len(ma.points) // 4
@@ -43,26 +44,26 @@ def apply_shape_displacement(s: Pointer[SceneParseState, MutUntrackedOrigin], pa
     if len(ma.uvs) < 2 * nv:
         _skip(name, "a mesh without uv"); return
     # pbrt displaces in object space; a uniform scale carries the heights along
-    var c = s[unsafe_offset=0].ctm.copy()
+    var c = s[].ctm.copy()
     var det = c[0] * (c[5] * c[10] - c[9] * c[6]) - c[4] * (c[1] * c[10] - c[9] * c[2]) + c[8] * (c[1] * c[6] - c[5] * c[2])
     var k = abs(det) ** Float32(1.0 / 3.0)
     var aff = _imagemap_affine(s, ti)
-    var file = s[unsafe_offset=0].tex_files[ti]
+    var file = s[].tex_files[ti]
     var key = file + "|" + String(k * aff.scale.r) + "|" + String(k * aff.bias.r)
     var mi = -1
-    for q in range(len(s[unsafe_offset=0].disp_map_keys)):
-        if s[unsafe_offset=0].disp_map_keys[q] == key:
+    for q in range(len(s[].disp_map_keys)):
+        if s[].disp_map_keys[q] == key:
             mi = q
     if mi < 0:
         var loaded = load_height_map(file, k * aff.scale.r, k * aff.bias.r)
         if loaded.w == Int32(0):
             _skip(name, "an unreadable file"); return
-        mi = len(s[unsafe_offset=0].disp_maps)
-        s[unsafe_offset=0].disp_maps.append(loaded)
-        s[unsafe_offset=0].disp_map_keys.append(key)
-    var rm = s[unsafe_offset=0].disp_maps[mi]
+        mi = len(s[].disp_maps)
+        s[].disp_maps.append(loaded)
+        s[].disp_map_keys.append(key)
+    var rm = s[].disp_maps[mi]
     # displacement directions: the shape's normals before pbrt's ReverseOrientation flip, else area-weighted ones
-    var sgn = Float32(-1) if s[unsafe_offset=0].cur_attr.reverse_orient else Float32(1)
+    var sgn = Float32(-1) if s[].cur_attr.reverse_orient else Float32(1)
     var nrm = List[Vec3f](length=nv, fill=Vec3f(0))
     var has_n = len(ma.normals) >= 3 * nv
     if not has_n:
@@ -85,8 +86,8 @@ def apply_shape_displacement(s: Pointer[SceneParseState, MutUntrackedOrigin], pa
         var i0 = Int(ma.vert_idxs[3 * t]); var i1 = Int(ma.vert_idxs[3 * t + 1]); var i2 = Int(ma.vert_idxs[3 * t + 2])
         tris[unsafe_offset=t] = displaced_tri(_pt(ma.points, i0), _pt(ma.points, i1), _pt(ma.points, i2),
                                               nrm[i0], nrm[i1], nrm[i2], texel(i0), texel(i1), texel(i2), rm)
-    ma.disp_idx = Int32(len(s[unsafe_offset=0].disp_meshes))
-    s[unsafe_offset=0].disp_meshes.append(DisplacedMesh(tris, rm))
+    ma.disp_idx = Int32(len(s[].disp_meshes))
+    s[].disp_meshes.append(DisplacedMesh(tris, rm))
 
 
 @always_inline
@@ -121,12 +122,12 @@ def _world_eye(w2c: Array[Float32, 16]) -> Vec3f:
     return Vec3f(Float32(a[3]), Float32(a[7]), Float32(a[11]))
 
 
-def subdiv_camera(s: Pointer[SceneParseState, MutUntrackedOrigin]) -> Tuple[Vec3f, Float32, Vec3f, Float32]:
+def subdiv_camera(s: Ptr[SceneParseState]) -> Tuple[Vec3f, Float32, Vec3f, Float32]:
     """The eye, a pixel's angle along the shorter film axis, the view direction and the cosine of half the diagonal view."""
-    var w = Float32(s[unsafe_offset=0].film_w); var h = Float32(s[unsafe_offset=0].film_h)
+    var w = Float32(s[].film_w); var h = Float32(s[].film_h)
     var short = min(w, h); var aspect = max(w, h) / max(short, Float32(1))
-    var tan_h = tan(s[unsafe_offset=0].camera_fov * Float32(3.14159265 / 360.0))
-    ref m = s[unsafe_offset=0].cam2w_raw   # world to camera: the camera's +z is its rotation's third row
+    var tan_h = tan(s[].camera_fov * Float32(3.14159265 / 360.0))
+    ref m = s[].cam2w_raw   # world to camera: the camera's +z is its rotation's third row
     var f = Vec3f(m[2], m[6], m[10]); f = f * (Float32(1) / sqrt(max(dot(f, f), Float32(1e-30))))
     var tan_d = tan_h * sqrt(Float32(1) + aspect * aspect)
     return (_world_eye(m), Float32(2) * tan_h / short, f, Float32(1) / sqrt(Float32(1) + tan_d * tan_d))
@@ -158,33 +159,33 @@ def _exag() -> Float32:
     return Float32(1)
 
 
-def subdiv_host_surface(s: Pointer[SceneParseState, MutUntrackedOrigin], k: Int) -> Pointer[SubdivSurface, MutUntrackedOrigin]:
+def subdiv_host_surface(s: Ptr[SceneParseState], k: Int) -> Ptr[SubdivSurface]:
     """Subdiv mesh k's surface for a TriangleMesh (host data; gpu/scene.mojo uploads it). Ptex bytes are heights / 255."""
-    if k >= len(s[unsafe_offset=0].subdiv_meshes) or s[unsafe_offset=0].subdiv_meshes[k].np == 0:   # not loaded: the cage stays
-        return Pointer[SubdivSurface, MutUntrackedOrigin].unsafe_dangling()
+    if k >= len(s[].subdiv_meshes) or s[].subdiv_meshes[k].np == 0:   # not loaded: the cage stays
+        return Ptr[SubdivSurface].unsafe_dangling()
     var cam = subdiv_camera(s)
     var p = unsafe_alloc[SubdivSurface](1)
-    p[unsafe_offset=0] = s[unsafe_offset=0].subdiv_meshes[k].subdiv(s[unsafe_offset=0].subdiv_scale[k] * _exag() / Float32(255), s[unsafe_offset=0].subdiv_eye[k], cam[1])
+    p[] = s[].subdiv_meshes[k].subdiv(s[].subdiv_scale[k] * _exag() / Float32(255), s[].subdiv_eye[k], cam[1])
     return p
 
 
-def apply_subdiv_displacement(s: Pointer[SceneParseState, MutUntrackedOrigin]):
+def apply_subdiv_displacement(s: Ptr[SceneParseState]):
     """GONZALES_SUBDIV_DISP=1: a mesh whose material has a Ptex "texture displacement" is that Ptex's cage; its displaced
     Catmull-Clark surface (scene/description/disp_build.mojo) loads after the parse, once per file (load_subdiv_meshes)."""
     if getenv("GONZALES_SUBDIV_DISP") != "1":
         return
-    var mi = Int(s[unsafe_offset=0].cur_attr.mat_idx)
-    if mi < 0 or mi >= len(s[unsafe_offset=0].named_materials):
+    var mi = Int(s[].cur_attr.mat_idx)
+    if mi < 0 or mi >= len(s[].named_materials):
         return
-    var file = s[unsafe_offset=0].named_materials[mi].disp_ptex_file
+    var file = s[].named_materials[mi].disp_ptex_file
     if file.byte_length() == 0:
         return
-    ref ma = s[unsafe_offset=0].meshes[len(s[unsafe_offset=0].meshes) - 1]
+    ref ma = s[].meshes[len(s[].meshes) - 1]
     if not _cage_layout(ma):
         print("subdiv displacement:", file, ": the mesh is not two triangles a Ptex face in face order - it keeps its bump map")
         return
     for i in range(16):   # the cage is in the Ptex's own coordinates
-        if abs(s[unsafe_offset=0].ctm[i] - (Float32(1) if i % 5 == 0 else Float32(0))) > Float32(1e-6):
+        if abs(s[].ctm[i] - (Float32(1) if i % 5 == 0 else Float32(0))) > Float32(1e-6):
             print("subdiv displacement:", file, ": the shape is transformed - it keeps its bump map")
             return
     var nf = len(ma.vert_idxs) // 6
@@ -198,16 +199,16 @@ def apply_subdiv_displacement(s: Pointer[SceneParseState, MutUntrackedOrigin]):
                 corners.append(x)
                 h = (h ^ UInt64(bitcast[DType.uint32](x))) * UInt64(1099511628211)
     var k = -1   # one surface per file and pose
-    for i in range(len(s[unsafe_offset=0].subdiv_files)):
-        if s[unsafe_offset=0].subdiv_hash[i] == h and s[unsafe_offset=0].subdiv_files[i] == file and s[unsafe_offset=0].subdiv_corners[i] == corners:
+    for i in range(len(s[].subdiv_files)):
+        if s[].subdiv_hash[i] == h and s[].subdiv_files[i] == file and s[].subdiv_corners[i] == corners:
             k = i
             break
     if k < 0:
-        s[unsafe_offset=0].subdiv_files.append(file)
-        s[unsafe_offset=0].subdiv_scale.append(s[unsafe_offset=0].named_materials[mi].disp_ptex_scale)
-        s[unsafe_offset=0].subdiv_corners.append(corners^)
-        s[unsafe_offset=0].subdiv_hash.append(h)
-        k = len(s[unsafe_offset=0].subdiv_files) - 1
+        s[].subdiv_files.append(file)
+        s[].subdiv_scale.append(s[].named_materials[mi].disp_ptex_scale)
+        s[].subdiv_corners.append(corners^)
+        s[].subdiv_hash.append(h)
+        k = len(s[].subdiv_files) - 1
     ma.subdiv_idx = Int32(k)
 
 
@@ -230,16 +231,16 @@ def _view_dist(e: Vec3f, f: Vec3f, cos_cone: Float32, b: Tuple[Vec3f, Vec3f], fa
     return d if in_cone(e, f, cos_cone, c, Float32(0.5) * sqrt(dot(x, x))) else d * far
 
 
-def load_subdiv_meshes(s: Pointer[SceneParseState, MutUntrackedOrigin]):
+def load_subdiv_meshes(s: Ptr[SceneParseState]):
     """Loads every recorded subdiv file for the eye nearest to its cage among the instances that place it (in their object
     space; the world for a mesh outside an object): that instance needs the finest heights and sub-squares."""
-    var n = len(s[unsafe_offset=0].subdiv_files)
-    if n == 0 or len(s[unsafe_offset=0].subdiv_meshes) == n:
+    var n = len(s[].subdiv_files)
+    if n == 0 or len(s[].subdiv_meshes) == n:
         return
     var cam = subdiv_camera(s)
     var boxes = List[Tuple[Vec3f, Vec3f]]()   # of each one's corners
     for k in range(n):
-        ref c = s[unsafe_offset=0].subdiv_corners[k]
+        ref c = s[].subdiv_corners[k]
         var lo = Vec3f(3e38, 3e38, 3e38); var hi = Vec3f(-3e38, -3e38, -3e38)
         for j in range(len(c) // 3):
             lo = Vec3f(min(lo.x, c[3 * j]), min(lo.y, c[3 * j + 1]), min(lo.z, c[3 * j + 2]))
@@ -248,17 +249,17 @@ def load_subdiv_meshes(s: Pointer[SceneParseState, MutUntrackedOrigin]):
     var best_d = List[Float32](length=n, fill=Float32(3e38)); var best_e = List[Vec3f](length=n, fill=cam[0])
     var best_f = List[Vec3f](length=n, fill=cam[2])
     comptime FAR = Float32(16)   # outside the view a cage counts this much farther: secondary rays only
-    var nt = len(s[unsafe_offset=0].object_mesh_start)
+    var nt = len(s[].object_mesh_start)
     var files_of = List[List[Int]]()   # per template the files of its meshes
     for _ in range(nt):
         files_of.append(List[Int]())
-    for i in range(len(s[unsafe_offset=0].meshes)):
-        var k = Int(s[unsafe_offset=0].meshes[i].subdiv_idx)
+    for i in range(len(s[].meshes)):
+        var k = Int(s[].meshes[i].subdiv_idx)
         if k < 0:
             continue
         var t = -1
         for j in range(nt):
-            if Int(s[unsafe_offset=0].object_mesh_start[j]) <= i and i < Int(s[unsafe_offset=0].object_mesh_end[j]):
+            if Int(s[].object_mesh_start[j]) <= i and i < Int(s[].object_mesh_end[j]):
                 t = j
                 break
         if t < 0:   # in the world
@@ -267,11 +268,11 @@ def load_subdiv_meshes(s: Pointer[SceneParseState, MutUntrackedOrigin]):
                 best_d[k] = d; best_e[k] = cam[0]; best_f[k] = cam[2]
         elif k not in files_of[t]:
             files_of[t].append(k)
-    for j in range(len(s[unsafe_offset=0].instance_template_idx)):
-        var t = Int(s[unsafe_offset=0].instance_template_idx[j])
+    for j in range(len(s[].instance_template_idx)):
+        var t = Int(s[].instance_template_idx[j])
         if t < 0 or t >= nt or len(files_of[t]) == 0:
             continue
-        ref wo = s[unsafe_offset=0].instance_world_to_obj
+        ref wo = s[].instance_world_to_obj
         var e = _xform(wo, 16 * j, cam[0])
         var o = 16 * j
         var f = Vec3f(wo[o] * cam[2].x + wo[o + 4] * cam[2].y + wo[o + 8] * cam[2].z, wo[o + 1] * cam[2].x + wo[o + 5] * cam[2].y + wo[o + 9] * cam[2].z,
@@ -296,29 +297,29 @@ def load_subdiv_meshes(s: Pointer[SceneParseState, MutUntrackedOrigin]):
     except:
         pass
     var uses = List[Int](length=n, fill=0)
-    for i in range(len(s[unsafe_offset=0].meshes)):
-        if s[unsafe_offset=0].meshes[i].subdiv_idx >= Int32(0):
-            uses[Int(s[unsafe_offset=0].meshes[i].subdiv_idx)] += 1
+    for i in range(len(s[].meshes)):
+        if s[].meshes[i].subdiv_idx >= Int32(0):
+            uses[Int(s[].meshes[i].subdiv_idx)] += 1
     var skipped = 0
     for k in range(n):
-        var file = s[unsafe_offset=0].subdiv_files[k]
-        s[unsafe_offset=0].subdiv_eye.append(best_e[k])
+        var file = s[].subdiv_files[k]
+        s[].subdiv_eye.append(best_e[k])
         # Heights reach the scale at most (Ptex bytes / 255): under minpx pixels where it is nearest (out of view: FAR times
         # farther) the displacement does not show, and the mesh keeps its bump map.
-        if s[unsafe_offset=0].subdiv_scale[k] * _exag() < minpx * cam[1] * best_d[k]:
-            s[unsafe_offset=0].subdiv_meshes.append(empty_disp_mesh()); skipped += 1
+        if s[].subdiv_scale[k] * _exag() < minpx * cam[1] * best_d[k]:
+            s[].subdiv_meshes.append(empty_disp_mesh()); skipped += 1
             continue
         var t0 = perf_counter_ns()
         try:
             var m = load_disp_mesh(file, DispOptions(best_e[k], best_f[k], cam[3], FAR, cam[1], lod, pps, tps, 2, -1, True, eps,
-                                               s[unsafe_offset=0].subdiv_scale[k] * _exag() / Float32(255)),
-                                   Int(s[unsafe_offset=0].subdiv_corners[k].unsafe_ptr()))
+                                               s[].subdiv_scale[k] * _exag() / Float32(255)),
+                                   Int(s[].subdiv_corners[k].unsafe_ptr()))
             var mb = Float64(m.nchain + m.npyr + 4 * m.ncg + m.np * (64 * 3 + 12 + 4 + 48 + 1)) / Float64(1 << 20)
             print("subdiv displacement:", file, ":", uses[k], "meshes,", m.np, "patches,", m.prims(), "sub-squares,", m.texels, "texels kept,",
                   Int(mb), "MiB host data,", Float64(Int(perf_counter_ns()) - Int(t0)) * 1e-9, "s")
-            s[unsafe_offset=0].subdiv_meshes.append(m^)
+            s[].subdiv_meshes.append(m^)
         except err:
             print("subdiv displacement:", file, ":", err)
-            s[unsafe_offset=0].subdiv_meshes.append(empty_disp_mesh())
+            s[].subdiv_meshes.append(empty_disp_mesh())
     print("subdiv displacement:", n - skipped, "of", n, "surfaces displaced; the others keep their bump maps (under",
           minpx, "pixel of relief)")

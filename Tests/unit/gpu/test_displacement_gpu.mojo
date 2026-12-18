@@ -1,4 +1,5 @@
 """RMIP displacement on the GPU: the same rays as the CPU, through device copies laid out as the renderer's."""
+from gonzales.core.ptr import untracked
 from std.math import abs, sin, cos
 from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, TestSuite
@@ -28,7 +29,7 @@ def test_gpu_matches_cpu() raises:
     var p0 = Vec3f(0, 0, 0); var p1 = Vec3f(4, 0.3, 0); var p2 = Vec3f(0.5, 3.5, 0.2)
     var n0 = Vec3f(-0.4, 0, 1).normalize(); var n1 = Vec3f(0.4, 0.1, 1).normalize(); var n2 = Vec3f(0, 0.4, 1).normalize()
     var tri = unsafe_alloc[DisplacedTri](1)
-    tri[unsafe_offset=0] = displaced_tri(p0, p1, p2, n0, n1, n2, F2(3, 4), F2(33, 6), F2(8, 30), rm)
+    tri[] = displaced_tri(p0, p1, p2, n0, n1, n2, F2(3, 4), F2(33, 6), F2(8, 30), rm)
     var rays = unsafe_alloc[Float32](6 * N)
     for k in range(N):
         var a = rng.next_float(); var b = rng.next_float() * (Float32(1) - a)
@@ -43,12 +44,12 @@ def test_gpu_matches_cpu() raises:
     r.h = _gpu_upload_owned[Float32](ctx, bufs, rm.h, w * hh)
     r.tab = _gpu_upload_owned[Float32](ctx, bufs, rm.tab, 2 * Int(rm.rx) * Int(rm.ry) * Int(rm.lx) * Int(rm.ly))
     var dmh = unsafe_alloc[DisplacedMesh](1)
-    dmh[unsafe_offset=0] = DisplacedMesh(_gpu_upload_owned[DisplacedTri](ctx, bufs, tri, 1), r)
+    dmh[] = DisplacedMesh(_gpu_upload_owned[DisplacedTri](ctx, bufs, tri, 1), r)
     var dmd = _gpu_upload_owned[DisplacedMesh](ctx, bufs, dmh, 1)
     var rd = _gpu_upload_owned[Float32](ctx, bufs, rays, 6 * N)
     var out = ctx.enqueue_create_buffer[DType.float32](2 * N)
     ctx.synchronize()
-    ctx.enqueue_function[intersect_displaced_batch_gpu](dmd, rd, out.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](), Int64(N),
+    ctx.enqueue_function[intersect_displaced_batch_gpu](dmd, rd, untracked(out.unsafe_ptr()), Int64(N),
                                       grid_dim=(N + 63) // 64, block_dim=64)
     ctx.synchronize()
     var hits = 0; var bad = 0
@@ -57,7 +58,7 @@ def test_gpu_matches_cpu() raises:
         for k in range(N):
             var o = Vec3f(rays[unsafe_offset=6 * k], rays[unsafe_offset=6 * k + 1], rays[unsafe_offset=6 * k + 2])
             var d = Vec3f(rays[unsafe_offset=6 * k + 3], rays[unsafe_offset=6 * k + 4], rays[unsafe_offset=6 * k + 5])
-            var c = intersect_displaced(tri[unsafe_offset=0], rm, o, d, Float32(1e30))
+            var c = intersect_displaced(tri[], rm, o, d, Float32(1e30))
             if c.hit: hits += 1
             if (g[unsafe_offset=2 * k] != Float32(0)) != c.hit or (c.hit and abs(g[unsafe_offset=2 * k + 1] - c.t) > Float32(1e-3) * c.t):
                 bad += 1

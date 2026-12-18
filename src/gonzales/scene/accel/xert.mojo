@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr, untracked
 from std.atomic import Atomic
 from std.ffi import external_call
 from gonzales.core.env import env_str, env_on, env_int
@@ -22,27 +23,27 @@ comptime _SD_MARCH = get_defined_int["GZ_SD_MARCH", 0]() != 0   # -D GZ_SD_MARCH
 # Hardware ray tracing on Intel Xe2 (src/xert): the driver builds the acceleration structures, kernels trace them with
 # IGC's ray-query built-ins (opencl-c-intel.h, cl_intel_rt_production), linked by name from IGC's built-in library.
 
-def xert_build_blas(tri_verts: Pointer[Float32, MutUntrackedOrigin], n_tris: Int64,
-                    out_size: Pointer[Int64, MutUntrackedOrigin]) -> Pointer[UInt8, MutUntrackedOrigin]:
-    return external_call["xert_build_blas", Pointer[UInt8, MutUntrackedOrigin],
-        Pointer[Float32, MutUntrackedOrigin], Int64, Pointer[Int64, MutUntrackedOrigin]](tri_verts, n_tris, out_size)
+def xert_build_blas(tri_verts: Ptr[Float32], n_tris: Int64,
+                    out_size: Ptr[Int64]) -> Ptr[UInt8]:
+    return external_call["xert_build_blas", Ptr[UInt8],
+        Ptr[Float32], Int64, Ptr[Int64]](tri_verts, n_tris, out_size)
 
-def xert_build_blas_geoms(n_geoms: Int32, verts: Pointer[Pointer[Float32, MutUntrackedOrigin], MutUntrackedOrigin],
-                          n_verts: Pointer[Int64, MutUntrackedOrigin], tris: Pointer[Pointer[UInt32, MutUntrackedOrigin], MutUntrackedOrigin],
-                          n_tris: Pointer[Int64, MutUntrackedOrigin], n_procs: Int64, proc_bounds: Pointer[Float32, MutUntrackedOrigin],
-                          out_size: Pointer[Int64, MutUntrackedOrigin], bounds: Pointer[Float32, MutUntrackedOrigin]) -> Pointer[UInt8, MutUntrackedOrigin]:
-    return external_call["xert_build_blas_geoms", Pointer[UInt8, MutUntrackedOrigin], Int32,
-        Pointer[Pointer[Float32, MutUntrackedOrigin], MutUntrackedOrigin], Pointer[Int64, MutUntrackedOrigin],
-        Pointer[Pointer[UInt32, MutUntrackedOrigin], MutUntrackedOrigin], Pointer[Int64, MutUntrackedOrigin], Int64,
-        Pointer[Float32, MutUntrackedOrigin], Pointer[Int64, MutUntrackedOrigin], Pointer[Float32, MutUntrackedOrigin]](
+def xert_build_blas_geoms(n_geoms: Int32, verts: Ptr[Ptr[Float32]],
+                          n_verts: Ptr[Int64], tris: Ptr[Ptr[UInt32]],
+                          n_tris: Ptr[Int64], n_procs: Int64, proc_bounds: Ptr[Float32],
+                          out_size: Ptr[Int64], bounds: Ptr[Float32]) -> Ptr[UInt8]:
+    return external_call["xert_build_blas_geoms", Ptr[UInt8], Int32,
+        Ptr[Ptr[Float32]], Ptr[Int64],
+        Ptr[Ptr[UInt32]], Ptr[Int64], Int64,
+        Ptr[Float32], Ptr[Int64], Ptr[Float32]](
         n_geoms, verts, n_verts, tris, n_tris, n_procs, proc_bounds, out_size, bounds)
 
-def xert_build_tlas(n_inst: Int64, xf: Pointer[Float32, MutUntrackedOrigin], blas_of: Pointer[Int32, MutUntrackedOrigin],
-                    blas_addr: Pointer[UInt64, MutUntrackedOrigin], blas_bounds: Pointer[Float32, MutUntrackedOrigin],
-                    out_size: Pointer[Int64, MutUntrackedOrigin]) -> Pointer[UInt8, MutUntrackedOrigin]:
-    return external_call["xert_build_tlas", Pointer[UInt8, MutUntrackedOrigin], Int64, Pointer[Float32, MutUntrackedOrigin],
-        Pointer[Int32, MutUntrackedOrigin], Pointer[UInt64, MutUntrackedOrigin], Pointer[Float32, MutUntrackedOrigin],
-        Pointer[Int64, MutUntrackedOrigin]](n_inst, xf, blas_of, blas_addr, blas_bounds, out_size)
+def xert_build_tlas(n_inst: Int64, xf: Ptr[Float32], blas_of: Ptr[Int32],
+                    blas_addr: Ptr[UInt64], blas_bounds: Ptr[Float32],
+                    out_size: Ptr[Int64]) -> Ptr[UInt8]:
+    return external_call["xert_build_tlas", Ptr[UInt8], Int64, Ptr[Float32],
+        Ptr[Int32], Ptr[UInt64], Ptr[Float32],
+        Ptr[Int64]](n_inst, xf, blas_of, blas_addr, blas_bounds, out_size)
 
 # Device bytes per top-level instance on Xe2: a 128-byte leaf, or 64 with RTBUILD_INSTANCE_LEAF64, plus the nodes.
 def xert_instance_bytes() -> Int:
@@ -51,8 +52,8 @@ def xert_instance_bytes() -> Int:
 def xert_alignment() -> Int64:
     return external_call["xert_alignment", Int64]()
 
-def xert_free(p: Pointer[UInt8, MutUntrackedOrigin]):
-    external_call["xert_free", NoneType, Pointer[UInt8, MutUntrackedOrigin]](p)
+def xert_free(p: Ptr[UInt8]):
+    external_call["xert_free", NoneType, Ptr[UInt8]](p)
 
 def xert_set_scene(accel: UInt64, ord_inst: Int64, ord_mesh: UInt64, n_meshes: Int64, shadow_slots: Int32, alpha: Int32):
     external_call["xert_set_scene", NoneType, UInt64, Int64, UInt64, Int64, Int32, Int32](
@@ -161,19 +162,19 @@ struct XeHit(TrivialRegisterPassable):
 # piece_base on are template pieces: piece_rec[2 * (id - piece_base)] is the instance record, the next its first triangle.
 @fieldwise_init
 struct XeProcs(TrivialRegisterPassable):
-    var curves: Pointer[Curve, MutUntrackedOrigin]
-    var leaves: Pointer[PrimId, MutUntrackedOrigin]
-    var leaf_base: Pointer[Int32, MutUntrackedOrigin]
-    var inst_blas: Pointer[Int32, MutUntrackedOrigin]
-    var materials: Pointer[Material, MutUntrackedOrigin]
-    var piece_rec: Pointer[Int32, MutUntrackedOrigin]
+    var curves: Ptr[Curve]
+    var leaves: Ptr[PrimId]
+    var leaf_base: Ptr[Int32]
+    var inst_blas: Ptr[Int32]
+    var materials: Ptr[Material]
+    var piece_rec: Ptr[Int32]
     var piece_base: Int32
-    var meshes: Pointer[TriangleMesh, MutUntrackedOrigin]
+    var meshes: Ptr[TriangleMesh]
     var leaf_ids: Int32   # 1: 64-byte instance leaves, the user id in their first two words
     # Displaced subdivision meshes (TriangleMesh.subdiv): structure b's block starts at subdiv[b] (b < structures + 1): its
     # number of leaves, then per mesh (first procedural id, mesh, geometry); its procedurals from that number on are their
     # sub-squares. Null: none.
-    var subdiv: Pointer[Int32, MutUntrackedOrigin]
+    var subdiv: Ptr[Int32]
 
 # The instance user id of the hit at level; 0xFFFFFFFF without an instance.
 @always_inline
@@ -183,8 +184,8 @@ def _xe_instance(q: OpaquePointer[MutAnyOrigin], level: UInt32, leaf_ids: Int32)
     var a = external_call["intel_get_hit_instance_leaf_address", UInt64](q, level)
     if a == 0:
         return UInt32(0xFFFFFFFF)
-    var w = Pointer[UInt32, MutUntrackedOrigin](unsafe_from_address=Int(a))
-    return (w[unsafe_offset=0] & 0xFFFFFF) | ((w[unsafe_offset=1] & 0xFF) << 24)
+    var w = Ptr[UInt32](unsafe_from_address=Int(a))
+    return (w[] & 0xFFFFFF) | ((w[unsafe_offset=1] & 0xFF) << 24)
 
 # The closest (or with XERT_ANY_HIT any) hit in [tmin, tmax]. The hardware commits triangles itself; every curve box it
 # reports is tested here in the instance's object space and committed when closer.
@@ -227,7 +228,7 @@ def xert_trace(accel: MutPointer[UInt8, MutAnyOrigin], ray: XeRayDesc, cv: XePro
                     for j in range(s0 + 1, s1, 5):
                         if pid >= Int(cv.subdiv[unsafe_offset=j]):
                             rec = j
-                    var sub = cv.meshes[unsafe_offset=Int(cv.subdiv[unsafe_offset=rec + 1])].subdiv[unsafe_offset=0]
+                    var sub = cv.meshes[unsafe_offset=Int(cv.subdiv[unsafe_offset=rec + 1])].subdiv[]
                     var t_lim = min(ray.tmax, external_call["intel_get_hit_distance", Float32](q, UInt32(0)))
                     var dl = sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2])
                     var sh: Tuple[Bool, Float32, Float32, Float32, Int, Float32]
@@ -337,7 +338,7 @@ def xert_trace(accel: MutPointer[UInt8, MutAnyOrigin], ray: XeRayDesc, cv: XePro
                     for j in range(s0 + 1, s1, 5):
                         if cv.subdiv[unsafe_offset=j + 2] == hit.geom and cv.subdiv[unsafe_offset=j + 4] >= 0 and hit.prim >= cv.subdiv[unsafe_offset=j + 3]:
                             var k = Int(hit.prim - cv.subdiv[unsafe_offset=j + 3])
-                            var sub = cv.meshes[unsafe_offset=Int(cv.subdiv[unsafe_offset=j + 1])].subdiv[unsafe_offset=0]
+                            var sub = cv.meshes[unsafe_offset=Int(cv.subdiv[unsafe_offset=j + 1])].subdiv[]
                             var prim = Int(cv.subdiv[unsafe_offset=Int(cv.subdiv[unsafe_offset=j + 4]) + k // 2])
                             var pk = prim_patch(sub.d, prim); var pi = pk[0]; var sq = sub_square(pk[2], pk[1])[0]
                             var ls = uv[0] + uv[1] if k % 2 == 0 else uv[0]
@@ -363,13 +364,13 @@ def xert_trace_rays_gpu(accel: MutPointer[UInt8, MutAnyOrigin], rays: MutPointer
     if i >= Int(n):
         return
     var r = rays.unsafe_load[width=8](8 * i)
-    var none = XeProcs(Pointer[Curve, MutUntrackedOrigin].unsafe_dangling(), Pointer[PrimId, MutUntrackedOrigin].unsafe_dangling(),
-                        Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-                        Pointer[Material, MutUntrackedOrigin].unsafe_dangling(), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-                        Int32.max, Pointer[TriangleMesh, MutUntrackedOrigin].unsafe_dangling(), leaf_ids, Pointer[Int32, MutUntrackedOrigin].unsafe_dangling())
+    var none = XeProcs(Ptr[Curve].unsafe_dangling(), Ptr[PrimId].unsafe_dangling(),
+                        Ptr[Int32].unsafe_dangling(), Ptr[Int32].unsafe_dangling(),
+                        Ptr[Material].unsafe_dangling(), Ptr[Int32].unsafe_dangling(),
+                        Int32.max, Ptr[TriangleMesh].unsafe_dangling(), leaf_ids, Ptr[Int32].unsafe_dangling())
     var hit = xert_trace(accel, XeRayDesc(r[0], r[1], r[2], r[4], r[5], r[6], r[3], r[7], 0xFF, flags), none)
     var o = results.unsafe_offset(8 * i)
-    o[unsafe_offset=0] = bitcast[DType.uint32](hit.t)
+    o[] = bitcast[DType.uint32](hit.t)
     o[unsafe_offset=1] = bitcast[DType.uint32](hit.u)
     o[unsafe_offset=2] = bitcast[DType.uint32](hit.v)
     o[unsafe_offset=3] = XERT_MISS if hit.prim < 0 else UInt32(hit.prim)
@@ -381,39 +382,39 @@ def xert_trace_rays_gpu(accel: MutPointer[UInt8, MutAnyOrigin], rays: MutPointer
 # instanced), material.
 def xert_trace_interop_gpu(accel: MutPointer[UInt8, MutAnyOrigin], rays: MutPointer[Float32, MutAnyOrigin],
                            results: MutPointer[UInt32, MutAnyOrigin], n: Int64, flags: UInt32, n_meshes: Int64,
-                           ord_inst: Int64, ord_mesh: MutPointer[Int32, MutAnyOrigin], curves: Pointer[Curve, MutUntrackedOrigin],
-                           leaves: Pointer[PrimId, MutUntrackedOrigin], leaf_base: Pointer[Int32, MutUntrackedOrigin],
-                           inst_blas: Pointer[Int32, MutUntrackedOrigin], materials: Pointer[Material, MutUntrackedOrigin],
-                           piece_rec: Pointer[Int32, MutUntrackedOrigin], piece_base: Int32,
-                           meshes: Pointer[TriangleMesh, MutUntrackedOrigin], leaf_ids: Int32, heat: MutPointer[UInt32, MutAnyOrigin],
-                           subdiv: Pointer[Int32, MutUntrackedOrigin]):
+                           ord_inst: Int64, ord_mesh: MutPointer[Int32, MutAnyOrigin], curves: Ptr[Curve],
+                           leaves: Ptr[PrimId], leaf_base: Ptr[Int32],
+                           inst_blas: Ptr[Int32], materials: Ptr[Material],
+                           piece_rec: Ptr[Int32], piece_base: Int32,
+                           meshes: Ptr[TriangleMesh], leaf_ids: Int32, heat: MutPointer[UInt32, MutAnyOrigin],
+                           subdiv: Ptr[Int32]):
     var i = global_idx.x
     if i >= Int(n):
         return
-    var sc = XeScene(accel.unsafe_origin_cast[MutUntrackedOrigin](), n_meshes, ord_inst, ord_mesh.unsafe_origin_cast[MutUntrackedOrigin](),
+    var sc = XeScene(untracked(accel), n_meshes, ord_inst, untracked(ord_mesh),
                      XeProcs(curves, leaves, leaf_base, inst_blas, materials, piece_rec, piece_base, meshes, leaf_ids, subdiv),
-                     heat.unsafe_origin_cast[MutUntrackedOrigin](), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Int32(0))
+                     untracked(heat), Ptr[Int32].unsafe_dangling(), Int32(0))
     results.unsafe_store(8 * i, xert_trace_interop_one(sc, rays.unsafe_load[width=8](8 * i), flags))
 
 # The scene of xert_trace_interop_gpu's arguments, for kernels that trace in their own loop.
 @fieldwise_init
 struct XeScene(TrivialRegisterPassable):
-    var accel: Pointer[UInt8, MutUntrackedOrigin]
+    var accel: Ptr[UInt8]
     var n_meshes: Int64
     var ord_inst: Int64
-    var ord_mesh: Pointer[Int32, MutUntrackedOrigin]
+    var ord_mesh: Ptr[Int32]
     var cv: XeProcs
-    var heat: Pointer[UInt32, MutUntrackedOrigin]
-    var base_mesh: Pointer[Int32, MutUntrackedOrigin]   # an instance's first mesh, for alpha tests in shading
+    var heat: Ptr[UInt32]
+    var base_mesh: Ptr[Int32]   # an instance's first mesh, for alpha tests in shading
     var alpha: Int32
 
 def xe_scene_none() -> XeScene:
-    return XeScene(Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(), Int64(0), Int64(-1), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-                   XeProcs(Pointer[Curve, MutUntrackedOrigin].unsafe_dangling(), Pointer[PrimId, MutUntrackedOrigin].unsafe_dangling(),
-                           Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-                           Pointer[Material, MutUntrackedOrigin].unsafe_dangling(), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-                           Int32.max, Pointer[TriangleMesh, MutUntrackedOrigin].unsafe_dangling(), Int32(0), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()),
-                   Pointer[UInt32, MutUntrackedOrigin].unsafe_dangling(), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Int32(0))
+    return XeScene(Ptr[UInt8].unsafe_dangling(), Int64(0), Int64(-1), Ptr[Int32].unsafe_dangling(),
+                   XeProcs(Ptr[Curve].unsafe_dangling(), Ptr[PrimId].unsafe_dangling(),
+                           Ptr[Int32].unsafe_dangling(), Ptr[Int32].unsafe_dangling(),
+                           Ptr[Material].unsafe_dangling(), Ptr[Int32].unsafe_dangling(),
+                           Int32.max, Ptr[TriangleMesh].unsafe_dangling(), Int32(0), Ptr[Int32].unsafe_dangling()),
+                   Ptr[UInt32].unsafe_dangling(), Ptr[Int32].unsafe_dangling(), Int32(0))
 
 
 # Whether the hardware finds any hit in (0, tmax]: shading's own shadow test when no deferral slot is free.
@@ -427,10 +428,10 @@ def xert_closest(sc: XeScene, ox: Float32, oy: Float32, oz: Float32, dx: Float32
 
 
 # A table the scene does not have is 0, which a Pointer cannot hold; the kernels test _is_real_ptr.
-def _xe_ptr[T: AnyType](addr: UInt64) -> Pointer[T, MutUntrackedOrigin]:
+def _xe_ptr[T: AnyType](addr: UInt64) -> Ptr[T]:
     if addr == 0:
-        return Pointer[T, MutUntrackedOrigin].unsafe_dangling()
-    return Pointer[T, MutUntrackedOrigin](unsafe_from_address=Int(addr))
+        return Ptr[T].unsafe_dangling()
+    return Ptr[T](unsafe_from_address=Int(addr))
 
 def xert_scene() -> XeScene:
     return XeScene(
@@ -445,7 +446,7 @@ def xert_scene() -> XeScene:
                  _xe_ptr[Int32](xert_proc_table(5)), Int32(Int(xert_proc_table(6))),
                  _xe_ptr[TriangleMesh](xert_proc_table(7)), Int32(Int(xert_proc_table(8))),
                  _xe_ptr[Int32](xert_proc_table(9))),
-        _xe_ptr[UInt32](external_call["xert_heat", UInt64]()), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Int32(0))
+        _xe_ptr[UInt32](external_call["xert_heat", UInt64]()), Ptr[Int32].unsafe_dangling(), Int32(0))
 
 # One ray r (interop layout) traced into its 8 result words.
 @always_inline

@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.collections import Array
 from gonzales.core.geometry import RGB, Vec3f, Point3f
 from gonzales.scene.appearance.materials import MatKind
@@ -486,7 +487,7 @@ struct SceneParseState(Movable):
     var subdiv_corners: List[List[Float32]]   # each one's mesh positions, 12 a Ptex face (a pose of the Ptex's cage)
     var subdiv_hash:   List[UInt64]
     var alpha_mask_files: List[String]
-    var alpha_mask_data:  List[Pointer[UInt8, MutUntrackedOrigin]]
+    var alpha_mask_data:  List[Ptr[UInt8]]
     var alpha_mask_w:     List[Int32]
     var alpha_mask_h:     List[Int32]
     # Constant textures: name -> RGB value (3 floats per entry, parallel to names)
@@ -565,7 +566,7 @@ struct SceneParseState(Movable):
     var cam2w_raw:        Array[Float32, 16]
     var max_depth:        Int32
     var scene_dir:        String
-    var ply_cache:        Pointer[PlyPrefetch, MutUntrackedOrigin]   # plymesh files loaded ahead of the parse (ply_prefetch.mojo)
+    var ply_cache:        Ptr[PlyPrefetch]   # plymesh files loaded ahead of the parse (ply_prefetch.mojo)
     var object_depth:     Int32
 
     # SPPM integrator params (Integrator "sppm" "float radius"/"integer
@@ -687,7 +688,7 @@ struct SceneParseState(Movable):
         self.subdiv_hash   = List[UInt64]()
         self.disp_maps = List[Rmip]()
         self.alpha_mask_files = List[String]()
-        self.alpha_mask_data  = List[Pointer[UInt8, MutUntrackedOrigin]]()
+        self.alpha_mask_data  = List[Ptr[UInt8]]()
         self.alpha_mask_w     = List[Int32]()
         self.alpha_mask_h     = List[Int32]()
         self.const_tex_names = List[String]()
@@ -740,7 +741,7 @@ struct SceneParseState(Movable):
         self.cam2w_raw[10] = Float32(1); self.cam2w_raw[15] = Float32(1)
         self.max_depth  = Int32(5)
         self.scene_dir  = String("")
-        self.ply_cache  = Pointer[PlyPrefetch, MutUntrackedOrigin].unsafe_dangling()
+        self.ply_cache  = Ptr[PlyPrefetch].unsafe_dangling()
         self.object_depth = Int32(0)
         self.sppm_radius = Float32(-1)
         self.sppm_photons_per_iter = Int32(-1)
@@ -773,11 +774,11 @@ def ctm_pop(mut s: SceneParseState):
         s.ctm = s.ctm_stack.pop()
         s.ctm_end = s.ctm_end_stack.pop()
 
-def set_static_ctm(s: Pointer[SceneParseState, MutUntrackedOrigin], m: Pointer[Float32, MutUntrackedOrigin]):
+def set_static_ctm(s: Ptr[SceneParseState], m: Ptr[Float32]):
     """A front end without motion sets the CTM: the end-of-shutter CTM equals it."""
     for k in range(16):
-        s[unsafe_offset=0].ctm[k] = m[unsafe_offset=k]
-        s[unsafe_offset=0].ctm_end[k] = m[unsafe_offset=k]
+        s[].ctm[k] = m[unsafe_offset=k]
+        s[].ctm_end[k] = m[unsafe_offset=k]
 
 def ctm_moving(s: SceneParseState) -> Bool:
     for i in range(16):

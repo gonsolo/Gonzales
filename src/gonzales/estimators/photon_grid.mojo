@@ -1,4 +1,5 @@
 """The thinned hash grid and the gather disk SPPM's photons and VCM's light vertices share."""
+from gonzales.core.ptr import Ptr
 from std.math import sqrt, cos, sin, abs, min, max
 from std.atomic import Atomic
 from std.collections import Array
@@ -69,19 +70,19 @@ comptime _PHOTON_BUCKET_CAP = Int32(4096)
 
 
 @always_inline
-def grid_reset_cell(heads: Pointer[Int32, MutUntrackedOrigin], h: Int):
+def grid_reset_cell(heads: Ptr[Int32], h: Int):
     heads[unsafe_offset=h] = Int32(-1)
     heads[unsafe_offset=_HSIZE + h] = Int32(0)
 
 
 @always_inline
-def grid_count(heads: Pointer[Int32, MutUntrackedOrigin], h: Int):
+def grid_count(heads: Ptr[Int32], h: Int):
     """First pass of a thinned grid build: tally one element into bucket h."""
     _ = Atomic.fetch_add(heads.unsafe_offset(_HSIZE + h), Int32(1))
 
 
 @always_inline
-def grid_keep(heads: Pointer[Int32, MutUntrackedOrigin], h: Int, salt: Int, pos: Point3f,
+def grid_keep(heads: Ptr[Int32], h: Int, salt: Int, pos: Point3f,
               cap: Int32 = _PHOTON_BUCKET_CAP) -> Bool:
     """Whether the element at `pos` survives thinning of bucket h (probability
     cap / n). The coin hashes `salt` and the position, so it is blind to the
@@ -108,7 +109,7 @@ def grid_coin_bits(salt: Int, pos: Point3f) -> UInt32:
 
 
 @always_inline
-def grid_push[use_gpu: Bool](heads: Pointer[Int32, MutUntrackedOrigin], h: Int, k: Int) -> Int32:
+def grid_push[use_gpu: Bool](heads: Ptr[Int32], h: Int, k: Int) -> Int32:
     """Make element `k` bucket h's chain head; returns the old head, which the
     caller stores as k's link. Atomic exchange for racing GPU threads (and
     parallel CPU workers), a plain read-modify-write for a serial loop."""
@@ -121,7 +122,7 @@ def grid_push[use_gpu: Bool](heads: Pointer[Int32, MutUntrackedOrigin], h: Int, 
 
 
 @always_inline
-def grid_weight(heads: Pointer[Int32, MutUntrackedOrigin], h: Int,
+def grid_weight(heads: Ptr[Int32], h: Int,
                 cap: Int32 = _PHOTON_BUCKET_CAP) -> Float32:
     """1 / keep-probability of bucket h's surviving elements."""
     var n = heads[unsafe_offset=_HSIZE + h]
@@ -201,11 +202,11 @@ def gather_ball_reach[probes: Int = GATHER_BALL_PROBES](ref sd: SceneView, p: Po
         var c = rho * cos(ang)
         var sn = rho * sin(ang)
         var ray = Ray(p, Vec3f(t1.x * c + t2.x * sn + n.x * z, t1.y * c + t2.y * sn + n.y * z, t1.z * c + t2.z * sn + n.z * z))
-        mem[unsafe_offset=0].hit = Int8(0)
+        mem[].hit = Int8(0)
         traverse_dispatch(sd.bvh4, sd.bvh2Nodes, sd.primIds, sd.meshes, sd.curves, ray, reach, mem,
                            sd.blasNodesArr, sd.blasPrimIdsArr, sd.instances, motion=motion)
-        if mem[unsafe_offset=0].hit != Int8(0) and mem[unsafe_offset=0].primId.type != PrimKind.curve:
-            reach = min(reach, mem[unsafe_offset=0].tHit)
+        if mem[].hit != Int8(0) and mem[].primId.type != PrimKind.curve:
+            reach = min(reach, mem[].tHit)
     return reach
 
 
@@ -280,11 +281,11 @@ def gather_disk_coverage[probes: Int = GATHER_COVERAGE_PROBES](
                           p.y + t1.y * ca + t2.y * sa + n.y * lift,
                           p.z + t1.z * ca + t2.z * sa + n.z * lift)
         var ray = Ray(org, Vec3f(-n.x, -n.y, -n.z))
-        mem[unsafe_offset=0].hit = Int8(0)
+        mem[].hit = Int8(0)
         traverse_dispatch(sd.bvh4, sd.bvh2Nodes, sd.primIds, sd.meshes, sd.curves, ray, Float32(2) * lift, mem,
                            sd.blasNodesArr, sd.blasPrimIdsArr, sd.instances, motion=motion)
-        if mem[unsafe_offset=0].hit != Int8(0) and mem[unsafe_offset=0].primId.type != PrimKind.sphere:
-            var ng = _geom_normal(mem[unsafe_offset=0], sd.meshes, sd.instances, motion=motion)
+        if mem[].hit != Int8(0) and mem[].primId.type != PrimKind.sphere:
+            var ng = _geom_normal(mem[], sd.meshes, sd.instances, motion=motion)
             if abs(dot(ng, n)) > Float32(0.7):
                 hits += 1
     return Float32(hits) / Float32(probes)

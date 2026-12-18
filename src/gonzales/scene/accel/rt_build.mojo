@@ -1,6 +1,7 @@
 """Builds a bottom-level acceleration structure in the format the RT cores walk (docs/rtcore/ACCEL_FORMAT.md), with no
 driver involved. Input: triangles as nine floats each. Output: the structure's bytes (the root node at 0x380, the nodes,
 then the triangle blocks) and the map from the hit's primitive id to the input triangle."""
+from gonzales.core.ptr import Ptr, untracked
 from max.algorithm import parallelize
 from std.atomic import Atomic
 from std.math import floor, ceil
@@ -17,10 +18,10 @@ comptime RT_BLOCK_TRIS = get_defined_int["RT_BLOCK_TRIS", 8]()      # a block ho
 comptime RT_SLOT_TRIS = 4
 comptime RT_STREAM_BITS = (0x68 - 12) * 8
 
-comptime PF = Pointer[Float32, MutUntrackedOrigin]
-comptime PD = Pointer[Float64, MutUntrackedOrigin]
-comptime PI = Pointer[Int32, MutUntrackedOrigin]
-comptime PB = Pointer[UInt8, MutUntrackedOrigin]
+comptime PF = Ptr[Float32]
+comptime PD = Ptr[Float64]
+comptime PI = Ptr[Int32]
+comptime PB = Ptr[UInt8]
 
 
 struct RtBlas(Movable):
@@ -80,7 +81,7 @@ def _put_u32(buf: PB, off: Int, v: UInt32):
 
 
 @no_inline
-def _block_try_impl(tv: PF, tri: PI, n: Int, blk: PB, prim_base: Int, write: Bool, vx: PF, vy: PF, vz: PF, idx: Pointer[Int, MutUntrackedOrigin], e: Pointer[Int, MutUntrackedOrigin]) -> Bool:
+def _block_try_impl(tv: PF, tri: PI, n: Int, blk: PB, prim_base: Int, write: Bool, vx: PF, vy: PF, vz: PF, idx: Ptr[Int], e: Ptr[Int]) -> Bool:
     """Encode triangles tri[0..n) (indices into tv, nine floats each) as one 128-byte block. False when they do not
     fit (more than 16 distinct vertices, a first triangle with a repeated vertex, or the stream exceeds its space)."""
     var nv = 0
@@ -100,7 +101,7 @@ def _block_try_impl(tv: PF, tri: PI, n: Int, blk: PB, prim_base: Int, write: Boo
                 found = nv
                 nv += 1
             idx[unsafe_offset=t * 3 + k] = found
-    if idx[unsafe_offset=0] != 0 or idx[unsafe_offset=1] != 1 or idx[unsafe_offset=2] != 2:
+    if idx[] != 0 or idx[unsafe_offset=1] != 1 or idx[unsafe_offset=2] != 2:
         return False
     var m = 0
     for q in range(nv):
@@ -115,9 +116,9 @@ def _block_try_impl(tv: PF, tri: PI, n: Int, blk: PB, prim_base: Int, write: Boo
                     tz += 1
                 m = max(m, 23 - tz)
     for a in range(3):
-        var c0 = vx[unsafe_offset=0]
-        if a == 1: c0 = vy[unsafe_offset=0]
-        if a == 2: c0 = vz[unsafe_offset=0]
+        var c0 = vx[]
+        if a == 1: c0 = vy[]
+        if a == 2: c0 = vz[]
         var r0 = _fbits(c0) >> UInt32(23)
         var span = UInt32(0)
         for q in range(1, nv):
@@ -126,13 +127,13 @@ def _block_try_impl(tv: PF, tri: PI, n: Int, blk: PB, prim_base: Int, write: Boo
             if a == 2: c = vz[unsafe_offset=q]
             span = span | ((_fbits(c) >> UInt32(23)) ^ r0)
         e[unsafe_offset=a] = max(1, _bit_length(span))
-    var total = (nv - 1) * (3 * m + e[unsafe_offset=0] + e[unsafe_offset=1] + e[unsafe_offset=2])
+    var total = (nv - 1) * (3 * m + e[] + e[unsafe_offset=1] + e[unsafe_offset=2])
     if total > RT_STREAM_BITS:
         return False
     if not write:
         return True
     for i in range(128): blk[unsafe_offset=i] = UInt8(0)
-    _put_u32(blk, 0, _fbits(vx[unsafe_offset=0])); _put_u32(blk, 4, _fbits(vy[unsafe_offset=0])); _put_u32(blk, 8, _fbits(vz[unsafe_offset=0]))
+    _put_u32(blk, 0, _fbits(vx[])); _put_u32(blk, 4, _fbits(vy[])); _put_u32(blk, 8, _fbits(vz[]))
     var pos = 96
     for q in range(1, nv):
         for a in range(3):
@@ -156,7 +157,7 @@ def _block_try_impl(tv: PF, tri: PI, n: Int, blk: PB, prim_base: Int, write: Boo
     _put_u32(blk, 0x78, UInt32(0x80000000) | UInt32(prim_base))
     # descriptor bit 15: 2-bit id offsets; bits 16..19 = 1: 3-bit offsets (blocks of 5..8 triangles)
     var desc = (UInt32(55 - m) << UInt32(24)) | (UInt32(n - 1) << UInt32(20)) | (UInt32(0x8000) if n <= 4 else UInt32(0x10000))
-    desc = desc | (UInt32(m + e[unsafe_offset=2] - 1) << UInt32(10)) | (UInt32(m + e[unsafe_offset=1] - 1) << UInt32(5)) | UInt32(m + e[unsafe_offset=0] - 1)
+    desc = desc | (UInt32(m + e[unsafe_offset=2] - 1) << UInt32(10)) | (UInt32(m + e[unsafe_offset=1] - 1) << UInt32(5)) | UInt32(m + e[] - 1)
     _put_u32(blk, 0x7c, desc)
     return True
 
@@ -294,7 +295,7 @@ def _split_sah(order: PI, tlo: PD, thi: PD, tc: PD, start: Int, count: Int, gran
     if left <= 0 or left >= count:
         left = count >> 1
         var ax = 0
-        var bestext = ch[unsafe_offset=0] - cl[unsafe_offset=0]
+        var bestext = ch[] - cl[]
         if ch[unsafe_offset=1] - cl[unsafe_offset=1] > bestext:
             ax = 1; bestext = ch[unsafe_offset=1] - cl[unsafe_offset=1]
         if ch[unsafe_offset=2] - cl[unsafe_offset=2] > bestext:
@@ -321,7 +322,7 @@ def _range_box(order: PI, tlo: PD, thi: PD, start: Int, count: Int, box: PD):
         var k = Int(order[unsafe_offset=i])
         lx = min(lx, tlo[unsafe_offset=k * 3]); ly = min(ly, tlo[unsafe_offset=k * 3 + 1]); lz = min(lz, tlo[unsafe_offset=k * 3 + 2])
         hx = max(hx, thi[unsafe_offset=k * 3]); hy = max(hy, thi[unsafe_offset=k * 3 + 1]); hz = max(hz, thi[unsafe_offset=k * 3 + 2])
-    box[unsafe_offset=0] = lx; box[unsafe_offset=1] = ly; box[unsafe_offset=2] = lz; box[unsafe_offset=3] = hx; box[unsafe_offset=4] = hy; box[unsafe_offset=5] = hz
+    box[] = lx; box[unsafe_offset=1] = ly; box[unsafe_offset=2] = lz; box[unsafe_offset=3] = hx; box[unsafe_offset=4] = hy; box[unsafe_offset=5] = hz
 
 
 @no_inline
@@ -336,12 +337,12 @@ def _leaf_blocks(tvv: PF, u_first: PI, u_n: PI, order: PI, start: Int, count: In
                 return 0
             tri4[unsafe_offset=nt] = Int32(Int(u_first[unsafe_offset=u]) + q); nt += 1
     if _block_try(tvv, tri4, nt, scratch, 0, False):
-        slots[unsafe_offset=0] = Int32((nt + RT_SLOT_TRIS - 1) // RT_SLOT_TRIS)
+        slots[] = Int32((nt + RT_SLOT_TRIS - 1) // RT_SLOT_TRIS)
         return 1
     if count > 1:
         return 0
     # a single unit that does not encode as one block: split it by triangle (a single triangle always encodes)
-    slots[unsafe_offset=0] = Int32(nt)
+    slots[] = Int32(nt)
     return nt
 
 
@@ -351,9 +352,9 @@ def _build_binary(order: PI, tlo: PD, thi: PD, tc: PD, tvv: PF, u_first: PI, u_n
     bn_nb gets the blocks of a leaf. Returns the node count."""
     var stack = unsafe_alloc[Int32](128 + 64)
     var nb = 1
-    bn_s[unsafe_offset=0] = Int32(0); bn_c[unsafe_offset=0] = Int32(m)
+    bn_s[] = Int32(0); bn_c[] = Int32(m)
     var sp: Int
-    stack[unsafe_offset=0] = Int32(0); sp = 1
+    stack[] = Int32(0); sp = 1
     var cb = unsafe_alloc[Float64](6)
     var tri4 = unsafe_alloc[Int32](RT_BLOCK_TRIS)
     var scratch = unsafe_alloc[UInt8](128)
@@ -368,7 +369,7 @@ def _build_binary(order: PI, tlo: PD, thi: PD, tc: PD, tvv: PF, u_first: PI, u_n
             var nbk = _leaf_blocks(tvv, u_first, u_n, order, start, count, tri4, scratch, lslots)
             if nbk > 0:
                 bn_l[unsafe_offset=ni] = Int32(-1); bn_r[unsafe_offset=ni] = Int32(-1)
-                bn_nb[unsafe_offset=ni] = lslots[unsafe_offset=0]
+                bn_nb[unsafe_offset=ni] = lslots[]
                 continue
         # axis of the largest centroid extent
         var cl0 = Float64(1e300); var cl1 = Float64(1e300); var cl2 = Float64(1e300)
@@ -414,7 +415,7 @@ def _box_subtree(order: PI, tlo: PD, thi: PD, tc: PD, root: Int, nb0: Int, bn_s:
     RT_LEAF_TRIS boxes. Returns the next free node."""
     var stack = unsafe_alloc[Int32](128 + 64)
     var nb = nb0
-    stack[unsafe_offset=0] = Int32(root)
+    stack[] = Int32(root)
     var sp = 1
     var cb = unsafe_alloc[Float64](6)
     while sp > 0:
@@ -448,7 +449,7 @@ def _build_box_binary(order: PI, tlo: PD, thi: PD, tc: PD, m: Int, first: Int, b
     var half = unsafe_alloc[Int](BOX_MAX_TASKS)
     var subs = unsafe_alloc[Int32](BOX_MAX_TASKS)
     var n_subs = 0
-    level[unsafe_offset=0] = Int32(first)
+    level[] = Int32(first)
     var n_level = 1
     var nb = first + 1
     while n_level > 0:
@@ -477,12 +478,12 @@ def _build_box_binary(order: PI, tlo: PD, thi: PD, tc: PD, m: Int, first: Int, b
         var tmp = level; level = next_level; next_level = tmp
         n_level = n_next
     var base = unsafe_alloc[Int](n_subs + 1)
-    base[unsafe_offset=0] = nb
+    base[] = nb
     for j in range(n_subs):
         base[unsafe_offset=j + 1] = base[unsafe_offset=j] + 2 * Int(bn_c[unsafe_offset=Int(subs[unsafe_offset=j])])
     var ends = unsafe_alloc[Int](max(n_subs, 1))
     var next_sub = unsafe_alloc[Int32](1)
-    next_sub[unsafe_offset=0] = Int32(0)
+    next_sub[] = Int32(0)
 
     def build_worker(_w: Int) {imm}:
         while True:
@@ -502,7 +503,7 @@ def _build_box_binary(order: PI, tlo: PD, thi: PD, tc: PD, m: Int, first: Int, b
 @no_inline
 def _hw_children(root: Int, bn_nb: PI, bn_l: PI, bn_r: PI, bn_box: PD, kids: PI) -> Int:
     """Expand a binary node into up to 12 hardware children (binary node ids in kids); returns how many."""
-    kids[unsafe_offset=0] = Int32(root)
+    kids[] = Int32(root)
     var nk = 1
     while nk < 12:
         var pick = -1
@@ -608,8 +609,8 @@ def rt_build_blas(tv: PF, n: Int, tight: Bool = True, sah: Bool = True, quads: B
     var m = 0
     for t in range(n):
         var a = tv.unsafe_offset(t * 9)
-        var d01 = a[unsafe_offset=0] == a[unsafe_offset=3] and a[unsafe_offset=1] == a[unsafe_offset=4] and a[unsafe_offset=2] == a[unsafe_offset=5]
-        var d02 = a[unsafe_offset=0] == a[unsafe_offset=6] and a[unsafe_offset=1] == a[unsafe_offset=7] and a[unsafe_offset=2] == a[unsafe_offset=8]
+        var d01 = a[] == a[unsafe_offset=3] and a[unsafe_offset=1] == a[unsafe_offset=4] and a[unsafe_offset=2] == a[unsafe_offset=5]
+        var d02 = a[] == a[unsafe_offset=6] and a[unsafe_offset=1] == a[unsafe_offset=7] and a[unsafe_offset=2] == a[unsafe_offset=8]
         var d12 = a[unsafe_offset=3] == a[unsafe_offset=6] and a[unsafe_offset=4] == a[unsafe_offset=7] and a[unsafe_offset=5] == a[unsafe_offset=8]
         if not (d01 or d02 or d12):
             vid[unsafe_offset=m] = Int32(t); m += 1
@@ -676,7 +677,7 @@ def rt_build_blas(tv: PF, n: Int, tight: Bool = True, sah: Bool = True, quads: B
             # a mixed node is never a leaf: its slot count is set above a leaf's
             broot = nb; nb += 1
             bn_l[unsafe_offset=broot] = Int32(0); bn_r[unsafe_offset=broot] = Int32(box0)
-            bn_nb[unsafe_offset=broot] = Int32(max(Int(bn_nb[unsafe_offset=0]) + Int(bn_nb[unsafe_offset=box0]), RT_LEAF_TRIS + 1))
+            bn_nb[unsafe_offset=broot] = Int32(max(Int(bn_nb[]) + Int(bn_nb[unsafe_offset=box0]), RT_LEAF_TRIS + 1))
             for q in range(3):
                 bn_box[unsafe_offset=broot * 6 + q] = min(bn_box[unsafe_offset=q], bn_box[unsafe_offset=box0 * 6 + q])
                 bn_box[unsafe_offset=broot * 6 + 3 + q] = max(bn_box[unsafe_offset=3 + q], bn_box[unsafe_offset=box0 * 6 + 3 + q])
@@ -687,7 +688,7 @@ def rt_build_blas(tv: PF, n: Int, tight: Bool = True, sah: Bool = True, quads: B
     var kids = unsafe_alloc[Int32](16)
     var nn = 0
     if nu > 0 or n_bx > 0:
-        hn_bn[unsafe_offset=0] = Int32(broot); hn_par[unsafe_offset=0] = Int32(-1); hn_sib[unsafe_offset=0] = Int32(0); nn = 1
+        hn_bn[] = Int32(broot); hn_par[] = Int32(-1); hn_sib[] = Int32(0); nn = 1
     var hi = 0
     while hi < nn:
         var bi = Int(hn_bn[unsafe_offset=hi])
@@ -710,7 +711,7 @@ def rt_build_blas(tv: PF, n: Int, tight: Bool = True, sah: Bool = True, quads: B
         if Int(hn_nk[unsafe_offset=h]) != 0 or Int(hn_bn[unsafe_offset=h]) >= box0:
             continue
         var sp = 1
-        dstack[unsafe_offset=0] = hn_bn[unsafe_offset=h]
+        dstack[] = hn_bn[unsafe_offset=h]
         while sp > 0:
             sp -= 1
             var bi = Int(dstack[unsafe_offset=sp])
@@ -750,7 +751,7 @@ def rt_build_blas(tv: PF, n: Int, tight: Bool = True, sah: Bool = True, quads: B
             tri4[unsafe_offset=q] = blk_tri[unsafe_offset=b * RT_BLOCK_TRIS + q]
             gid[unsafe_offset=next_id + q] = vid[unsafe_offset=Int(tri4[unsafe_offset=q])]
         var blkp = out.unsafe_offset(blk_base + b * RT_NODE)
-        _ = _block_try(tvv, tri4, cnt, blkp.unsafe_origin_cast[MutUntrackedOrigin](), id_base + next_id, True)
+        _ = _block_try(tvv, tri4, cnt, untracked(blkp), id_base + next_id, True)
         next_id += cnt
     next_id = (next_id + 7) // 8 * 8     # the next BLAS's ids start aligned
     var e = unsafe_alloc[Int32](3); var org = unsafe_alloc[Float32](3)
@@ -777,7 +778,7 @@ def rt_build_blas(tv: PF, n: Int, tight: Bool = True, sah: Bool = True, quads: B
             ns = 0
             w10 = n_gbox
             var sp = 1
-            bstack[unsafe_offset=0] = hn_bn[unsafe_offset=h]
+            bstack[] = hn_bn[unsafe_offset=h]
             while sp > 0:
                 sp -= 1
                 var bi = Int(bstack[unsafe_offset=sp])
@@ -823,7 +824,7 @@ def rt_build_blas(tv: PF, n: Int, tight: Bool = True, sah: Bool = True, quads: B
             lx = min(lx, sbox[unsafe_offset=k * 6]); ly = min(ly, sbox[unsafe_offset=k * 6 + 1]); lz = min(lz, sbox[unsafe_offset=k * 6 + 2])
             ux = max(ux, sbox[unsafe_offset=k * 6 + 3]); uy = max(uy, sbox[unsafe_offset=k * 6 + 4]); uz = max(uz, sbox[unsafe_offset=k * 6 + 5])
         _quant_frame(lx, ly, lz, ux, uy, uz, e, org)
-        out[unsafe_offset=off + 1] = UInt8(e[unsafe_offset=0]); out[unsafe_offset=off + 2] = UInt8(e[unsafe_offset=1]); out[unsafe_offset=off + 3] = UInt8(e[unsafe_offset=2])
+        out[unsafe_offset=off + 1] = UInt8(e[]); out[unsafe_offset=off + 2] = UInt8(e[unsafe_offset=1]); out[unsafe_offset=off + 3] = UInt8(e[unsafe_offset=2])
         for a in range(3): _put_u32(out, off + 4 + 4 * a, _fbits(org[unsafe_offset=a]))
         _put_u32(out, off + 0x10, UInt32(w10))
         if h == 0:
@@ -877,8 +878,8 @@ def _build_binary_items(order: PI, tlo: PD, thi: PD, tc: PD, m: Int, bn_s: PI, b
     var leaf_granule = 1 if "loose" in env_str["GONZALES_RT_ABLATE"]() else RT_LEAF_TRIS      # ablation: leaves not filled
     var stack = unsafe_alloc[Int32](256)
     var nb = 1
-    bn_s[unsafe_offset=0] = Int32(0); bn_c[unsafe_offset=0] = Int32(m)
-    stack[unsafe_offset=0] = Int32(0)
+    bn_s[] = Int32(0); bn_c[] = Int32(m)
+    stack[] = Int32(0)
     var sp = 1
     var cb = unsafe_alloc[Float64](6)
     while sp > 0:
@@ -920,7 +921,7 @@ def rt_build_tlas(w2o: PF, binst: PI, n: Int, blas_box: PD, n_blas: Int, n_fixed
     for i in range(n):
         var a = w2o.unsafe_offset(i * 12)
         # world-to-object y = A x + t, A with columns c0 c1 c2 (a[0..9]), t = a[9..12]; object-to-world: x = A^-1 (y - t)
-        var m00 = Float64(a[unsafe_offset=0]); var m10 = Float64(a[unsafe_offset=1]); var m20 = Float64(a[unsafe_offset=2])
+        var m00 = Float64(a[]); var m10 = Float64(a[unsafe_offset=1]); var m20 = Float64(a[unsafe_offset=2])
         var m01 = Float64(a[unsafe_offset=3]); var m11 = Float64(a[unsafe_offset=4]); var m21 = Float64(a[unsafe_offset=5])
         var m02 = Float64(a[unsafe_offset=6]); var m12 = Float64(a[unsafe_offset=7]); var m22 = Float64(a[unsafe_offset=8])
         var t0 = Float64(a[unsafe_offset=9]); var t1 = Float64(a[unsafe_offset=10]); var t2 = Float64(a[unsafe_offset=11])
@@ -968,7 +969,7 @@ def rt_build_tlas(w2o: PF, binst: PI, n: Int, blas_box: PD, n_blas: Int, n_fixed
     var kids = unsafe_alloc[Int32](16)
     var nn = 0
     if n > 0:
-        hn_bn[unsafe_offset=0] = Int32(0); hn_par[unsafe_offset=0] = Int32(-1); hn_sib[unsafe_offset=0] = Int32(0); nn = 1
+        hn_bn[] = Int32(0); hn_par[] = Int32(-1); hn_sib[] = Int32(0); nn = 1
     var hi = 0
     while hi < nn:
         var bi = Int(hn_bn[unsafe_offset=hi])
@@ -1038,7 +1039,7 @@ def rt_build_tlas(w2o: PF, binst: PI, n: Int, blas_box: PD, n_blas: Int, n_fixed
             lx = min(lx, sbox[unsafe_offset=k * 6]); ly = min(ly, sbox[unsafe_offset=k * 6 + 1]); lz = min(lz, sbox[unsafe_offset=k * 6 + 2])
             ux = max(ux, sbox[unsafe_offset=k * 6 + 3]); uy = max(uy, sbox[unsafe_offset=k * 6 + 4]); uz = max(uz, sbox[unsafe_offset=k * 6 + 5])
         _quant_frame(lx, ly, lz, ux, uy, uz, e, org)
-        out[unsafe_offset=off + 1] = UInt8(e[unsafe_offset=0]); out[unsafe_offset=off + 2] = UInt8(e[unsafe_offset=1]); out[unsafe_offset=off + 3] = UInt8(e[unsafe_offset=2])
+        out[unsafe_offset=off + 1] = UInt8(e[]); out[unsafe_offset=off + 2] = UInt8(e[unsafe_offset=1]); out[unsafe_offset=off + 3] = UInt8(e[unsafe_offset=2])
         for a in range(3): _put_u32(out, off + 4 + 4 * a, _fbits(org[unsafe_offset=a]))
         _put_u32(out, off + 0x10, UInt32(w10 & 0xffffffff))
         if h == 0:

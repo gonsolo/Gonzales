@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr, untracked, typed_ptr
 from gonzales.core.camera import Camera
 from gonzales.core.os_thread import OsThread, ThreadArg
 from std.os import setenv
@@ -45,7 +46,7 @@ from gonzales.integrators.pt.restir_sms import SMSReservoir, sms_reservoir_init,
 from gonzales.integrators.pt.restir_vol import VolReservoir, vol_reservoir_init, vol_reservoir_io_null
 from gonzales.gpu.pt.driver import gpu_render_sample, gpu_render_wavefront, gpu_adaptive_update, gpu_download_albedo, gpu_clear_film, gpu_clear_restir, gpu_clear_restir_vol
 from gonzales.scene.accel.dev_buf import dev_buf
-from gonzales.gpu.scene import _gpu_free_log, gpu_tiles_size_pool, gpu_ptex_loading, gpu_ptex_ready, gpu_ptex_denied, GpuSceneHandle, XertPieces, heat_fill, mesh_host_bytes, xert_heat, xert_mesh_blas, WAVEFRONT_BATCH, gpu_available, gpu_upload_scene, gpu_alloc_pixel_buffers, gpu_free_scene, gpu_ptex_begin, gpu_ptex_finish, gpu_ptex_withhold, gpu_ptex_withheld, gpu_ptex_redo_upload, gpu_ptex_stream_start, gpu_ptex_poll, gpu_ptex_stream_finish, gpu_ptex_make_room, gpu_set_curve_bvh_dev, typed_ptr
+from gonzales.gpu.scene import _gpu_free_log, gpu_tiles_size_pool, gpu_ptex_loading, gpu_ptex_ready, gpu_ptex_denied, GpuSceneHandle, XertPieces, heat_fill, mesh_host_bytes, xert_heat, xert_mesh_blas, WAVEFRONT_BATCH, gpu_available, gpu_upload_scene, gpu_alloc_pixel_buffers, gpu_free_scene, gpu_ptex_begin, gpu_ptex_finish, gpu_ptex_withhold, gpu_ptex_withheld, gpu_ptex_redo_upload, gpu_ptex_stream_start, gpu_ptex_poll, gpu_ptex_stream_finish, gpu_ptex_make_room, gpu_set_curve_bvh_dev
 from gonzales.gpu.denoise import gpu_atrous_denoise
 from gonzales.gpu.pt.wavefront import gpu_gen_aux_buffers
 from gonzales.app.viewer import CameraState, viewer_create, viewer_update_framebuffer, viewer_should_close, viewer_poll_events, viewer_get_camera_state, viewer_set_camera_state, viewer_destroy, viewer_denoise_enabled, viewer_monitor_size, build_camera_to_world
@@ -109,25 +110,25 @@ comptime SPPM_DEFAULT_RADIUS_FRACTION = Float32(0.012)
 
 @always_inline
 def _resolve_sppm_params(
-    psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin],
+    psc: Ptr[ParsedScene_Mojo],
     ref sd: SceneView,
     sppm_photons_cli: Int32,
     sppm_radius_cli: Float32,
 ) -> Tuple[Int32, Float32]:
     var radius = sppm_radius_cli
     if radius <= Float32(0):
-        if psc[unsafe_offset=0].sppm_radius > Float32(0):
-            radius = psc[unsafe_offset=0].sppm_radius
+        if psc[].sppm_radius > Float32(0):
+            radius = psc[].sppm_radius
         else:
             var (_, scene_radius) = _scene_bounding_sphere(sd)
             radius = scene_radius * SPPM_DEFAULT_RADIUS_FRACTION
     var photons = sppm_photons_cli
     if photons <= Int32(0):
-        if psc[unsafe_offset=0].sppm_photons_per_iter > Int32(0):
-            photons = psc[unsafe_offset=0].sppm_photons_per_iter
+        if psc[].sppm_photons_per_iter > Int32(0):
+            photons = psc[].sppm_photons_per_iter
         else:
             # pbrt uses one photon per pixel; on small images that leaves chromatic blotches
-            photons = Int32(psc[unsafe_offset=0].resolution().pixel_count())
+            photons = Int32(psc[].resolution().pixel_count())
             if Int(sd.mediumCount) == 0:   # media (SSS especially) need many photon slots per path
                 photons = max(photons, Int32(2_000_000))
     return (photons, radius)
@@ -162,8 +163,8 @@ def _resolve_vcm_spp(vcm_spp_cli: Int32, scene_spp: Int32) -> Int:
 
 # Generate Sobol matrices from the Joe-Kuo data file.
 # Returns a heap-allocated pointer to 21201*52 UInt32 values, or null on error.
-def _generate_sobol_matrices(path: String) -> Optional[Pointer[UInt32, MutUntrackedOrigin]]:
-    var file_buf: Pointer[UInt8, MutUntrackedOrigin]
+def _generate_sobol_matrices(path: String) -> Optional[Ptr[UInt32]]:
+    var file_buf: Ptr[UInt8]
     var file_size: Int
     try:
         var bytes = open(path, "r").read_bytes()
@@ -313,23 +314,23 @@ def _dbg_vlen(x: Float32, y: Float32, z: Float32) -> Float32:
 # (docs/rtcore/NOTES.md). One structure, one build.
 struct _RtMerged(Movable):
     var valid: Bool
-    var meshes: Pointer[TriangleMesh, MutUntrackedOrigin]
-    var point_counts: Pointer[Int64, MutUntrackedOrigin]
-    var idx_counts: Pointer[Int64, MutUntrackedOrigin]
-    var prefix: Pointer[Int32, MutUntrackedOrigin]
-    var pts: Pointer[Float32, MutUntrackedOrigin]
-    var idx: Pointer[Int32, MutUntrackedOrigin]
+    var meshes: Ptr[TriangleMesh]
+    var point_counts: Ptr[Int64]
+    var idx_counts: Ptr[Int64]
+    var prefix: Ptr[Int32]
+    var pts: Ptr[Float32]
+    var idx: Ptr[Int32]
     var n_meshes: Int
     var n_tris: Int
 
     def __init__(out self):
         self.valid = False
-        self.meshes = Pointer[TriangleMesh, MutUntrackedOrigin].unsafe_dangling()
-        self.point_counts = Pointer[Int64, MutUntrackedOrigin].unsafe_dangling()
-        self.idx_counts = Pointer[Int64, MutUntrackedOrigin].unsafe_dangling()
-        self.prefix = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
-        self.pts = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
-        self.idx = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
+        self.meshes = Ptr[TriangleMesh].unsafe_dangling()
+        self.point_counts = Ptr[Int64].unsafe_dangling()
+        self.idx_counts = Ptr[Int64].unsafe_dangling()
+        self.prefix = Ptr[Int32].unsafe_dangling()
+        self.pts = Ptr[Float32].unsafe_dangling()
+        self.idx = Ptr[Int32].unsafe_dangling()
         self.n_meshes = 0
         self.n_tris = 0
 
@@ -342,13 +343,13 @@ struct _RtMerged(Movable):
 
 # Not eligible (curves, spheres, instancing, no meshes) or not requested: returns an invalid bundle and the caller keeps
 # the Vulkan/CUDA path.
-def _rtcore_merge(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]) -> _RtMerged:
+def _rtcore_merge(psc: Ptr[ParsedScene_Mojo]) -> _RtMerged:
     var m = _RtMerged()
     if not env_on["GONZALES_RTCORE"]():
         return m^
-    if psc[unsafe_offset=0].instance_count > Int32(0):
+    if psc[].instance_count > Int32(0):
         return m^                       # instanced scenes keep their top-level structure: see _rtcore_native_wanted
-    var nm = Int(psc[unsafe_offset=0].mesh_count)
+    var nm = Int(psc[].mesh_count)
     if nm <= 0:
         return m^
     var nv_total = 0
@@ -358,8 +359,8 @@ def _rtcore_merge(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]) -> _RtMerg
     for i in range(nm):
         vstart[unsafe_offset=i] = nv_total
         tstart[unsafe_offset=i] = nt_total
-        nv_total += Int(psc[unsafe_offset=0].mesh_n_verts[unsafe_offset=i])
-        nt_total += Int(psc[unsafe_offset=0].mesh_n_tris[unsafe_offset=i])
+        nv_total += Int(psc[].mesh_n_verts[unsafe_offset=i])
+        nt_total += Int(psc[].mesh_n_tris[unsafe_offset=i])
     vstart[unsafe_offset=nm] = nv_total
     tstart[unsafe_offset=nm] = nt_total
     var pts = unsafe_alloc[Float32](4 * max(nv_total, 1))
@@ -368,28 +369,28 @@ def _rtcore_merge(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]) -> _RtMerg
     for i in range(nm + 1):
         prefix[unsafe_offset=i] = Int32(tstart[unsafe_offset=i])
     for i in range(nm):
-        var nt = Int(psc[unsafe_offset=0].mesh_n_tris[unsafe_offset=i])
-        var nv = Int(psc[unsafe_offset=0].mesh_n_verts[unsafe_offset=i])
+        var nt = Int(psc[].mesh_n_tris[unsafe_offset=i])
+        var nv = Int(psc[].mesh_n_verts[unsafe_offset=i])
         var vo = vstart[unsafe_offset=i]
         var to = tstart[unsafe_offset=i]
-        var src = psc[unsafe_offset=0].meshes[unsafe_offset=i].points
+        var src = psc[].meshes[unsafe_offset=i].points
         for k in range(4 * nv):
             pts[unsafe_offset=4 * vo + k] = src[unsafe_offset=k]
-        var vi = psc[unsafe_offset=0].meshes[unsafe_offset=i].vertexIndices
+        var vi = psc[].meshes[unsafe_offset=i].vertexIndices
         for k in range(3 * nt):
             idx[unsafe_offset=3 * to + k] = vi[unsafe_offset=k] + Int32(vo)
     vstart.unsafe_free(); tstart.unsafe_free()
 
     m.meshes = unsafe_alloc[TriangleMesh](1)
-    m.meshes[unsafe_offset=0] = TriangleMesh(
-        pts, Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), idx,
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+    m.meshes[] = TriangleMesh(
+        pts, Ptr[Int32].unsafe_dangling(), idx,
+        Ptr[Float32].unsafe_dangling(),
+        Ptr[Float32].unsafe_dangling(),
     )
     m.point_counts = unsafe_alloc[Int64](1)
-    m.point_counts[unsafe_offset=0] = Int64(nv_total)
+    m.point_counts[] = Int64(nv_total)
     m.idx_counts = unsafe_alloc[Int64](1)
-    m.idx_counts[unsafe_offset=0] = Int64(3 * nt_total)
+    m.idx_counts[] = Int64(3 * nt_total)
     m.prefix = prefix
     m.pts = pts
     m.idx = idx
@@ -408,7 +409,7 @@ def _rtcore_cubin_path() -> String:
         return env
     var buf = unsafe_alloc[UInt8](4096)
     var link = _cstr(String("/proc/self/exe"))
-    var n = external_call["readlink", Int, Pointer[UInt8, MutUntrackedOrigin], Pointer[UInt8, MutUntrackedOrigin], Int](
+    var n = external_call["readlink", Int, Ptr[UInt8], Ptr[UInt8], Int](
         link, buf, 4095)
     link.unsafe_free()
     var path = String("build/rt_trace.cubin")
@@ -426,17 +427,17 @@ def _rtcore_cubin_path() -> String:
     return path
 
 
-def _motion_unsupported(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]):
+def _motion_unsupported(psc: Ptr[ParsedScene_Mojo]):
     """Motion blur needs the software BVH and is not in Jensen-Buhler: elsewhere everything stays at its start."""
-    if psc[unsafe_offset=0].motion_count > Int32(0):
+    if psc[].motion_count > Int32(0):
         print("Warning: motion blur needs the software BVH and is not in --jb; everything stays at its start.")
-        psc[unsafe_offset=0].motion_count = Int32(0)
+        psc[].motion_count = Int32(0)
 
 
-def _motion_off_rt(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], rt_wanted: Bool) -> Bool:
+def _motion_off_rt(psc: Ptr[ParsedScene_Mojo], rt_wanted: Bool) -> Bool:
     """Whether a scene with motion turns the RT hardware off. Intel leaves the moving instances out of its structures
     and traces them in software after each hardware trace (hw_motion_pass); the other backends do not yet."""
-    if rt_wanted and psc[unsafe_offset=0].motion_count > Int32(0) and xert_alignment() == 0:
+    if rt_wanted and psc[].motion_count > Int32(0) and xert_alignment() == 0:
         print("Warning: motion blur traces on the software BVH; the RT hardware is off for this scene.")
         return True
     return False
@@ -444,30 +445,30 @@ def _motion_off_rt(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], rt_wanted
 
 # Instanced scenes are traced through the Vulkan-built top-level structure as it is: the hardware reports the
 # hit instance, and per-instance decode tables map (instance, triangle) back to (mesh, template geometry).
-def _rtcore_native_wanted(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]) -> Bool:
-    return env_on["GONZALES_RTCORE"]() and psc[unsafe_offset=0].instance_count > Int32(0)
+def _rtcore_native_wanted(psc: Ptr[ParsedScene_Mojo]) -> Bool:
+    return env_on["GONZALES_RTCORE"]() and psc[].instance_count > Int32(0)
 
 # Alpha cutouts need the any-hit test the hardware trace does not run: shadow rays then stay on the software BVH.
-def _scene_has_alpha(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]) -> Bool:
-    for i in range(Int(psc[unsafe_offset=0].mesh_count)):
-        if psc[unsafe_offset=0].meshes[unsafe_offset=i].alpha_const < Float32(1.0) or _is_real_ptr(psc[unsafe_offset=0].meshes[unsafe_offset=i].alpha):
+def _scene_has_alpha(psc: Ptr[ParsedScene_Mojo]) -> Bool:
+    for i in range(Int(psc[].mesh_count)):
+        if psc[].meshes[unsafe_offset=i].alpha_const < Float32(1.0) or _is_real_ptr(psc[].meshes[unsafe_offset=i].alpha):
             return True
     return False
 
 # Reads TLAS + every BLAS back from the interop scene, hands them to librtcore and builds the decode tables. The TLAS's
 # instances are the ordinary (non-template) meshes in index order, then the object instances (vulkaninterop_rt_create_scene).
-def _rtcore_attach_native(interop_scene: VulkanInteropRtSceneHandle, psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]) -> RtCoreHandle:
+def _rtcore_attach_native(interop_scene: VulkanInteropRtSceneHandle, psc: Ptr[ParsedScene_Mojo]) -> RtCoreHandle:
     var none = rtcore_active()
-    var nm = Int(psc[unsafe_offset=0].mesh_count)
-    var nt = Int(psc[unsafe_offset=0].blas_count)
-    var ni = Int(psc[unsafe_offset=0].instance_count)
+    var nm = Int(psc[].mesh_count)
+    var nt = Int(psc[].blas_count)
+    var ni = Int(psc[].instance_count)
     var chunk_of = unsafe_alloc[Int64](max(nm, 1))
     var n_chunks = Int(vulkaninterop_rt_chunk_info(interop_scene, chunk_of, Int64(nm)))
     var is_template = unsafe_alloc[Bool](max(nm, 1))
     for i in range(nm):
         is_template[unsafe_offset=i] = False
     for t in range(nt):
-        for i in range(Int(psc[unsafe_offset=0].template_mesh_start[unsafe_offset=t]), Int(psc[unsafe_offset=0].template_mesh_end[unsafe_offset=t])):
+        for i in range(Int(psc[].template_mesh_start[unsafe_offset=t]), Int(psc[].template_mesh_end[unsafe_offset=t])):
             is_template[unsafe_offset=i] = True
     var n_ord = 0
     for i in range(nm):
@@ -475,7 +476,7 @@ def _rtcore_attach_native(interop_scene: VulkanInteropRtSceneHandle, psc: Pointe
             n_ord += 1
     # Acceleration structures: 0 = TLAS, then the ordinary meshes' chunk BLASes, then the templates'.
     var n_as = 1 + n_chunks + nt
-    var as_bytes = unsafe_alloc[Pointer[UInt8, MutUntrackedOrigin]](n_as)
+    var as_bytes = unsafe_alloc[Ptr[UInt8]](n_as)
     var as_sizes = unsafe_alloc[Int64](n_as)
     var as_addr = unsafe_alloc[UInt64](n_as)
     var ok = True
@@ -489,17 +490,17 @@ def _rtcore_attach_native(interop_scene: VulkanInteropRtSceneHandle, psc: Pointe
             kind = 2
             index = q - 1 - n_chunks
         var addr1 = unsafe_alloc[UInt64](1)
-        var sz = vulkaninterop_rt_debug_read_as(interop_scene, Int32(kind), Int32(index), Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(), Int64(0), addr1)
+        var sz = vulkaninterop_rt_debug_read_as(interop_scene, Int32(kind), Int32(index), Ptr[UInt8].unsafe_dangling(), Int64(0), addr1)
         if sz <= 0:
             ok = False
             as_sizes[unsafe_offset=q] = 0
-            as_bytes[unsafe_offset=q] = Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling()
+            as_bytes[unsafe_offset=q] = Ptr[UInt8].unsafe_dangling()
         else:
             var buf = unsafe_alloc[UInt8](Int(sz))
             _ = vulkaninterop_rt_debug_read_as(interop_scene, Int32(kind), Int32(index), buf, sz, addr1)
             as_bytes[unsafe_offset=q] = buf
             as_sizes[unsafe_offset=q] = sz
-            as_addr[unsafe_offset=q] = addr1[unsafe_offset=0]
+            as_addr[unsafe_offset=q] = addr1[]
         addr1.unsafe_free()
     var result = none
     if ok:
@@ -509,7 +510,7 @@ def _rtcore_attach_native(interop_scene: VulkanInteropRtSceneHandle, psc: Pointe
         # triangle number (rt_convert.cu); they follow the per-domain entries.
         var tpre_n = 0
         for t in range(nt):
-            tpre_n += Int(psc[unsafe_offset=0].template_mesh_end[unsafe_offset=t]) - Int(psc[unsafe_offset=0].template_mesh_start[unsafe_offset=t]) + 1
+            tpre_n += Int(psc[].template_mesh_end[unsafe_offset=t]) - Int(psc[].template_mesh_start[unsafe_offset=t]) + 1
         var entries = n_ord + ni + tpre_n
         var tpre_off = unsafe_alloc[Int32](max(nt, 1))
         var dom_base = unsafe_alloc[Int32](n_dom)
@@ -535,7 +536,7 @@ def _rtcore_attach_native(interop_scene: VulkanInteropRtSceneHandle, psc: Pointe
             var c = Int(chunk_of[unsafe_offset=i])
             var pos = Int(dom_base[unsafe_offset=c]) + Int(fill[unsafe_offset=c])
             pre[unsafe_offset=pos] = run_tri[unsafe_offset=c]; rawv[unsafe_offset=pos] = Int32(i); geom[unsafe_offset=pos] = Int32(0)
-            run_tri[unsafe_offset=c] += psc[unsafe_offset=0].mesh_n_tris[unsafe_offset=i]
+            run_tri[unsafe_offset=c] += psc[].mesh_n_tris[unsafe_offset=i]
             fill[unsafe_offset=c] += Int32(1)
         fill.unsafe_free(); run_tri.unsafe_free()
         var d = n_chunks
@@ -543,9 +544,9 @@ def _rtcore_attach_native(interop_scene: VulkanInteropRtSceneHandle, psc: Pointe
         for t in range(nt):
             tpre_off[unsafe_offset=t] = Int32(te)
             var run = Int32(0)
-            for i in range(Int(psc[unsafe_offset=0].template_mesh_start[unsafe_offset=t]), Int(psc[unsafe_offset=0].template_mesh_end[unsafe_offset=t])):
+            for i in range(Int(psc[].template_mesh_start[unsafe_offset=t]), Int(psc[].template_mesh_end[unsafe_offset=t])):
                 pre[unsafe_offset=te] = run; rawv[unsafe_offset=te] = Int32(0); geom[unsafe_offset=te] = Int32(0)
-                run += psc[unsafe_offset=0].mesh_n_tris[unsafe_offset=i]
+                run += psc[].mesh_n_tris[unsafe_offset=i]
                 te += 1
             pre[unsafe_offset=te] = run; rawv[unsafe_offset=te] = Int32(0); geom[unsafe_offset=te] = Int32(0)
             te += 1
@@ -553,9 +554,9 @@ def _rtcore_attach_native(interop_scene: VulkanInteropRtSceneHandle, psc: Pointe
             # Template instance: one direct domain; unpack turns raw mesh nm + k and the hardware's geometry index into the
             # template's mesh (vulkaninterop_unpack_results_kernel).
             dom_base[unsafe_offset=d] = Int32(e); dom_n[unsafe_offset=d] = Int32(-1)
-            var tk = Int(psc[unsafe_offset=0].instances[unsafe_offset=k].blasIdx)
+            var tk = Int(psc[].instances[unsafe_offset=k].blasIdx)
             pre[unsafe_offset=e] = tpre_off[unsafe_offset=tk]; rawv[unsafe_offset=e] = Int32(nm + k)
-            geom[unsafe_offset=e] = Int32(Int(psc[unsafe_offset=0].template_mesh_end[unsafe_offset=tk]) - Int(psc[unsafe_offset=0].template_mesh_start[unsafe_offset=tk]))
+            geom[unsafe_offset=e] = Int32(Int(psc[].template_mesh_end[unsafe_offset=tk]) - Int(psc[].template_mesh_start[unsafe_offset=tk]))
             e += 1
             d += 1
         tpre_off.unsafe_free()
@@ -613,58 +614,58 @@ def _kernels_ready(ctx: Optional[DeviceContext[]], verbose: Bool = False, part: 
     return ctx.copy()
 
 
-def _instances_in_tlas(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]) -> Bool:
+def _instances_in_tlas(psc: Ptr[ParsedScene_Mojo]) -> Bool:
     return env_str["GONZALES_RT_PRUNE"]() == "1" and not env_on["GONZALES_RTCORE_VULKAN"]() and _rtcore_native_wanted(psc) \
         and xert_alignment() == 0   # Intel's structures hold no records shading can read
 
-def _share_instances(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], rt_hw: RtCoreHandle, psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]):
+def _share_instances(handle: Ptr[GpuSceneHandle], rt_hw: RtCoreHandle, psc: Ptr[ParsedScene_Mojo]):
     if _instances_in_tlas(psc) and Int(rt_hw) != 0:
         handle[].instances_ext = Int(rtcore_instance_records(rt_hw))
-        handle[].n_instances = Int(psc[unsafe_offset=0].instance_count)
+        handle[].n_instances = Int(psc[].instance_count)
 
 # Everything the RT structures are built from: triangle counts per structure and every instance's matrix and template.
-def _rt_cache_key(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], blas_ntri: Pointer[Int, MutUntrackedOrigin], n_blas: Int) -> Int:
+def _rt_cache_key(psc: Ptr[ParsedScene_Mojo], blas_ntri: Ptr[Int], n_blas: Int) -> Int:
     var h = UInt64(0xcbf29ce484222325) ^ UInt64(scene_cache_variant())
     for b in range(n_blas):
         h = (h ^ UInt64(blas_ntri[unsafe_offset=b])) * UInt64(0x100000001b3)
-    for k in range(Int(psc[unsafe_offset=0].instance_count)):
-        var ins = psc[unsafe_offset=0].instances[unsafe_offset=k]
+    for k in range(Int(psc[].instance_count)):
+        var ins = psc[].instances[unsafe_offset=k]
         h = (h ^ UInt64(_fbits(ins.c0x)) ^ (UInt64(_fbits(ins.c1y)) << 21) ^ (UInt64(_fbits(ins.c2z)) << 42)) * UInt64(0x100000001b3)
         h = (h ^ UInt64(_fbits(ins.c3x)) ^ (UInt64(_fbits(ins.c3y)) << 21) ^ (UInt64(_fbits(ins.c3z)) << 42) ^ (UInt64(ins.blasIdx) << 53)) * UInt64(0x100000001b3)
     return Int(h)
 
 
-def _dump_file(path: String, p: Pointer[UInt8, MutUntrackedOrigin], n: Int):
+def _dump_file(path: String, p: Ptr[UInt8], n: Int):
     var c = unsafe_alloc[UInt8](path.byte_length() + 3)
     for k in range(path.byte_length()): c[unsafe_offset=k] = path.unsafe_ptr()[unsafe_offset=k]
     c[unsafe_offset=path.byte_length()] = UInt8(0)
     c[unsafe_offset=path.byte_length() + 1] = UInt8(119); c[unsafe_offset=path.byte_length() + 2] = UInt8(0)
-    var f = external_call["fopen", Int, Pointer[UInt8, MutUntrackedOrigin], Pointer[UInt8, MutUntrackedOrigin]](c, c.unsafe_offset(path.byte_length() + 1))
+    var f = external_call["fopen", Int, Ptr[UInt8], Ptr[UInt8]](c, c.unsafe_offset(path.byte_length() + 1))
     if f != 0:
-        _ = external_call["fwrite", Int, Pointer[UInt8, MutUntrackedOrigin], Int, Int, Int](p, 1, n, f)
+        _ = external_call["fwrite", Int, Ptr[UInt8], Int, Int, Int](p, 1, n, f)
         _ = external_call["fclose", Int32, Int](f)
     c.unsafe_free()
 
 # GONZALES_GEOM_DUMP=<dir>: the triangles of every bottom-level structure (9 floats each) and the instances (12 floats world-to-
 # object by columns, then the structure index), for building the same scene with another builder.
-def _dump_geometry(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], dir: String, nt: Int, n_blas: Int,
-                   is_template: Pointer[Bool, MutUntrackedOrigin], blas_ntri: Pointer[Int, MutUntrackedOrigin], has_ord: Bool):
-    var nm = Int(psc[unsafe_offset=0].mesh_count)
-    var ni = Int(psc[unsafe_offset=0].instance_count)
+def _dump_geometry(psc: Ptr[ParsedScene_Mojo], dir: String, nt: Int, n_blas: Int,
+                   is_template: Ptr[Bool], blas_ntri: Ptr[Int], has_ord: Bool):
+    var nm = Int(psc[].mesh_count)
+    var ni = Int(psc[].instance_count)
     for b in range(n_blas):
         var ordinary = b >= nt
         var first = 0
         var last = nm
         if not ordinary:
-            first = Int(psc[unsafe_offset=0].template_mesh_start[unsafe_offset=b]); last = Int(psc[unsafe_offset=0].template_mesh_end[unsafe_offset=b])
+            first = Int(psc[].template_mesh_start[unsafe_offset=b]); last = Int(psc[].template_mesh_end[unsafe_offset=b])
         var n_tris = blas_ntri[unsafe_offset=b]
         var tv = unsafe_alloc[Float32](9 * max(n_tris, 1))
         var w = 0
         for i in range(first, last):
             if ordinary and is_template[unsafe_offset=i]:
                 continue
-            var mesh = psc[unsafe_offset=0].meshes[unsafe_offset=i]
-            for t in range(Int(psc[unsafe_offset=0].mesh_n_tris[unsafe_offset=i])):
+            var mesh = psc[].meshes[unsafe_offset=i]
+            for t in range(Int(psc[].mesh_n_tris[unsafe_offset=i])):
                 for k in range(3):
                     var p = mesh_pos(mesh, mesh_vi(mesh, t * 3 + k))
                     tv[unsafe_offset=w] = p.x; tv[unsafe_offset=w + 1] = p.y; tv[unsafe_offset=w + 2] = p.z
@@ -674,7 +675,7 @@ def _dump_geometry(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], dir: Stri
     var n_inst = ni + (1 if has_ord else 0)
     var rec = unsafe_alloc[Float32](13 * max(n_inst, 1))
     for k in range(ni):
-        var ins = psc[unsafe_offset=0].instances[unsafe_offset=k]
+        var ins = psc[].instances[unsafe_offset=k]
         rec[unsafe_offset=k * 13 + 0] = ins.c0x; rec[unsafe_offset=k * 13 + 1] = ins.c0y; rec[unsafe_offset=k * 13 + 2] = ins.c0z
         rec[unsafe_offset=k * 13 + 3] = ins.c1x; rec[unsafe_offset=k * 13 + 4] = ins.c1y; rec[unsafe_offset=k * 13 + 5] = ins.c1z
         rec[unsafe_offset=k * 13 + 6] = ins.c2x; rec[unsafe_offset=k * 13 + 7] = ins.c2y; rec[unsafe_offset=k * 13 + 8] = ins.c2z
@@ -688,28 +689,28 @@ def _dump_geometry(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], dir: Stri
     rec.unsafe_free()
     print("geometry written to", dir, ":", n_blas, "structures,", n_inst, "instances")
 
-def _rtcore_attach_own_native(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], bake_only: Bool = False) -> RtCoreHandle:
+def _rtcore_attach_own_native(psc: Ptr[ParsedScene_Mojo], bake_only: Bool = False) -> RtCoreHandle:
     var none = rtcore_active()
-    var nm = Int(psc[unsafe_offset=0].mesh_count)
-    var nt = Int(psc[unsafe_offset=0].blas_count)
-    var ni = Int(psc[unsafe_offset=0].instance_count)
+    var nm = Int(psc[].mesh_count)
+    var nt = Int(psc[].blas_count)
+    var ni = Int(psc[].instance_count)
     var is_template = unsafe_alloc[Bool](max(nm, 1))
     for i in range(nm): is_template[unsafe_offset=i] = False
     for t in range(nt):
-        for i in range(Int(psc[unsafe_offset=0].template_mesh_start[unsafe_offset=t]), Int(psc[unsafe_offset=0].template_mesh_end[unsafe_offset=t])):
+        for i in range(Int(psc[].template_mesh_start[unsafe_offset=t]), Int(psc[].template_mesh_end[unsafe_offset=t])):
             is_template[unsafe_offset=i] = True
     var n_ord = 0
     var ord_tris = 0
     for i in range(nm):
         if not is_template[unsafe_offset=i]:
             n_ord += 1
-            ord_tris += Int(psc[unsafe_offset=0].mesh_n_tris[unsafe_offset=i])
+            ord_tris += Int(psc[].mesh_n_tris[unsafe_offset=i])
     var has_ord = ord_tris > 0 and not env_on["GONZALES_RT_NO_ORD"]()
     var n_blas = nt + (1 if has_ord else 0)
-    var blas_bytes = unsafe_alloc[Pointer[UInt8, MutUntrackedOrigin]](max(n_blas, 1))
+    var blas_bytes = unsafe_alloc[Ptr[UInt8]](max(n_blas, 1))
     var blas_sizes = unsafe_alloc[Int64](max(n_blas, 1))
     var blas_box = unsafe_alloc[Float64](6 * max(n_blas, 1))
-    var blas_gid = unsafe_alloc[Pointer[Int32, MutUntrackedOrigin]](max(n_blas, 1))
+    var blas_gid = unsafe_alloc[Ptr[Int32]](max(n_blas, 1))
     var blas_ngid = unsafe_alloc[Int](max(n_blas, 1))
     var blas_nn = unsafe_alloc[Int](max(n_blas, 1))
     var blas_nblk = unsafe_alloc[Int](max(n_blas, 1))
@@ -718,12 +719,12 @@ def _rtcore_attach_own_native(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]
         var first = 0
         var last = nm
         if b < nt:
-            first = Int(psc[unsafe_offset=0].template_mesh_start[unsafe_offset=b]); last = Int(psc[unsafe_offset=0].template_mesh_end[unsafe_offset=b])
+            first = Int(psc[].template_mesh_start[unsafe_offset=b]); last = Int(psc[].template_mesh_end[unsafe_offset=b])
         var n_tris = 0
         for i in range(first, last):
             if b >= nt and is_template[unsafe_offset=i]:
                 continue
-            n_tris += Int(psc[unsafe_offset=0].mesh_n_tris[unsafe_offset=i])
+            n_tris += Int(psc[].mesh_n_tris[unsafe_offset=i])
         blas_ntri[unsafe_offset=b] = n_tris
     if env_on["GONZALES_GEOM_DUMP"]():
         _dump_geometry(psc, env_str["GONZALES_GEOM_DUMP"](), nt, n_blas, is_template, blas_ntri, has_ord)
@@ -749,7 +750,7 @@ def _rtcore_attach_own_native(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]
             j -= 1
         by_size[unsafe_offset=j + 1] = v
     var next_blas = unsafe_alloc[Int32](1)
-    next_blas[unsafe_offset=0] = Int32(0)
+    next_blas[] = Int32(0)
 
     def build_worker(_worker_idx: Int) {imm}:
         while True:
@@ -761,7 +762,7 @@ def _rtcore_attach_own_native(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]
             var first = 0
             var last = nm
             if not ordinary:
-                first = Int(psc[unsafe_offset=0].template_mesh_start[unsafe_offset=b]); last = Int(psc[unsafe_offset=0].template_mesh_end[unsafe_offset=b])
+                first = Int(psc[].template_mesh_start[unsafe_offset=b]); last = Int(psc[].template_mesh_end[unsafe_offset=b])
             var n_tris = blas_ntri[unsafe_offset=b]
             var tv = unsafe_alloc[Float32](9 * max(n_tris, 1))
             var pair_ok = unsafe_alloc[UInt8](max(n_tris, 1))
@@ -770,9 +771,9 @@ def _rtcore_attach_own_native(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]
             for i in range(first, last):
                 if ordinary and is_template[unsafe_offset=i]:
                     continue
-                var mesh = psc[unsafe_offset=0].meshes[unsafe_offset=i]
-                var is_quads = psc[unsafe_offset=0].meshes[unsafe_offset=i].quads != Int32(0)
-                for t in range(Int(psc[unsafe_offset=0].mesh_n_tris[unsafe_offset=i])):
+                var mesh = psc[].meshes[unsafe_offset=i]
+                var is_quads = psc[].meshes[unsafe_offset=i].quads != Int32(0)
+                for t in range(Int(psc[].mesh_n_tris[unsafe_offset=i])):
                     pair_ok[unsafe_offset=wt] = UInt8(1 if is_quads and (t & 1) == 0 else 0); wt += 1
                     for k in range(3):
                         var p = mesh_pos(mesh, mesh_vi(mesh, t * 3 + k))
@@ -807,7 +808,7 @@ def _rtcore_attach_own_native(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]
         var w2o = unsafe_alloc[Float32](12 * max(n_inst, 1))
         var binst = unsafe_alloc[Int32](max(n_inst, 1))
         for k in range(ni):
-            var ins = psc[unsafe_offset=0].instances[unsafe_offset=k]
+            var ins = psc[].instances[unsafe_offset=k]
             w2o[unsafe_offset=k * 12 + 0] = ins.c0x; w2o[unsafe_offset=k * 12 + 1] = ins.c0y; w2o[unsafe_offset=k * 12 + 2] = ins.c0z
             w2o[unsafe_offset=k * 12 + 3] = ins.c1x; w2o[unsafe_offset=k * 12 + 4] = ins.c1y; w2o[unsafe_offset=k * 12 + 5] = ins.c1z
             w2o[unsafe_offset=k * 12 + 6] = ins.c2x; w2o[unsafe_offset=k * 12 + 7] = ins.c2y; w2o[unsafe_offset=k * 12 + 8] = ins.c2z
@@ -817,7 +818,7 @@ def _rtcore_attach_own_native(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]
             for q in range(12): w2o[unsafe_offset=ni * 12 + q] = Float32(0)
             w2o[unsafe_offset=ni * 12 + 0] = Float32(1); w2o[unsafe_offset=ni * 12 + 4] = Float32(1); w2o[unsafe_offset=ni * 12 + 8] = Float32(1)
             binst[unsafe_offset=ni] = Int32(nt)
-        tlas = rt_build_tlas(w2o, binst, n_inst, blas_box, n_blas, Int(psc[unsafe_offset=0].instance_prefix) if shared else 0, shared)
+        tlas = rt_build_tlas(w2o, binst, n_inst, blas_box, n_blas, Int(psc[].instance_prefix) if shared else 0, shared)
         w2o.unsafe_free(); binst.unsafe_free()
         if cache_path != "":
             if rt_cache_save(cache_path, key, n_blas, blas_bytes, blas_sizes, blas_box, blas_gid, blas_ngid, tlas.bytes, tlas.size, tlas.rec_off, tlas.n_records, tlas.inst_of_record):
@@ -830,11 +831,11 @@ def _rtcore_attach_own_native(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]
         ident[0] = Float32(1); ident[5] = Float32(1); ident[10] = Float32(1); ident[15] = Float32(1)
         for r in range(n_inst):
             var o = Int(tlas.inst_of_record[unsafe_offset=r])
-            reordered[unsafe_offset=r] = psc[unsafe_offset=0].instances[unsafe_offset=o] if o < ni else Instance(ident, Int32(nt))
-        psc[unsafe_offset=0].instances.unsafe_free()
-        psc[unsafe_offset=0].instances = reordered
-        psc[unsafe_offset=0].instance_count = Int32(n_inst)
-        psc[unsafe_offset=0].motion_count = Int32(0)   # the motion table indexes the old order
+            reordered[unsafe_offset=r] = psc[].instances[unsafe_offset=o] if o < ni else Instance(ident, Int32(nt))
+        psc[].instances.unsafe_free()
+        psc[].instances = reordered
+        psc[].instance_count = Int32(n_inst)
+        psc[].motion_count = Int32(0)   # the motion table indexes the old order
     var gid = unsafe_alloc[Int32](max(id_base, 1))
     var go = 0
     for b in range(n_blas):
@@ -880,28 +881,28 @@ def _rtcore_attach_own_native(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]
     # TLAS reports instance + 1); the ordinary meshes are domain 0, pieces of one BLAS
     var tpre_n = 0
     for t in range(nt):
-        tpre_n += Int(psc[unsafe_offset=0].template_mesh_end[unsafe_offset=t]) - Int(psc[unsafe_offset=0].template_mesh_start[unsafe_offset=t]) + 1
+        tpre_n += Int(psc[].template_mesh_end[unsafe_offset=t]) - Int(psc[].template_mesh_start[unsafe_offset=t]) + 1
     var n_dom = 1
     var entries = n_ord + tpre_n
     var tpre_off = unsafe_alloc[Int32](max(nt, 1)); var t_cnt = unsafe_alloc[Int32](max(nt, 1))
     var dom_base = unsafe_alloc[Int32](1); var dom_n = unsafe_alloc[Int32](1)
     var pre = unsafe_alloc[Int32](max(entries, 1)); var rawv = unsafe_alloc[Int32](max(entries, 1)); var geom = unsafe_alloc[Int32](max(entries, 1))
-    dom_base[unsafe_offset=0] = Int32(0); dom_n[unsafe_offset=0] = Int32(n_ord if has_ord else 0)
+    dom_base[] = Int32(0); dom_n[] = Int32(n_ord if has_ord else 0)
     var te = n_ord
     for t in range(nt):
         tpre_off[unsafe_offset=t] = Int32(te)
-        t_cnt[unsafe_offset=t] = Int32(Int(psc[unsafe_offset=0].template_mesh_end[unsafe_offset=t]) - Int(psc[unsafe_offset=0].template_mesh_start[unsafe_offset=t]))
+        t_cnt[unsafe_offset=t] = Int32(Int(psc[].template_mesh_end[unsafe_offset=t]) - Int(psc[].template_mesh_start[unsafe_offset=t]))
         var run = Int32(0)
-        for i in range(Int(psc[unsafe_offset=0].template_mesh_start[unsafe_offset=t]), Int(psc[unsafe_offset=0].template_mesh_end[unsafe_offset=t])):
+        for i in range(Int(psc[].template_mesh_start[unsafe_offset=t]), Int(psc[].template_mesh_end[unsafe_offset=t])):
             pre[unsafe_offset=te] = run; rawv[unsafe_offset=te] = Int32(0); geom[unsafe_offset=te] = Int32(0)
-            run += psc[unsafe_offset=0].mesh_n_tris[unsafe_offset=i]
+            run += psc[].mesh_n_tris[unsafe_offset=i]
             te += 1
         pre[unsafe_offset=te] = run; rawv[unsafe_offset=te] = Int32(0); geom[unsafe_offset=te] = Int32(0)
         te += 1
     var inst_blas = unsafe_alloc[Int32](max(n_inst, 1))
     if not shared:
         for k in range(ni):
-            inst_blas[unsafe_offset=k] = psc[unsafe_offset=0].instances[unsafe_offset=k].blasIdx
+            inst_blas[unsafe_offset=k] = psc[].instances[unsafe_offset=k].blasIdx
         if has_ord:
             inst_blas[unsafe_offset=ni] = Int32(nt)
     if has_ord:
@@ -911,7 +912,7 @@ def _rtcore_attach_own_native(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]
             if is_template[unsafe_offset=i]:
                 continue
             pre[unsafe_offset=e] = run; rawv[unsafe_offset=e] = Int32(i); geom[unsafe_offset=e] = Int32(0)
-            run += psc[unsafe_offset=0].mesh_n_tris[unsafe_offset=i]
+            run += psc[].mesh_n_tris[unsafe_offset=i]
             e += 1
     var dump_dir = env_str["GONZALES_RT_DUMP"]()
     if dump_dir != "":
@@ -1001,7 +1002,7 @@ def _rtcore_attach(interop_scene: VulkanInteropRtSceneHandle, m: _RtMerged) -> R
     var none = rtcore_active()
     var result = none
     var as_address = unsafe_alloc[UInt64](1)
-    var as_size = vulkaninterop_rt_debug_read_as(interop_scene, Int32(0), Int32(0), Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(), Int64(0), as_address)
+    var as_size = vulkaninterop_rt_debug_read_as(interop_scene, Int32(0), Int32(0), Ptr[UInt8].unsafe_dangling(), Int64(0), as_address)
     if as_size > 0:
         var as_bytes = unsafe_alloc[UInt8](Int(as_size))
         _ = vulkaninterop_rt_debug_read_as(interop_scene, Int32(0), Int32(0), as_bytes, as_size, as_address)
@@ -1010,7 +1011,7 @@ def _rtcore_attach(interop_scene: VulkanInteropRtSceneHandle, m: _RtMerged) -> R
         for k in range(cubin.byte_length()):
             cubin_c[unsafe_offset=k] = cubin.unsafe_ptr()[unsafe_offset=k]
         cubin_c[unsafe_offset=cubin.byte_length()] = UInt8(0)
-        var h = rtcore_create(cubin_c, as_bytes, as_size, as_address[unsafe_offset=0])
+        var h = rtcore_create(cubin_c, as_bytes, as_size, as_address[])
         cubin_c.unsafe_free()
         if Int(h) != 0 and Int(rtcore_set_meshes(h, m.prefix, Int32(m.n_meshes))) == 1:
             result = h
@@ -1047,9 +1048,9 @@ def _rtcore_attach(interop_scene: VulkanInteropRtSceneHandle, m: _RtMerged) -> R
 # representative. Returns (mesh_material_idx, mesh_al_idx); the latter is
 # -1 for ordinary (non-light) meshes.
 def _build_mesh_light_info(
-    psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin],
-) -> Tuple[Pointer[Int64, MutUntrackedOrigin], Pointer[Int32, MutUntrackedOrigin]]:
-    var n_meshes = Int(psc[unsafe_offset=0].mesh_count)
+    psc: Ptr[ParsedScene_Mojo],
+) -> Tuple[Ptr[Int64], Ptr[Int32]]:
+    var n_meshes = Int(psc[].mesh_count)
     var mat_idx = unsafe_alloc[Int64](max(n_meshes, 1))
     var al_idx = unsafe_alloc[Int32](max(n_meshes, 1))
     var seen = unsafe_alloc[UInt8](max(n_meshes, 1))
@@ -1057,9 +1058,9 @@ def _build_mesh_light_info(
         mat_idx[unsafe_offset=i] = Int64(0)
         al_idx[unsafe_offset=i] = Int32(-1)
         seen[unsafe_offset=i] = UInt8(0)
-    var first_curve = Int(psc[unsafe_offset=0].curve_first)
-    for i in range(first_curve if first_curve >= 0 else Int(psc[unsafe_offset=0].prim_count)):    # curves apart: none after
-        var p = psc[unsafe_offset=0].prim_ids[unsafe_offset=i]
+    var first_curve = Int(psc[].curve_first)
+    for i in range(first_curve if first_curve >= 0 else Int(psc[].prim_count)):    # curves apart: none after
+        var p = psc[].prim_ids[unsafe_offset=i]
         var mi = p.triangle()[0]
         if mi >= 0 and mi < n_meshes and seen[unsafe_offset=mi] == UInt8(0):
             mat_idx[unsafe_offset=mi] = p.materialIndex
@@ -1074,9 +1075,9 @@ def _build_mesh_light_info(
     # wrong material. AreaLightSource is not supported inside ObjectBegin/
     # ObjectEnd (parser skips it there), so template triangles are always
     # type==0 -- no type==3 case needed here.
-    for tmpl in range(Int(psc[unsafe_offset=0].blas_count)):
-        var tprims = psc[unsafe_offset=0].blas_primids_arr[unsafe_offset=tmpl]
-        for i in range(Int(psc[unsafe_offset=0].blas_primid_counts[unsafe_offset=tmpl])):
+    for tmpl in range(Int(psc[].blas_count)):
+        var tprims = psc[].blas_primids_arr[unsafe_offset=tmpl]
+        for i in range(Int(psc[].blas_primid_counts[unsafe_offset=tmpl])):
             var p = tprims[unsafe_offset=i]
             if p.type == PrimKind.merged_blas:
                 continue   # a merged template has a material per triangle; main() keeps them unmerged for Vulkan
@@ -1113,16 +1114,16 @@ struct _RtBufs(Movable):
 
 # The RT cores trace the triangles; the curves are OptiX curves on the RT hardware (optixcurves.mojo) when the curves are
 # apart and OptiX takes them, else fiber-aligned clusters in software (curve_bvh.mojo).
-def _rt_curve_clusters(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]) raises:
-    var first = Int(psc[unsafe_offset=0].curve_first)
-    if (psc[unsafe_offset=0].curve_root < Int32(0) and first < 0) or env_str["GONZALES_CURVE_BVH"]() == "0":
+def _rt_curve_clusters(handle: Ptr[GpuSceneHandle], psc: Ptr[ParsedScene_Mojo]) raises:
+    var first = Int(psc[].curve_first)
+    if (psc[].curve_root < Int32(0) and first < 0) or env_str["GONZALES_CURVE_BVH"]() == "0":
         return
     var t0 = perf_counter_ns()
     var timing = env_on["GONZALES_TIMING"]()
     if first >= 0:                                   # the device has no curve PrimIds: upload them for the build
-        var n = Int(psc[unsafe_offset=0].prim_count) - first
+        var n = Int(psc[].prim_count) - first
         var ids = dev_buf(handle[].ctx, n * size_of[PrimId]())
-        handle[].ctx.enqueue_copy(ids, psc[unsafe_offset=0].prim_ids_cpu.unsafe_offset(first).unsafe_bitcast[UInt8]())
+        handle[].ctx.enqueue_copy(ids, psc[].prim_ids_cpu.unsafe_offset(first).unsafe_bitcast[UInt8]())
         if env_str["GONZALES_OPTIX_CURVES"]() != "0" and not _scene_has_alpha(psc):   # the alpha retrace walks clusters
             var refs = dev_buf(handle[].ctx, 1)
             var ox = gpu_build_optix_curves(handle[].ctx, typed_ptr[PrimId](ids), handle[].curves.curves_ptr(),
@@ -1139,7 +1140,7 @@ def _rt_curve_clusters(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], psc:
         gpu_set_curve_bvh_dev(handle, gpu_build_curve_bvh(handle[].ctx, typed_ptr[PrimId](ids), handle[].curves.curves_ptr(), 0, n))
         _ = ids^                                     # the build synchronized
     else:
-        var r = _leaf_range(psc[unsafe_offset=0].bvh_nodes_cpu, Int(psc[unsafe_offset=0].curve_root))
+        var r = _leaf_range(psc[].bvh_nodes_cpu, Int(psc[].curve_root))
         gpu_set_curve_bvh_dev(handle, gpu_build_curve_bvh(handle[].ctx, handle[].bvh.prim_ids_ptr(), handle[].curves.curves_ptr(), r[0], r[1] - r[0]))
     if timing:
         print("Gonzales:   curve clusters", handle[].curve_bvh.n_clusters, "in", Float64(perf_counter_ns() - t0) / 1.0e9, "s")
@@ -1150,11 +1151,11 @@ def _rt_curve_clusters(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], psc:
 # GONZALES_XERT_VRAM_MB: that many MiB of BLASes. Unset: the BLASes and the host-memory mesh arrays (mesh_host_kb) share
 # what the card has free after the instances and GONZALES_XERT_RESERVE_MB (later buffers and kernel stacks); move_mesh
 # then marks the meshes to copy to the card.
-def _xert_placement(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], ref pieces: XertPieces, sizes: List[Int],
+def _xert_placement(ctx: DeviceContext, psc: Ptr[ParsedScene_Mojo], ref pieces: XertPieces, sizes: List[Int],
                     align: Int, mesh_host_kb: Int, mut move_mesh: List[Bool], sd_of: List[Bool]) raises -> List[Bool]:
     var n_blas = len(sizes)
-    var nt = Int(psc[unsafe_offset=0].blas_count)
-    var n_inst = Int(psc[unsafe_offset=0].instance_count) + n_blas - len(pieces.tmpl) - nt + len(pieces.entry_rec)
+    var nt = Int(psc[].blas_count)
+    var n_inst = Int(psc[].instance_count) + n_blas - len(pieces.tmpl) - nt + len(pieces.entry_rec)
     var heat = List[Float64]()
     var profiled = xert_heat(psc[], pieces, n_blas, heat)
     var bytes = List[Int]()
@@ -1176,7 +1177,7 @@ def _xert_placement(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntrac
             var p0 = pieces.of_mesh[pieces.mesh[p]] if pieces.mesh[p] >= 0 else p
             if p0 != p:
                 heat[n_blas + n_base + p0] += heat[n_blas + n_base + p]; heat[n_blas + n_base + p] = 0
-        for i in range(Int(psc[unsafe_offset=0].mesh_count)):
+        for i in range(Int(psc[].mesh_count)):
             if mesh_blas[i] >= 0:
                 bytes[n_blas + mesh_blas[i]] += mesh_host_bytes(psc[], i, mesh_host_kb)
     else:
@@ -1203,9 +1204,9 @@ def _xert_placement(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntrac
             hot = b
         if auto and placed[n_blas + b]:
             mesh_used += bytes[n_blas + b]; mesh_held += heat[n_blas + b]
-    move_mesh = List[Bool](length=max(Int(psc[unsafe_offset=0].mesh_count), 1), fill=False)
+    move_mesh = List[Bool](length=max(Int(psc[].mesh_count), 1), fill=False)
     if auto:
-        for i in range(Int(psc[unsafe_offset=0].mesh_count)):
+        for i in range(Int(psc[].mesh_count)):
             move_mesh[i] = mesh_blas[i] >= 0 and placed[n_blas + mesh_blas[i]]
         print("RT hardware (Intel):", budget // 1048576, "MiB free for structures and mesh arrays")
     print("RT hardware (Intel):", "hit counts" if profiled else "instance counts", "place", Int(100.0 * held / max(hits, 1.0)), "% in",
@@ -1228,25 +1229,25 @@ def _xert_in_piece(ref pieces: XertPieces, p: Int, mesh: Int) -> Bool:
 # then the TLAS over the instances (user id = instance), the identity instances of the ordinary BLASes and, last, the piece
 # instances. Returns the TLAS's device address (0 on failure), the first
 # ordinary instance and the device table of their meshes; the curve tables go to xert_set_procs.
-def _xert_attach(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], curves: Int, materials: Int, meshes: Int, mesh_host_kb: Int,
+def _xert_attach(ctx: DeviceContext, psc: Ptr[ParsedScene_Mojo], curves: Int, materials: Int, meshes: Int, mesh_host_kb: Int,
                  mut move_mesh: List[Bool], mut bufs: List[DeviceBuffer[DType.uint8]], mut host_bufs: List[HostBuffer[DType.uint8]]) raises -> Tuple[UInt64, Int64, UInt64]:
     var fail = (UInt64(0), Int64(-1), UInt64(0))
     var align = Int(xert_alignment())
-    var nm = Int(psc[unsafe_offset=0].mesh_count)
-    var nt = Int(psc[unsafe_offset=0].blas_count)
-    var ni = Int(psc[unsafe_offset=0].instance_count)
+    var nm = Int(psc[].mesh_count)
+    var nt = Int(psc[].blas_count)
+    var ni = Int(psc[].instance_count)
     var is_template = List[Bool](length=max(nm, 1), fill=False)
     for t in range(nt):
-        for i in range(Int(psc[unsafe_offset=0].template_mesh_start[unsafe_offset=t]), Int(psc[unsafe_offset=0].template_mesh_end[unsafe_offset=t])):
+        for i in range(Int(psc[].template_mesh_start[unsafe_offset=t]), Int(psc[].template_mesh_end[unsafe_offset=t])):
             is_template[i] = True
     var ord = List[Int32]()
     for i in range(nm):
         if not is_template[i]:
             ord.append(Int32(i))
     var ord_curves = List[PrimId]()
-    for j in range(Int(psc[unsafe_offset=0].prim_count)):
-        if psc[unsafe_offset=0].prim_ids[unsafe_offset=j].type == PrimKind.curve:
-            ord_curves.append(psc[unsafe_offset=0].prim_ids[unsafe_offset=j])
+    for j in range(Int(psc[].prim_count)):
+        if psc[].prim_ids[unsafe_offset=j].type == PrimKind.curve:
+            ord_curves.append(psc[].prim_ids[unsafe_offset=j])
     var n_ord = len(ord) + Int(len(ord_curves) > 0)
     var pieces = XertPieces(psc[])
     var n_base = nt + n_ord
@@ -1267,35 +1268,35 @@ def _xert_attach(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntracked
         pass
     var sd_total = 0
     var n_flat_total = 0
-    var blas = List[Pointer[UInt8, MutUntrackedOrigin]]()
+    var blas = List[Ptr[UInt8]]()
     var sizes = List[Int]()
     var bounds = unsafe_alloc[Float32](6 * max(n_blas, 1))
     for b in range(n_blas):
         var ms = List[Int]()
         var t = b if b < nt and not pieces.split(b) else (pieces.tmpl[b - n_base] if b >= n_base else -1)
         if t >= 0:
-            for i in range(Int(psc[unsafe_offset=0].template_mesh_start[unsafe_offset=t]), Int(psc[unsafe_offset=0].template_mesh_end[unsafe_offset=t])):
+            for i in range(Int(psc[].template_mesh_start[unsafe_offset=t]), Int(psc[].template_mesh_end[unsafe_offset=t])):
                 ms.append(i)
         elif b >= nt and b - nt < len(ord):
             ms.append(Int(ord[b - nt]))
         leaf_base.append(Int32(len(leaves)))
         if b < nt:
-            var rec = psc[unsafe_offset=0].blas_primids_arr[unsafe_offset=b][unsafe_offset=0]
-            if Int(psc[unsafe_offset=0].blas_primid_counts[unsafe_offset=b]) > 0 and rec.type == PrimKind.merged_blas and rec.id2 > Int64(0):
+            var rec = psc[].blas_primids_arr[unsafe_offset=b][]
+            if Int(psc[].blas_primid_counts[unsafe_offset=b]) > 0 and rec.type == PrimKind.merged_blas and rec.id2 > Int64(0):
                 var cb = Int(rec.id2)
-                for j in range(Int(psc[unsafe_offset=0].blas_primid_counts[unsafe_offset=cb])):
-                    leaves.append(psc[unsafe_offset=0].blas_primids_arr[unsafe_offset=cb][unsafe_offset=j])
+                for j in range(Int(psc[].blas_primid_counts[unsafe_offset=cb])):
+                    leaves.append(psc[].blas_primids_arr[unsafe_offset=cb][unsafe_offset=j])
         elif b - nt == len(ord) and b < n_base:
             for c in ord_curves:
                 leaves.append(c)
         if b < n_base:   # displaced triangles are boxes the trace loop intersects (scene/accel/xert.mojo)
             for g in range(len(ms)):
-                if _is_real_ptr(psc[unsafe_offset=0].meshes[unsafe_offset=ms[g]].disp):
-                    for k in range(Int(psc[unsafe_offset=0].mesh_n_tris[unsafe_offset=ms[g]])):
-                        if psc[unsafe_offset=0].meshes[unsafe_offset=ms[g]].disp[unsafe_offset=0].tris[unsafe_offset=k].ok():
+                if _is_real_ptr(psc[].meshes[unsafe_offset=ms[g]].disp):
+                    for k in range(Int(psc[].mesh_n_tris[unsafe_offset=ms[g]])):
+                        if psc[].meshes[unsafe_offset=ms[g]].disp[].tris[unsafe_offset=k].ok():
                             leaves.append(PrimId(Int64(ms[g]), Int64(3 * k), Int64(g), Int32(-1), PrimKind.displaced, Int8(0), Int8(0), Int8(0)))
-                elif _is_real_ptr(psc[unsafe_offset=0].meshes[unsafe_offset=ms[g]].patches):   # Bezier patches, likewise
-                    for k in range(Int(psc[unsafe_offset=0].mesh_n_tris[unsafe_offset=ms[g]])):
+                elif _is_real_ptr(psc[].meshes[unsafe_offset=ms[g]].patches):   # Bezier patches, likewise
+                    for k in range(Int(psc[].mesh_n_tris[unsafe_offset=ms[g]])):
                         leaves.append(PrimId(Int64(ms[g]), Int64(3 * k), Int64(g), Int32(-1), PrimKind.patch, Int8(0), Int8(0), Int8(0)))
         var n_procs = len(leaves) - Int(leaf_base[b])
         sd_starts.append(Int32(len(sd_blocks))); sd_blocks.append(Int32(n_procs))
@@ -1306,25 +1307,25 @@ def _xert_attach(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntracked
             flat_v.append(List[Float32]())
         if b < n_base:   # displaced subdivision meshes: their sub-squares follow the leaves (scene/accel/xert.mojo)
             for g in range(len(ms)):
-                var sm = psc[unsafe_offset=0].meshes[unsafe_offset=ms[g]]
+                var sm = psc[].meshes[unsafe_offset=ms[g]]
                 if _is_real_ptr(sm.subdiv):
                     rec_at[g] = len(sd_blocks)
                     sd_blocks.append(Int32(n_procs + n_sub)); sd_blocks.append(Int32(ms[g])); sd_blocks.append(Int32(g))
-                    sd_blocks.append(Int32(psc[unsafe_offset=0].mesh_n_tris[unsafe_offset=ms[g]])); sd_blocks.append(Int32(-1))
-                    n_sub += Int(sm.subdiv[unsafe_offset=0].d.lv[].prim[LEVELS])
+                    sd_blocks.append(Int32(psc[].mesh_n_tris[unsafe_offset=ms[g]])); sd_blocks.append(Int32(-1))
+                    n_sub += Int(sm.subdiv[].d.lv[].prim[LEVELS])
         sd_total += n_sub
         var proc_bounds = unsafe_alloc[Float32](6 * max(n_procs + n_sub, 1))
         for j in range(n_procs):
             var leaf = leaves[Int(leaf_base[b]) + j]
             var box = SIMD[DType.float32, 8](1e38, 1e38, 1e38, -1e38, -1e38, -1e38, 0, 0)
             if leaf.type == PrimKind.displaced:
-                var pb = psc[unsafe_offset=0].meshes[unsafe_offset=Int(leaf.id1)].disp[unsafe_offset=0].tris[unsafe_offset=Int(leaf.id2) // 3].bounds()
+                var pb = psc[].meshes[unsafe_offset=Int(leaf.id1)].disp[].tris[unsafe_offset=Int(leaf.id2) // 3].bounds()
                 box = SIMD[DType.float32, 8](pb[0].x, pb[0].y, pb[0].z, pb[1].x, pb[1].y, pb[1].z, 0, 0)
             elif leaf.type == PrimKind.patch:
-                var pb = patch_bounds(psc[unsafe_offset=0].meshes[unsafe_offset=Int(leaf.id1)].patches[unsafe_offset=Int(leaf.id2) // 3])
+                var pb = patch_bounds(psc[].meshes[unsafe_offset=Int(leaf.id1)].patches[unsafe_offset=Int(leaf.id2) // 3])
                 box = SIMD[DType.float32, 8](pb[0].x, pb[0].y, pb[0].z, pb[1].x, pb[1].y, pb[1].z, 0, 0)
             else:
-                var curve = curve_at(psc[unsafe_offset=0].curves, Int(leaf.id1))
+                var curve = curve_at(psc[].curves, Int(leaf.id1))
                 for piece in range(Int(leaf.id2) // 8, Int(leaf.id2) // 8 + Int(leaf.id2) % 8):
                     var pb = curve_piece_bounds(curve, piece)
                     box[0] = min(box[0], pb[0]); box[1] = min(box[1], pb[1]); box[2] = min(box[2], pb[2])
@@ -1333,8 +1334,8 @@ def _xert_attach(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntracked
                 proc_bounds[unsafe_offset=6 * j + q] = box[q]
         var sd_at = n_procs
         for g in range(len(ms)):
-            if b < n_base and _is_real_ptr(psc[unsafe_offset=0].meshes[unsafe_offset=ms[g]].subdiv):
-                var hd = psc[unsafe_offset=0].meshes[unsafe_offset=ms[g]].subdiv[unsafe_offset=0].d
+            if b < n_base and _is_real_ptr(psc[].meshes[unsafe_offset=ms[g]].subdiv):
+                var hd = psc[].meshes[unsafe_offset=ms[g]].subdiv[].d
                 var cnt = Int(hd.lv[].prim[LEVELS]); var at = sd_at
                 def sub_boxes(c: Int) {imm}:
                     for j in range(c * 4096, min(cnt, c * 4096 + 4096)):
@@ -1395,22 +1396,22 @@ def _xert_attach(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntracked
         n_procs += n_sub
         if len(ms) == 0 and n_procs == 0:
             proc_bounds.unsafe_free()
-            blas.append(Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling()); sizes.append(0)
+            blas.append(Ptr[UInt8].unsafe_dangling()); sizes.append(0)
             continue
-        var verts = unsafe_alloc[Pointer[Float32, MutUntrackedOrigin]](max(len(ms), 1))
-        var tris = unsafe_alloc[Pointer[UInt32, MutUntrackedOrigin]](max(len(ms), 1))
+        var verts = unsafe_alloc[Ptr[Float32]](max(len(ms), 1))
+        var tris = unsafe_alloc[Ptr[UInt32]](max(len(ms), 1))
         var n_verts = unsafe_alloc[Int64](max(len(ms), 1))
         var n_tris = unsafe_alloc[Int64](max(len(ms), 1))
         var cut = b >= n_base and pieces.mesh[b - n_base] >= 0
         for g in range(len(ms)):
             if b >= n_base and not _xert_in_piece(pieces, b - n_base, ms[g]):   # another piece's: an empty geometry keeps the ids
-                verts[unsafe_offset=g] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
-                tris[unsafe_offset=g] = Pointer[UInt32, MutUntrackedOrigin].unsafe_dangling()
+                verts[unsafe_offset=g] = Ptr[Float32].unsafe_dangling()
+                tris[unsafe_offset=g] = Ptr[UInt32].unsafe_dangling()
                 n_verts[unsafe_offset=g] = 0; n_tris[unsafe_offset=g] = 0
                 continue
-            var mesh = psc[unsafe_offset=0].meshes[unsafe_offset=ms[g]]
-            var nv = Int(psc[unsafe_offset=0].mesh_n_verts[unsafe_offset=ms[g]])
-            var n = Int(psc[unsafe_offset=0].mesh_n_tris[unsafe_offset=ms[g]])
+            var mesh = psc[].meshes[unsafe_offset=ms[g]]
+            var nv = Int(psc[].mesh_n_verts[unsafe_offset=ms[g]])
+            var n = Int(psc[].mesh_n_tris[unsafe_offset=ms[g]])
             var t0 = pieces.lo[b - n_base] if cut else 0
             if cut:
                 n = pieces.hi[b - n_base] - t0
@@ -1426,7 +1427,7 @@ def _xert_attach(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntracked
                 t[unsafe_offset=k] = UInt32(mesh_vi(mesh, 3 * t0 + k))
             if _is_real_ptr(mesh.disp):   # a displaced triangle is a point here: its procedural box answers for it
                 for k in range(n):
-                    if mesh.disp[unsafe_offset=0].tris[unsafe_offset=t0 + k].ok():
+                    if mesh.disp[].tris[unsafe_offset=t0 + k].ok():
                         t[unsafe_offset=3 * k + 1] = t[unsafe_offset=3 * k]; t[unsafe_offset=3 * k + 2] = t[unsafe_offset=3 * k]
             elif _is_real_ptr(mesh.patches) or _is_real_ptr(mesh.subdiv):   # so is a patch's stand-in triangle, and a subdivision cage
                 for k in range(n):
@@ -1439,7 +1440,7 @@ def _xert_attach(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntracked
             n_verts[unsafe_offset=g] = Int64(nv + 4 * nfl); n_tris[unsafe_offset=g] = Int64(n + 2 * nfl)
         var size = Int64(0)
         var r = xert_build_blas_geoms(Int32(len(ms)), verts, n_verts, tris, n_tris, Int64(n_procs), proc_bounds,
-                                      Pointer(to=size).unsafe_origin_cast[MutUntrackedOrigin](), bounds.unsafe_offset(6 * b))
+                                      untracked(Pointer(to=size)), bounds.unsafe_offset(6 * b))
         for g in range(len(ms)):
             if b < n_base or _xert_in_piece(pieces, b - n_base, ms[g]):
                 verts[unsafe_offset=g].unsafe_free(); tris[unsafe_offset=g].unsafe_free()
@@ -1478,7 +1479,7 @@ def _xert_attach(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntracked
                 ctx.enqueue_copy(blas_buf.create_sub_buffer[DType.uint8](base - Int(blas_buf.unsafe_ptr()) + offsets[b], sizes[b]), blas[b])
                 addr[unsafe_offset=b] = UInt64(base + offsets[b])
             else:
-                unsafe_memcpy(dest=Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=host_base + offsets[b]), src=blas[b], count=sizes[b])
+                unsafe_memcpy(dest=Ptr[UInt8](unsafe_from_address=host_base + offsets[b]), src=blas[b], count=sizes[b])
                 addr[unsafe_offset=b] = UInt64(host_base + offsets[b])
     ctx.synchronize()
     for b in range(n_blas):
@@ -1488,7 +1489,7 @@ def _xert_attach(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntracked
     var xf = unsafe_alloc[Float32](12 * max(n_inst, 1))
     var blas_of = unsafe_alloc[Int32](max(n_inst, 1))
     for k in range(ni):
-        var ins = psc[unsafe_offset=0].instances[unsafe_offset=k]
+        var ins = psc[].instances[unsafe_offset=k]
         var a00 = Float64(ins.c0x); var a01 = Float64(ins.c1x); var a02 = Float64(ins.c2x)
         var a10 = Float64(ins.c0y); var a11 = Float64(ins.c1y); var a12 = Float64(ins.c2y)
         var a20 = Float64(ins.c0z); var a21 = Float64(ins.c1z); var a22 = Float64(ins.c2z)
@@ -1513,7 +1514,7 @@ def _xert_attach(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntracked
         for q in range(12):
             xf[unsafe_offset=12 * u + q] = xf[unsafe_offset=12 * Int(pieces.entry_rec[j]) + q]
         blas_of[unsafe_offset=u] = Int32(p) if sizes[p] > 0 else Int32(-1)
-    var mv = psc[unsafe_offset=0].motion_table()
+    var mv = psc[].motion_table()
     for j in range(Int(mv.n_moving)):   # moving instances are traced in software after the hardware (hw_motion_pass)
         blas_of[unsafe_offset=Int(mv.moving[unsafe_offset=j])] = Int32(-1)
     for j in range(len(pieces.entry_rec)):
@@ -1521,7 +1522,7 @@ def _xert_attach(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntracked
         if rec < ni and mv.count > Int32(0) and mv.index[unsafe_offset=rec] >= Int32(0):
             blas_of[unsafe_offset=ni + n_ord + j] = Int32(-1)
     var tlas_size = Int64(0)
-    var tlas = xert_build_tlas(Int64(n_inst), xf, blas_of, addr, bounds, Pointer(to=tlas_size).unsafe_origin_cast[MutUntrackedOrigin]())
+    var tlas = xert_build_tlas(Int64(n_inst), xf, blas_of, addr, bounds, untracked(Pointer(to=tlas_size)))
     xf.unsafe_free(); addr.unsafe_free(); bounds.unsafe_free()
     sd_starts.append(Int32(len(sd_blocks)))
     if sd_total > 0:
@@ -1596,15 +1597,15 @@ def _xert_attach(ctx: DeviceContext, psc: Pointer[ParsedScene_Mojo, MutUntracked
     return (UInt64(tbase), Int64(ni) if n_ord > 0 else Int64(-1), ord_addr)
 
 
-def _has_displacement(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]) -> Bool:
-    for mi in range(Int(psc[unsafe_offset=0].mesh_count)):
-        if _is_real_ptr(psc[unsafe_offset=0].meshes[unsafe_offset=mi].disp) or _is_real_ptr(psc[unsafe_offset=0].meshes[unsafe_offset=mi].patches) \
-                or _is_real_ptr(psc[unsafe_offset=0].meshes[unsafe_offset=mi].subdiv):
+def _has_displacement(psc: Ptr[ParsedScene_Mojo]) -> Bool:
+    for mi in range(Int(psc[].mesh_count)):
+        if _is_real_ptr(psc[].meshes[unsafe_offset=mi].disp) or _is_real_ptr(psc[].meshes[unsafe_offset=mi].patches) \
+                or _is_real_ptr(psc[].meshes[unsafe_offset=mi].subdiv):
             return True
     return False
 
 
-def _rt_wavefront_setup(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], max_rays: Int) raises -> _RtBufs:
+def _rt_wavefront_setup(handle: Ptr[GpuSceneHandle], psc: Ptr[ParsedScene_Mojo], max_rays: Int) raises -> _RtBufs:
     var b = _RtBufs()
     var xe = xert_alignment() > 0
     if not xe and _has_displacement(psc):   # only the Intel structures hold displaced triangles (as procedural boxes)
@@ -1634,17 +1635,17 @@ def _rt_wavefront_setup(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], psc
         rtcore_set_active(rt_hw)
     if not (xe and xert_proc_table(1) != UInt64(0)):     # Intel traces the curves in its structures
         _rt_curve_clusters(handle, psc)
-    var light_kinds = Int(psc[unsafe_offset=0].area_light_count > Int32(0)) + Int(psc[unsafe_offset=0].infinite_count > Int32(0)) + Int(psc[unsafe_offset=0].distant_count > Int32(0)) + Int(psc[unsafe_offset=0].point_count > Int32(0))
-    var rt_pruned = env_on["GONZALES_RT_PRUNE"]() and psc[unsafe_offset=0].instance_count > Int32(0)
+    var light_kinds = Int(psc[].area_light_count > Int32(0)) + Int(psc[].infinite_count > Int32(0)) + Int(psc[].distant_count > Int32(0)) + Int(psc[].point_count > Int32(0))
+    var rt_pruned = env_on["GONZALES_RT_PRUNE"]() and psc[].instance_count > Int32(0)
     var usable_slots = 2 if (light_kinds >= 2 or rt_pruned) else 1
     var shadow = Int32(0) if env_on["GONZALES_RTCORE_NOSHADOW"]() else Int32(usable_slots)
     var alpha = Int32(1) if _scene_has_alpha(psc) else Int32(0)
     if xe:
-        xert_set_scene(xe_scene[0], xe_scene[1], xe_scene[2], Int64(psc[unsafe_offset=0].mesh_count), shadow, alpha)
+        xert_set_scene(xe_scene[0], xe_scene[1], xe_scene[2], Int64(psc[].mesh_count), shadow, alpha)
     else:
         rtcore_set_shadow(shadow)
         rtcore_set_alpha(alpha)
-    var n_meshes = Int(psc[unsafe_offset=0].mesh_count)
+    var n_meshes = Int(psc[].mesh_count)
     b.rays = dev_buf[DType.float32](handle[].ctx, max_rays * 8)
     b.results = dev_buf[DType.float32](handle[].ctx, max_rays * 8)
     var light_info = _build_mesh_light_info(psc)
@@ -1656,14 +1657,14 @@ def _rt_wavefront_setup(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], psc
     b.mesh_material_idx = mmi_buf^
     b.mesh_al_idx = mai_buf^
     light_info[0].unsafe_free(); light_info[1].unsafe_free()
-    var n_inst = Int(psc[unsafe_offset=0].instance_count)
+    var n_inst = Int(psc[].instance_count)
     if n_inst > 0:
         var ibm_buf = dev_buf(handle[].ctx, n_inst * size_of[Int32]())
         with ibm_buf.map_to_host() as h3:
             var dst3 = h3.unsafe_ptr().unsafe_bitcast[Int32]()
             for k in range(n_inst):
-                var tk = Int(psc[unsafe_offset=0].instances[unsafe_offset=k].blasIdx)
-                dst3[unsafe_offset=k] = psc[unsafe_offset=0].template_mesh_start[unsafe_offset=tk] if tk < Int(psc[unsafe_offset=0].blas_count) else Int32(0)
+                var tk = Int(psc[].instances[unsafe_offset=k].blasIdx)
+                dst3[unsafe_offset=k] = psc[].template_mesh_start[unsafe_offset=tk] if tk < Int(psc[].blas_count) else Int32(0)
         b.instance_base_mesh = ibm_buf^
     b.n_meshes = n_meshes
     b.on = True
@@ -1673,7 +1674,7 @@ def _rt_wavefront_setup(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], psc
 
 # --bake: parse the scene (writing GONZALES_SCENE_CACHE) and build the RT structures (writing GONZALES_RT_CACHE or the
 # scene cache's .rt) on every core, without a GPU or a window, so that a later start only reads files.
-def bake_scene(path: Pointer[UInt8, MutUntrackedOrigin], verbose: Bool):
+def bake_scene(path: Ptr[UInt8], verbose: Bool):
     if not env_on["GONZALES_SCENE_CACHE"]():
         print("--bake: set GONZALES_SCENE_CACHE=<file> to say where the caches go")
         return
@@ -1691,7 +1692,7 @@ def bake_scene(path: Pointer[UInt8, MutUntrackedOrigin], verbose: Bool):
 
 
 def debug_trace_pixel(
-    path: Pointer[UInt8, MutUntrackedOrigin],
+    path: Ptr[UInt8],
     pixel: Point2i,
     override_w: Int32 = Int32(0), override_h: Int32 = Int32(0),
 ):
@@ -1713,14 +1714,14 @@ def debug_trace_pixel(
     # meant for a downscaled render (e.g. "the pixel at 200,68 in a
     # --width 400 image") actually probed a completely different point in
     # the full-resolution frame, with no warning.
-    psc[unsafe_offset=0].override_resolution(override_w, override_h)
-    if not psc[unsafe_offset=0].resolution().contains(pixel):
-        print("--pixel", pixel.x, pixel.y, "is outside the", psc[unsafe_offset=0].resolution().width, "x", psc[unsafe_offset=0].resolution().height,
+    psc[].override_resolution(override_w, override_h)
+    if not psc[].resolution().contains(pixel):
+        print("--pixel", pixel.x, pixel.y, "is outside the", psc[].resolution().width, "x", psc[].resolution().height,
               "frame being traced -- pass --width/--height/--resolution to match your render")
         return
 
     # Centre ray (no jitter).
-    var primary = psc[unsafe_offset=0].camera().ray(pixel.center())
+    var primary = psc[].camera().ray(pixel.center())
     var org1 = primary.origin
     var dir1 = primary.direction
     # Decomposed to scalars for the bounce loop below, which pre-dates
@@ -1741,15 +1742,15 @@ def debug_trace_pixel(
     var previous_ior = Float32(1.0)  # mirrors PathState.previous_dielectric_ior
     for bounce in range(20):
         var ray = Ray(Point3f(ox, oy, oz), Vec3f(dx, dy, dz))
-        inter[unsafe_offset=0].hit = Int8(0)
-        traverse_bvh2_core(psc[unsafe_offset=0].bvh_nodes, psc[unsafe_offset=0].prim_ids, psc[unsafe_offset=0].meshes, psc[unsafe_offset=0].curves, ray, Float32(1.0e38), inter,
-                            psc[unsafe_offset=0].blas_nodes_arr, psc[unsafe_offset=0].blas_primids_arr, psc[unsafe_offset=0].instances, motion=MotionTable.none())
-        if psc[unsafe_offset=0].sphere_count > 0:
-            test_spheres(psc[unsafe_offset=0].spheres, Int(psc[unsafe_offset=0].sphere_count), ray, inter, motion=MotionTable.none())
-        if inter[unsafe_offset=0].hit == Int8(0):
+        inter[].hit = Int8(0)
+        traverse_bvh2_core(psc[].bvh_nodes, psc[].prim_ids, psc[].meshes, psc[].curves, ray, Float32(1.0e38), inter,
+                            psc[].blas_nodes_arr, psc[].blas_primids_arr, psc[].instances, motion=MotionTable.none())
+        if psc[].sphere_count > 0:
+            test_spheres(psc[].spheres, Int(psc[].sphere_count), ray, inter, motion=MotionTable.none())
+        if inter[].hit == Int8(0):
             # envmap miss
-            if psc[unsafe_offset=0].infinite_count > 0:
-                var il = psc[unsafe_offset=0].infinite_lights[unsafe_offset=0]
+            if psc[].infinite_count > 0:
+                var il = psc[].infinite_lights[]
                 var ldir = Mat4.load(il.world_to_light) * Vec3f(dx, dy, dz)
                 var uv = _equal_area_sphere_to_square(ldir.x, ldir.y, ldir.z)
                 var rgb_str = String("(no pixels)")
@@ -1775,19 +1776,19 @@ def debug_trace_pixel(
         # already does -- see gpu.mojo's medium-interface kernel,
         # rendering.mojo's CPU medium loop, and bdpt_*.mojo's
         # _visible_transmittance, which had this exact bug.
-        var mat = psc[unsafe_offset=0].materials[unsafe_offset=Int(inter[unsafe_offset=0].primId.materialIndex)]
-        var hx = ox + dx*inter[unsafe_offset=0].tHit; var hy = oy + dy*inter[unsafe_offset=0].tHit; var hz = oz + dz*inter[unsafe_offset=0].tHit
+        var mat = psc[].materials[unsafe_offset=Int(inter[].primId.materialIndex)]
+        var hx = ox + dx*inter[].tHit; var hy = oy + dy*inter[].tHit; var hz = oz + dz*inter[].tHit
         # Geometry via the SAME resolver the renderer uses (spheres,
         # instance transforms and all) -- this used to re-derive the
         # triangle normal inline, which is how it went stale twice.
-        var mesh_idx = inter[unsafe_offset=0].primId.triangle()[0]
-        var gn_v = _geom_normal(inter[unsafe_offset=0], psc[unsafe_offset=0].meshes, psc[unsafe_offset=0].instances, psc[unsafe_offset=0].spheres,
+        var mesh_idx = inter[].primId.triangle()[0]
+        var gn_v = _geom_normal(inter[], psc[].meshes, psc[].instances, psc[].spheres,
                                Vec3f(hx, hy, hz), motion=MotionTable.none())
         var gnx = gn_v.x; var gny = gn_v.y; var gnz = gn_v.z
         if mesh_idx >= 0:
-            print("  bounce", bounce, "HIT mesh", mesh_idx, "matType", mat.type, "t", inter[unsafe_offset=0].tHit, "p", hx, hy, hz, "gN", gnx, gny, gnz)
+            print("  bounce", bounce, "HIT mesh", mesh_idx, "matType", mat.type, "t", inter[].tHit, "p", hx, hy, hz, "gN", gnx, gny, gnz)
         else:
-            print("  bounce", bounce, "HIT sphere", Int(inter[unsafe_offset=0].primId.id1), "matType", mat.type, "t", inter[unsafe_offset=0].tHit, "p", hx, hy, hz, "gN", gnx, gny, gnz)
+            print("  bounce", bounce, "HIT sphere", Int(inter[].primId.id1), "matType", mat.type, "t", inter[].tHit, "p", hx, hy, hz, "gN", gnx, gny, gnz)
 
         if mat.type == MatKind.dielectric:
             # Dielectric — mirror shade_dielectric's decision (no RNG: report Fresnel, follow transmit)
@@ -1810,13 +1811,13 @@ def debug_trace_pixel(
             var rfl = _dbg_vlen(rfx, rfy, rfz)
             if rfl > Float32(0.0): rfx /= rfl; rfy /= rfl; rfz /= rfl
             var rray = Ray(Point3f(hx+nx*Float32(0.001), hy+ny*Float32(0.001), hz+nz*Float32(0.001)), Vec3f(rfx, rfy, rfz))
-            var rint = unsafe_alloc[Intersection](1); rint[unsafe_offset=0].hit = Int8(0)
-            traverse_bvh2_core(psc[unsafe_offset=0].bvh_nodes, psc[unsafe_offset=0].prim_ids, psc[unsafe_offset=0].meshes, psc[unsafe_offset=0].curves, rray, Float32(1.0e38), rint,
-                                psc[unsafe_offset=0].blas_nodes_arr, psc[unsafe_offset=0].blas_primids_arr, psc[unsafe_offset=0].instances, motion=MotionTable.none())
-            if rint[unsafe_offset=0].hit == Int8(0) and psc[unsafe_offset=0].infinite_count > 0:
-                var il2 = psc[unsafe_offset=0].infinite_lights[unsafe_offset=0]
+            var rint = unsafe_alloc[Intersection](1); rint[].hit = Int8(0)
+            traverse_bvh2_core(psc[].bvh_nodes, psc[].prim_ids, psc[].meshes, psc[].curves, rray, Float32(1.0e38), rint,
+                                psc[].blas_nodes_arr, psc[].blas_primids_arr, psc[].instances, motion=MotionTable.none())
+            if rint[].hit == Int8(0) and psc[].infinite_count > 0:
+                var il2 = psc[].infinite_lights[]
                 var w2 = il2.world_to_light
-                var l2x = w2[unsafe_offset=0]*rfx + w2[unsafe_offset=4]*rfy + w2[unsafe_offset=8]*rfz
+                var l2x = w2[]*rfx + w2[unsafe_offset=4]*rfy + w2[unsafe_offset=8]*rfz
                 var l2y = w2[unsafe_offset=1]*rfx + w2[unsafe_offset=5]*rfy + w2[unsafe_offset=9]*rfz
                 var l2z = w2[unsafe_offset=2]*rfx + w2[unsafe_offset=6]*rfy + w2[unsafe_offset=10]*rfz
                 var uv2 = _equal_area_sphere_to_square(l2x, l2y, l2z)
@@ -1828,7 +1829,7 @@ def debug_trace_pixel(
                     rs = String(il2.pixels_ptr[unsafe_offset=(ay*iw2+ax)*3+0]) + " " + String(il2.pixels_ptr[unsafe_offset=(ay*iw2+ax)*3+1]) + " " + String(il2.pixels_ptr[unsafe_offset=(ay*iw2+ax)*3+2])
                 print("        REFLECT dir", rfx, rfy, rfz, "-> envmap uv", uv2[0], uv2[1], "rgb", rs)
             else:
-                print("        REFLECT dir", rfx, rfy, rfz, "-> hits mesh (occluded), matType", psc[unsafe_offset=0].materials[unsafe_offset=Int(rint[unsafe_offset=0].primId.materialIndex)].type if rint[unsafe_offset=0].hit != Int8(0) else MatKind.none)
+                print("        REFLECT dir", rfx, rfy, rfz, "-> hits mesh (occluded), matType", psc[].materials[unsafe_offset=Int(rint[].primId.materialIndex)].type if rint[].hit != Int8(0) else MatKind.none)
             rint.unsafe_free()
             # Follow transmit branch (what pbrt did) if possible, else reflect
             if tir:
@@ -1862,15 +1863,15 @@ def debug_trace_pixel(
             var rfl5 = _dbg_vlen(rfx5, rfy5, rfz5)
             if rfl5 > Float32(0.0): rfx5 /= rfl5; rfy5 /= rfl5; rfz5 /= rfl5
             var rray5 = Ray(Point3f(hx+nx5*Float32(0.001), hy+ny5*Float32(0.001), hz+nz5*Float32(0.001)), Vec3f(rfx5, rfy5, rfz5))
-            var rint5 = unsafe_alloc[Intersection](1); rint5[unsafe_offset=0].hit = Int8(0)
-            traverse_bvh2_core(psc[unsafe_offset=0].bvh_nodes, psc[unsafe_offset=0].prim_ids, psc[unsafe_offset=0].meshes, psc[unsafe_offset=0].curves, rray5, Float32(1.0e38), rint5,
-                                psc[unsafe_offset=0].blas_nodes_arr, psc[unsafe_offset=0].blas_primids_arr, psc[unsafe_offset=0].instances, motion=MotionTable.none())
-            if rint5[unsafe_offset=0].hit == Int8(0):
+            var rint5 = unsafe_alloc[Intersection](1); rint5[].hit = Int8(0)
+            traverse_bvh2_core(psc[].bvh_nodes, psc[].prim_ids, psc[].meshes, psc[].curves, rray5, Float32(1.0e38), rint5,
+                                psc[].blas_nodes_arr, psc[].blas_primids_arr, psc[].instances, motion=MotionTable.none())
+            if rint5[].hit == Int8(0):
                 print("        COAT REFLECT dir", rfx5, rfy5, rfz5, "-> MISS (no envmap in this scene)")
             else:
-                var ptype5 = Int(rint5[unsafe_offset=0].primId.type)
-                var pmatidx5 = Int(rint5[unsafe_offset=0].primId.materialIndex)
-                print("        COAT REFLECT dir", rfx5, rfy5, rfz5, "-> hit primType", ptype5, "matType", psc[unsafe_offset=0].materials[unsafe_offset=pmatidx5].type, "matIdx", pmatidx5, "t", rint5[unsafe_offset=0].tHit)
+                var ptype5 = Int(rint5[].primId.type)
+                var pmatidx5 = Int(rint5[].primId.materialIndex)
+                print("        COAT REFLECT dir", rfx5, rfy5, rfz5, "-> hit primType", ptype5, "matType", psc[].materials[unsafe_offset=pmatidx5].type, "matIdx", pmatidx5, "t", rint5[].tHit)
             rint5.unsafe_free()
             ox = hx+nx5*Float32(0.0001); oy = hy+ny5*Float32(0.0001); oz = hz+nz5*Float32(0.0001)
             dx = rfx5; dy = rfy5; dz = rfz5
@@ -1888,15 +1889,15 @@ def debug_trace_pixel(
             var rfl3 = _dbg_vlen(rfx3, rfy3, rfz3)
             if rfl3 > Float32(0.0): rfx3 /= rfl3; rfy3 /= rfl3; rfz3 /= rfl3
             var rray3 = Ray(Point3f(hx+nx3*Float32(0.001), hy+ny3*Float32(0.001), hz+nz3*Float32(0.001)), Vec3f(rfx3, rfy3, rfz3))
-            var rint3 = unsafe_alloc[Intersection](1); rint3[unsafe_offset=0].hit = Int8(0)
-            traverse_bvh2_core(psc[unsafe_offset=0].bvh_nodes, psc[unsafe_offset=0].prim_ids, psc[unsafe_offset=0].meshes, psc[unsafe_offset=0].curves, rray3, Float32(1.0e38), rint3,
-                                psc[unsafe_offset=0].blas_nodes_arr, psc[unsafe_offset=0].blas_primids_arr, psc[unsafe_offset=0].instances, motion=MotionTable.none())
-            if rint3[unsafe_offset=0].hit == Int8(0):
+            var rint3 = unsafe_alloc[Intersection](1); rint3[].hit = Int8(0)
+            traverse_bvh2_core(psc[].bvh_nodes, psc[].prim_ids, psc[].meshes, psc[].curves, rray3, Float32(1.0e38), rint3,
+                                psc[].blas_nodes_arr, psc[].blas_primids_arr, psc[].instances, motion=MotionTable.none())
+            if rint3[].hit == Int8(0):
                 print("        REFLECT dir", rfx3, rfy3, rfz3, "-> MISS (no envmap in this scene)")
             else:
-                var ptype3 = Int(rint3[unsafe_offset=0].primId.type)
-                var pmatidx3 = Int(rint3[unsafe_offset=0].primId.materialIndex)
-                print("        REFLECT dir", rfx3, rfy3, rfz3, "-> hit primType", ptype3, "matType", psc[unsafe_offset=0].materials[unsafe_offset=pmatidx3].type, "matIdx", pmatidx3, "t", rint3[unsafe_offset=0].tHit)
+                var ptype3 = Int(rint3[].primId.type)
+                var pmatidx3 = Int(rint3[].primId.materialIndex)
+                print("        REFLECT dir", rfx3, rfy3, rfz3, "-> hit primType", ptype3, "matType", psc[].materials[unsafe_offset=pmatidx3].type, "matIdx", pmatidx3, "t", rint3[].tHit)
             rint3.unsafe_free()
             ox = hx+nx3*Float32(0.0001); oy = hy+ny3*Float32(0.0001); oz = hz+nz3*Float32(0.0001)
             dx = rfx3; dy = rfy3; dz = rfz3
@@ -1907,21 +1908,21 @@ def debug_trace_pixel(
             var ox1 = hx + gnx*Float32(0.0001)
             var oy1 = hy + gny*Float32(0.0001)
             var oz1 = hz + gnz*Float32(0.0001)
-            for dli in range(Int(psc[unsafe_offset=0].distant_count)):
-                var dl = psc[unsafe_offset=0].distant_lights[unsafe_offset=dli]
+            for dli in range(Int(psc[].distant_count)):
+                var dl = psc[].distant_lights[unsafe_offset=dli]
                 var ldx = -dl.direction.x; var ldy = -dl.direction.y; var ldz = -dl.direction.z
                 var cos_s = gnx*ldx + gny*ldy + gnz*ldz
                 var sray = Ray(Point3f(ox1, oy1, oz1), Vec3f(ldx, ldy, ldz))
-                var occluded = any_hit_bvh2_core(psc[unsafe_offset=0].bvh_nodes, psc[unsafe_offset=0].prim_ids, psc[unsafe_offset=0].meshes, psc[unsafe_offset=0].curves, sray, Float32(2000.0),
-                                                  psc[unsafe_offset=0].blas_nodes_arr, psc[unsafe_offset=0].blas_primids_arr, psc[unsafe_offset=0].instances,
-                                                  psc[unsafe_offset=0].spheres, Int(psc[unsafe_offset=0].sphere_count), motion=MotionTable.none())
+                var occluded = any_hit_bvh2_core(psc[].bvh_nodes, psc[].prim_ids, psc[].meshes, psc[].curves, sray, Float32(2000.0),
+                                                  psc[].blas_nodes_arr, psc[].blas_primids_arr, psc[].instances,
+                                                  psc[].spheres, Int(psc[].sphere_count), motion=MotionTable.none())
                 print("        DISTANT", dli, "dir", ldx, ldy, ldz, "cos_s", cos_s, "occluded", Int(occluded))
-            for ali in range(Int(psc[unsafe_offset=0].area_light_count)):
-                var al = psc[unsafe_offset=0].area_lights[unsafe_offset=ali]
-                var almesh = psc[unsafe_offset=0].meshes[unsafe_offset=Int(al.meshIdx)]
+            for ali in range(Int(psc[].area_light_count)):
+                var al = psc[].area_lights[unsafe_offset=ali]
+                var almesh = psc[].meshes[unsafe_offset=Int(al.meshIdx)]
                 # Centroid of the light's first triangle — coarse but enough to
                 # tell whether shadow rays toward this light are ever blocked.
-                var lv0 = Int(almesh.vertexIndices[unsafe_offset=0]); var lv1 = Int(almesh.vertexIndices[unsafe_offset=1]); var lv2 = Int(almesh.vertexIndices[unsafe_offset=2])
+                var lv0 = Int(almesh.vertexIndices[]); var lv1 = Int(almesh.vertexIndices[unsafe_offset=1]); var lv2 = Int(almesh.vertexIndices[unsafe_offset=2])
                 var lcx = (almesh.points[unsafe_offset=lv0*4]   + almesh.points[unsafe_offset=lv1*4]   + almesh.points[unsafe_offset=lv2*4])   / Float32(3.0)
                 var lcy = (almesh.points[unsafe_offset=lv0*4+1] + almesh.points[unsafe_offset=lv1*4+1] + almesh.points[unsafe_offset=lv2*4+1]) / Float32(3.0)
                 var lcz = (almesh.points[unsafe_offset=lv0*4+2] + almesh.points[unsafe_offset=lv1*4+2] + almesh.points[unsafe_offset=lv2*4+2]) / Float32(3.0)
@@ -1931,9 +1932,9 @@ def debug_trace_pixel(
                     tlx /= tdist; tly /= tdist; tlz /= tdist
                 var cos_sa = gnx*tlx + gny*tly + gnz*tlz
                 var sray2 = Ray(Point3f(ox1, oy1, oz1), Vec3f(tlx, tly, tlz))
-                var occluded2 = any_hit_bvh2_core(psc[unsafe_offset=0].bvh_nodes, psc[unsafe_offset=0].prim_ids, psc[unsafe_offset=0].meshes, psc[unsafe_offset=0].curves, sray2, tdist * Float32(0.999),
-                                                   psc[unsafe_offset=0].blas_nodes_arr, psc[unsafe_offset=0].blas_primids_arr, psc[unsafe_offset=0].instances,
-                                                   psc[unsafe_offset=0].spheres, Int(psc[unsafe_offset=0].sphere_count), motion=MotionTable.none())
+                var occluded2 = any_hit_bvh2_core(psc[].bvh_nodes, psc[].prim_ids, psc[].meshes, psc[].curves, sray2, tdist * Float32(0.999),
+                                                   psc[].blas_nodes_arr, psc[].blas_primids_arr, psc[].instances,
+                                                   psc[].spheres, Int(psc[].sphere_count), motion=MotionTable.none())
                 print("        AREA", ali, "centroid", lcx, lcy, lcz, "dist", tdist, "cos_s", cos_sa, "occluded", Int(occluded2))
             print("        STOP (diffuse probe only, not following further)")
             break
@@ -1945,7 +1946,7 @@ def debug_trace_pixel(
 
 
 def debug_render_vulkanrt(
-    path: Pointer[UInt8, MutUntrackedOrigin],
+    path: Ptr[UInt8],
     verbose: Bool = False,
 ):
     """Task #162 step 4: build a real Vulkan RT scene from the parsed
@@ -1973,15 +1974,15 @@ def debug_render_vulkanrt(
     if not _is_real_ptr[ParsedScene_Mojo](psc):
         print("parse failed"); return
 
-    var res = psc[unsafe_offset=0].resolution()
+    var res = psc[].resolution()
     var w = res.width
     var h = res.height
-    var n_meshes = Int(psc[unsafe_offset=0].mesh_count)
+    var n_meshes = Int(psc[].mesh_count)
     if n_meshes == 0:
         print("Scene has no triangle meshes -- nothing for Vulkan RT to trace.")
         mojo_parsed_free(psc)
         return
-    if psc[unsafe_offset=0].instance_count > Int32(0):
+    if psc[].instance_count > Int32(0):
         print("WARNING: scene uses ObjectInstance -- the Vulkan RT scene will be missing instanced geometry placements (see project_vulkan_rt_backend memory)")
 
     # Build the Vulkan RT scene directly from the parsed meshes -- points/
@@ -1991,9 +1992,9 @@ def debug_render_vulkanrt(
     var point_counts = unsafe_alloc[Int64](n_meshes)
     var vidx_counts = unsafe_alloc[Int64](n_meshes)
     for i in range(n_meshes):
-        vmeshes[unsafe_offset=i] = psc[unsafe_offset=0].meshes[unsafe_offset=i]
-        point_counts[unsafe_offset=i] = Int64(psc[unsafe_offset=0].mesh_n_verts[unsafe_offset=i])
-        vidx_counts[unsafe_offset=i] = Int64(psc[unsafe_offset=0].mesh_n_tris[unsafe_offset=i]) * 3
+        vmeshes[unsafe_offset=i] = psc[].meshes[unsafe_offset=i]
+        point_counts[unsafe_offset=i] = Int64(psc[].mesh_n_verts[unsafe_offset=i])
+        vidx_counts[unsafe_offset=i] = Int64(psc[].mesh_n_tris[unsafe_offset=i]) * 3
 
     var scene = vulkanrt_build_scene(vmeshes, Int64(n_meshes), point_counts, vidx_counts)
     if Int(scene) == 0:
@@ -2006,7 +2007,7 @@ def debug_render_vulkanrt(
     # into vulkanrt_trace_rays's flat 8-floats-per-ray layout.
     var n_pix = res.pixel_count()
     var rays = unsafe_alloc[Float32](n_pix * 8)
-    var camera = psc[unsafe_offset=0].camera()
+    var camera = psc[].camera()
     for py in range(h):
         for px in range(w):
             var p = Point2i(px, py)
@@ -2052,17 +2053,17 @@ def debug_render_vulkanrt(
             var idx = pi * 8
             var ray = Ray(Point3f(rays[unsafe_offset=idx+0], rays[unsafe_offset=idx+1], rays[unsafe_offset=idx+2]),
                              Vec3f(rays[unsafe_offset=idx+4], rays[unsafe_offset=idx+5], rays[unsafe_offset=idx+6]))
-            inter[unsafe_offset=0].hit = Int8(0)
-            traverse_bvh2_core(psc[unsafe_offset=0].bvh_nodes, psc[unsafe_offset=0].prim_ids, psc[unsafe_offset=0].meshes, psc[unsafe_offset=0].curves, ray, Float32(1.0e8), inter,
-                                psc[unsafe_offset=0].blas_nodes_arr, psc[unsafe_offset=0].blas_primids_arr, psc[unsafe_offset=0].instances, motion=MotionTable.none())
-            var cpu_hit = inter[unsafe_offset=0].hit != Int8(0)
+            inter[].hit = Int8(0)
+            traverse_bvh2_core(psc[].bvh_nodes, psc[].prim_ids, psc[].meshes, psc[].curves, ray, Float32(1.0e8), inter,
+                                psc[].blas_nodes_arr, psc[].blas_primids_arr, psc[].instances, motion=MotionTable.none())
+            var cpu_hit = inter[].hit != Int8(0)
             var gpu_hit = out_hit[unsafe_offset=pi] == UInt8(1)
             if cpu_hit: cpu_hits += 1
             if gpu_hit: gpu_hits += 1
             if cpu_hit == gpu_hit: agree += 1
             if cpu_hit and gpu_hit:
                 both_hit += 1
-                var derr = abs(inter[unsafe_offset=0].tHit - out_t[unsafe_offset=pi])
+                var derr = abs(inter[].tHit - out_t[unsafe_offset=pi])
                 depth_err_sum += Float64(derr)
                 if derr > depth_err_max: depth_err_max = derr
 
@@ -2071,7 +2072,7 @@ def debug_render_vulkanrt(
                 var mi = Int(out_mesh[unsafe_offset=pi])
                 var ti = Int(out_tri[unsafe_offset=pi]) * 3
                 if mi >= 0 and mi < n_meshes:
-                    var mesh = psc[unsafe_offset=0].meshes[unsafe_offset=mi]
+                    var mesh = psc[].meshes[unsafe_offset=mi]
                     var v0 = Int(mesh.vertexIndices[unsafe_offset=ti]); var v1 = Int(mesh.vertexIndices[unsafe_offset=ti+1]); var v2 = Int(mesh.vertexIndices[unsafe_offset=ti+2])
                     var p0x = mesh.points[unsafe_offset=v0*4]; var p0y = mesh.points[unsafe_offset=v0*4+1]; var p0z = mesh.points[unsafe_offset=v0*4+2]
                     var p1x = mesh.points[unsafe_offset=v1*4]; var p1y = mesh.points[unsafe_offset=v1*4+1]; var p1z = mesh.points[unsafe_offset=v1*4+2]
@@ -2113,17 +2114,17 @@ def debug_render_vulkanrt(
 # `shard`; the training schedule itself (iterations, merge, refine) is shared.
 
 struct CpuGuidedRenderer(GuidedRenderer):
-    var psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]
-    var sd: Pointer[SceneView, MutUntrackedOrigin]
-    var results: Pointer[TileResult, MutUntrackedOrigin]
-    var sobol_matrices: Pointer[UInt32, MutUntrackedOrigin]
+    var psc: Ptr[ParsedScene_Mojo]
+    var sd: Ptr[SceneView]
+    var results: Ptr[TileResult]
+    var sobol_matrices: Ptr[UInt32]
     var fw: Int32
     var fh: Int32
     var n_pixels: Int
 
     def __init__(
-        out self, psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], sd: Pointer[SceneView, MutUntrackedOrigin],
-        results: Pointer[TileResult, MutUntrackedOrigin], sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
+        out self, psc: Ptr[ParsedScene_Mojo], sd: Ptr[SceneView],
+        results: Ptr[TileResult], sobol_matrices: Ptr[UInt32],
         fw: Int32, fh: Int32, n_pixels: Int,
     ):
         self.psc = psc; self.sd = sd; self.results = results; self.sobol_matrices = sobol_matrices
@@ -2132,8 +2133,8 @@ struct CpuGuidedRenderer(GuidedRenderer):
     def render_iteration(mut self, read_tree: GuideGrid, shard: GuideGrid, begin: Int, end: Int) raises:
         # One shard for every tile thread: guide_record adds atomically.
         var shards = unsafe_alloc[GuideGrid](1)
-        shards[unsafe_offset=0] = shard
-        var sp = self.psc[unsafe_offset=0].tile_sampler_params(self.sobol_matrices, Int32(end - begin), Int32(begin))
+        shards[] = shard
+        var sp = self.psc[].tile_sampler_params(self.sobol_matrices, Int32(end - begin), Int32(begin))
         var sp_ptr = OwnedPointer[TileSamplerParams](sp)
         var zero = TileResult(
             estimate=RGB(Float32(0)), albedo=RGB(Float32(0)),
@@ -2141,11 +2142,11 @@ struct CpuGuidedRenderer(GuidedRenderer):
         var iter_buf = List[TileResult](capacity=self.n_pixels)
         for _ in range(self.n_pixels): iter_buf.append(zero)
         render_all_tiles(
-            self.psc[unsafe_offset=0].camera(),
+            self.psc[].camera(),
             Int32(0), Int32(0), self.fw, self.fh,
             Int32(32), Int32(32),
             sp_ptr.ptr(), self.sd, iter_buf.unsafe_ptr(),
-            self.psc[unsafe_offset=0].max_depth, False,
+            self.psc[].max_depth, False,
             read_tree, shards, 1)
         for i in range(self.n_pixels):
             var p = self.results[unsafe_offset=i]
@@ -2160,8 +2161,8 @@ comptime CPU_TILE_SIZE = Int32(8)
 
 
 struct GpuGuidedRenderer(GuidedRenderer):
-    var handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]
-    var psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]
+    var handle: Ptr[GpuSceneHandle]
+    var psc: Ptr[ParsedScene_Mojo]
     var n_pixels: Int
     var guided: Bool
     var progress: Progress
@@ -2180,13 +2181,13 @@ struct GpuGuidedRenderer(GuidedRenderer):
     var ptex_evict_at: Int      # sample count from which the pool may next evict
     var ptex_withhold: Bool     # withhold samples that miss a page (GONZALES_PTEX_WITHHOLD=0: take the coarser level)
     var ptex_warmup: Int        # withholding stops at this sample count (GONZALES_PTEX_WITHHOLD=warmup:N), -1 never
-    var ptex_scratch: Pointer[UInt8, MutUntrackedOrigin]   # a byte per path_buf slot
-    var ptex_si_of: Pointer[Int32, MutUntrackedOrigin]     # the sample each slot renders again
+    var ptex_scratch: Ptr[UInt8]   # a byte per path_buf slot
+    var ptex_si_of: Ptr[Int32]     # the sample each slot renders again
     var pend_px: List[Int32]
     var pend_si: List[Int32]
 
     def __init__(
-        out self, handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin],
+        out self, handle: Ptr[GpuSceneHandle], psc: Ptr[ParsedScene_Mojo],
         n_pixels: Int, spp: Int, guided: Bool, use_vk: Bool,
         interop_scene: VulkanInteropRtSceneHandle,
         var interop_rays_buf: Optional[DeviceBuffer[DType.float32]],
@@ -2205,8 +2206,8 @@ struct GpuGuidedRenderer(GuidedRenderer):
         self.n_meshes_vk = n_meshes_vk; self.instance_base_mesh_buf = instance_base_mesh_buf^
         self.ptex_on = False; self.ptex_seconds = 0.0; self.ptex_redone = 0; self.ptex_evict_at = 2 * WAVEFRONT_BATCH
         self.ptex_withhold = True; self.ptex_warmup = -1
-        self.ptex_scratch = Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling()
-        self.ptex_si_of = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
+        self.ptex_scratch = Ptr[UInt8].unsafe_dangling()
+        self.ptex_si_of = Ptr[Int32].unsafe_dangling()
         self.pend_px = List[Int32](); self.pend_si = List[Int32]()
 
     def start_ptex(mut self) raises:
@@ -2216,8 +2217,8 @@ struct GpuGuidedRenderer(GuidedRenderer):
             return
         self.ptex_on = True
         # One spare word: the withheld-sample scan reads the byte scratch 8 bytes at a time.
-        self.ptex_scratch = unsafe_alloc[UInt8](self.n_pixels * WAVEFRONT_BATCH + 8).unsafe_origin_cast[MutUntrackedOrigin]()
-        self.ptex_si_of = unsafe_alloc[Int32](self.n_pixels * WAVEFRONT_BATCH).unsafe_origin_cast[MutUntrackedOrigin]()
+        self.ptex_scratch = untracked(unsafe_alloc[UInt8](self.n_pixels * WAVEFRONT_BATCH + 8))
+        self.ptex_si_of = untracked(unsafe_alloc[Int32](self.n_pixels * WAVEFRONT_BATCH))
         # GONZALES_PTEX_WITHHOLD: 1 every miss (default for faces), 0 none (default for tiles); tiled: inflight, inflight2, camera, warmup:N.
         var mode = env_str["GONZALES_PTEX_WITHHOLD"]()
         if mode == "":   # tiles: a miss takes the coarser level (no visible difference on ALab, and no samples redone)
@@ -2345,13 +2346,13 @@ struct GpuGuidedRenderer(GuidedRenderer):
     def _dispatch(mut self, si: Int, actual_batch: Int, max_depth: Int32 = Int32(-1), ptex_mode: Int32 = Int32(0)) raises:
         gpu_render_wavefront(
             self.handle,
-            self.psc[unsafe_offset=0].camera(),
+            self.psc[].camera(),
             Int32(si), Int32(actual_batch),
-            self.psc[unsafe_offset=0].log2_spp, self.psc[unsafe_offset=0].n_base4_digits,
-            UInt32(self.psc[unsafe_offset=0].rng_seed & UInt64(0xFFFFFFFF)),
-            UInt32(self.psc[unsafe_offset=0].rng_seed >> UInt64(32)),
-            Int64(self.n_pixels), max_depth if max_depth >= Int32(0) else self.psc[unsafe_offset=0].max_depth,
-            self.psc[unsafe_offset=0].sample_clamp(),
+            self.psc[].log2_spp, self.psc[].n_base4_digits,
+            UInt32(self.psc[].rng_seed & UInt64(0xFFFFFFFF)),
+            UInt32(self.psc[].rng_seed >> UInt64(32)),
+            Int64(self.n_pixels), max_depth if max_depth >= Int32(0) else self.psc[].max_depth,
+            self.psc[].sample_clamp(),
             self.use_vk, self.interop_scene, self.interop_rays_buf, self.interop_results_buf,
             self.mesh_material_idx_buf, self.mesh_al_idx_buf, self.n_meshes_vk,
             self.instance_base_mesh_buf,
@@ -2402,24 +2403,24 @@ struct GpuGuidedRenderer(GuidedRenderer):
 
 
 # The film as an image: normalized, denoised or not, through the camera sensor.
-def _gpu_resolve[O: Origin[mut=True]](handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin],
+def _gpu_resolve[O: Origin[mut=True]](handle: Ptr[GpuSceneHandle], psc: Ptr[ParsedScene_Mojo],
                  rgb: Pointer[Float32, O], n_pixels: Int, spp: Int, denoise: Bool, min_passes: Int = 1):
-    gpu_atrous_denoise(handle, rgb, Int64(n_pixels), Int32(spp), psc[unsafe_offset=0].sensor.iso(), psc[unsafe_offset=0].sensor.max_component(),
+    gpu_atrous_denoise(handle, rgb, Int64(n_pixels), Int32(spp), psc[].sensor.iso(), psc[].sensor.max_component(),
                        apply_denoise=denoise, min_passes=min_passes)
-    apply_film_sensor(rgb, n_pixels, psc[unsafe_offset=0].sensor.exposure_time(), psc[unsafe_offset=0].sensor.white_balance())
+    apply_film_sensor(rgb, n_pixels, psc[].sensor.exposure_time(), psc[].sensor.white_balance())
 
 # The normal and depth layers of the output files come from a host first-hit pass over the whole frame. It reads only
 # the scene, so it runs on its own thread while the GPU renders instead of after it.
 struct _AuxJob(Movable):
-    var psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]
+    var psc: Ptr[ParsedScene_Mojo]
     var spectral: SpectralHandle
     var res: Resolution
-    var normals: Pointer[Float32, MutUntrackedOrigin]
-    var depth: Pointer[Float32, MutUntrackedOrigin]
+    var normals: Ptr[Float32]
+    var depth: Ptr[Float32]
     var thread: OsThread
 
-    def __init__(out self, psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], spectral: SpectralHandle, res: Resolution,
-                 normals: Pointer[Float32, MutUntrackedOrigin], depth: Pointer[Float32, MutUntrackedOrigin]):
+    def __init__(out self, psc: Ptr[ParsedScene_Mojo], spectral: SpectralHandle, res: Resolution,
+                 normals: Ptr[Float32], depth: Ptr[Float32]):
         self.psc = psc
         self.spectral = spectral
         self.res = res
@@ -2429,20 +2430,20 @@ struct _AuxJob(Movable):
 
     def run(self):
         var sd_aux = mojo_parsed_scene_descriptor(self.psc, self.spectral)
-        render_aux_buffers(self.psc[unsafe_offset=0].camera(),
+        render_aux_buffers(self.psc[].camera(),
                            self.res, sd_aux, self.normals, self.depth)
         sd_aux.unsafe_free()
 
 def _aux_thread_main(arg: ThreadArg) -> ThreadArg:
-    arg.unsafe_bitcast[_AuxJob]()[unsafe_offset=0].run()
+    arg.unsafe_bitcast[_AuxJob]()[].run()
     return arg
 
 def parse_and_render(
-    path: Pointer[UInt8, MutUntrackedOrigin],
-    sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
+    path: Ptr[UInt8],
+    sobol_matrices: Ptr[UInt32],
     use_gpu: Bool,
     spectral: SpectralHandle = null_spectral_handle(),
-    preparsed: Pointer[ParsedScene_Mojo, MutUntrackedOrigin] = Pointer[ParsedScene_Mojo, MutUntrackedOrigin].unsafe_dangling(),  # the scene, when main() already parsed it
+    preparsed: Ptr[ParsedScene_Mojo] = Ptr[ParsedScene_Mojo].unsafe_dangling(),  # the scene, when main() already parsed it
     gpu_ctx: Optional[DeviceContext[]] = None,  # the CUDA context, when main() already created it
     override_w: Int32 = Int32(0), override_h: Int32 = Int32(0),
     no_denoise: Bool = False,
@@ -2527,7 +2528,7 @@ def parse_and_render(
     var psc = preparsed if _is_real_ptr[ParsedScene_Mojo](preparsed) else mojo_parse_scene_any(path, verbose)
     if not _is_real_ptr[ParsedScene_Mojo](psc):
         return Int32(-1)
-    psc[unsafe_offset=0].override_resolution(override_w, override_h)
+    psc[].override_resolution(override_w, override_h)
     mojo_apply_overrides(psc, spp_override, Int32(0), Int32(0), seed_override)
     if _motion_off_rt(psc, use_vulkan_rt_shade or env_on["GONZALES_RTCORE"]()):
         use_vulkan_rt_shade = False
@@ -2541,7 +2542,7 @@ def parse_and_render(
         mojo_parsed_free(psc)
         return Int32(-1)
 
-    var res = psc[unsafe_offset=0].resolution()
+    var res = psc[].resolution()
     var fw = Int32(res.width)
     var fh = Int32(res.height)
     var n_pixels = res.pixel_count()
@@ -2577,7 +2578,7 @@ def parse_and_render(
             mojo_parsed_free(psc)
             return Int32(-1)
         var n_photons = _resolve_vcm_photons(vcm_photons, n_pixels)
-        var resolved_vcm_spp = _resolve_vcm_spp(vcm_spp, psc[unsafe_offset=0].samples_per_pixel)
+        var resolved_vcm_spp = _resolve_vcm_spp(vcm_spp, psc[].samples_per_pixel)
         var ret: Int32
         if use_vcm_wavefront:
             # Task #163 stage 4 part 4: build the same interop-AND-ray-
@@ -2587,7 +2588,7 @@ def parse_and_render(
             # camera pass every sample (n_light_paths_merge is always
             # >= n_pix, so one scene sized for it covers both).
             var use_vk_vcm = use_vulkan_rt_shade and not _has_displacement(psc)
-            var interop_scene_vcm = Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling()
+            var interop_scene_vcm = Ptr[UInt8].unsafe_dangling()
             var interop_rays_buf_vcm: Optional[DeviceBuffer[DType.float32]] = None
             var interop_results_buf_vcm: Optional[DeviceBuffer[DType.float32]] = None
             var mesh_material_idx_buf_vcm: Optional[DeviceBuffer[DType.uint8]] = None
@@ -2598,7 +2599,7 @@ def parse_and_render(
             if use_vk_vcm:
                 # --rt-hardware lifts the sphere / instancing limits (analytic sphere passes, TLAS instancing); curves stay out.
                 var hw_vcm = env_on["GONZALES_RTCORE"]()
-                if psc[unsafe_offset=0].curve_count > Int32(0) or ((psc[unsafe_offset=0].sphere_count > Int32(0) or psc[unsafe_offset=0].instance_count > Int32(0)) and not hw_vcm):
+                if psc[].curve_count > Int32(0) or ((psc[].sphere_count > Int32(0) or psc[].instance_count > Int32(0)) and not hw_vcm):
                     print("WARNING: --vulkan-rt-shade requested but scene uses curves/spheres/instancing (unsupported) -- falling back to CUDA intersection")
                     use_vk_vcm = False
                 else:
@@ -2613,42 +2614,42 @@ def parse_and_render(
                     # confirmed in vulkaninterop.cpp), no other backend
                     # change needed to raise it.
                     var max_rays_vk_vcm = max(n_light_paths_merge_vk, n_pixels * _BDPT_MAX_VERTS)
-                    n_meshes_vk_vcm = Int(psc[unsafe_offset=0].mesh_count)
+                    n_meshes_vk_vcm = Int(psc[].mesh_count)
                     var vmeshes_vcm = unsafe_alloc[TriangleMesh](max(n_meshes_vk_vcm, 1))
                     var point_counts_vcm = unsafe_alloc[Int64](max(n_meshes_vk_vcm, 1))
                     var vidx_counts_vcm = unsafe_alloc[Int64](max(n_meshes_vk_vcm, 1))
                     for i in range(n_meshes_vk_vcm):
-                        vmeshes_vcm[unsafe_offset=i] = psc[unsafe_offset=0].meshes[unsafe_offset=i]
-                        point_counts_vcm[unsafe_offset=i] = Int64(psc[unsafe_offset=0].mesh_n_verts[unsafe_offset=i])
-                        vidx_counts_vcm[unsafe_offset=i] = Int64(psc[unsafe_offset=0].mesh_n_tris[unsafe_offset=i]) * 3
+                        vmeshes_vcm[unsafe_offset=i] = psc[].meshes[unsafe_offset=i]
+                        point_counts_vcm[unsafe_offset=i] = Int64(psc[].mesh_n_verts[unsafe_offset=i])
+                        vidx_counts_vcm[unsafe_offset=i] = Int64(psc[].mesh_n_tris[unsafe_offset=i]) * 3
                     # Instancing exists here only with --rt-hardware (the guard above): the same template / instance arrays the
                     # path tracer's scene gets. Without it all of these are empty, as before.
                     var n_templates_vcm = 0
                     var n_instances_vcm = 0
                     if hw_vcm:
-                        n_templates_vcm = Int(psc[unsafe_offset=0].blas_count)
-                        n_instances_vcm = Int(psc[unsafe_offset=0].instance_count)
+                        n_templates_vcm = Int(psc[].blas_count)
+                        n_instances_vcm = Int(psc[].instance_count)
                     var tmpl_start_vcm = unsafe_alloc[Int64](max(n_templates_vcm, 1))
                     var tmpl_end_vcm = unsafe_alloc[Int64](max(n_templates_vcm, 1))
                     for t in range(n_templates_vcm):
-                        tmpl_start_vcm[unsafe_offset=t] = Int64(psc[unsafe_offset=0].template_mesh_start[unsafe_offset=t])
-                        tmpl_end_vcm[unsafe_offset=t] = Int64(psc[unsafe_offset=0].template_mesh_end[unsafe_offset=t])
+                        tmpl_start_vcm[unsafe_offset=t] = Int64(psc[].template_mesh_start[unsafe_offset=t])
+                        tmpl_end_vcm[unsafe_offset=t] = Int64(psc[].template_mesh_end[unsafe_offset=t])
                     var inst_o2w_vcm = unsafe_alloc[Float32](max(n_instances_vcm, 1) * 16)
                     var inst_tmpl_vcm = unsafe_alloc[Int32](max(n_instances_vcm, 1))
                     var inst_base_host_vcm = unsafe_alloc[Int32](max(n_instances_vcm, 1))
                     for k in range(n_instances_vcm):
-                        var inst = psc[unsafe_offset=0].instances[unsafe_offset=k]
+                        var inst = psc[].instances[unsafe_offset=k]
                         for ci in range(16):
                             inst_o2w_vcm[unsafe_offset=k * 16 + ci] = inst.obj_to_world()[ci]
                         inst_tmpl_vcm[unsafe_offset=k] = Int32(inst.blasIdx)
-                        inst_base_host_vcm[unsafe_offset=k] = psc[unsafe_offset=0].template_mesh_start[unsafe_offset=Int(inst.blasIdx)]
+                        inst_base_host_vcm[unsafe_offset=k] = psc[].template_mesh_start[unsafe_offset=Int(inst.blasIdx)]
                     # --rt-hardware without instancing: one merged mesh feeds both the interop scene and the RT cores.
                     var rt_merged_vcm = _RtMerged()
                     if hw_vcm:
                         rt_merged_vcm = _rtcore_merge(psc)
-                    var no_curve_aabbs_vcm = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
-                    var no_curve_i32_vcm = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
-                    var no_curve_data_vcm = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
+                    var no_curve_aabbs_vcm = Ptr[Float32].unsafe_dangling()
+                    var no_curve_i32_vcm = Ptr[Int32].unsafe_dangling()
+                    var no_curve_data_vcm = Ptr[Float32].unsafe_dangling()
                     var scene_meshes_vcm = vmeshes_vcm
                     var scene_n_meshes_vcm = n_meshes_vk_vcm
                     var scene_pc_vcm = point_counts_vcm
@@ -2732,7 +2733,7 @@ def parse_and_render(
             rt_vcm.n_meshes = n_meshes_vk_vcm
             rt_vcm.rt_scratch = rt_scratch_buf_vcm^
             rt_vcm.instance_base_mesh = instance_base_mesh_buf_vcm^
-            ret = vcm_render_gpu(handle, psc, sd[unsafe_offset=0], resolved_vcm_spp, n_photons, no_denoise, verbose, vcm_budget,
+            ret = vcm_render_gpu(handle, psc, sd[], resolved_vcm_spp, n_photons, no_denoise, verbose, vcm_budget,
                                  vcm_cap, vcm_no_keep_mis, vcm_radius_from_camera, vcm_radius_cam_percentile,
                                  vcm_radius_cam_fraction_mult, vcm_no_footprint, vcm_radius_scale, wavefront=True, rt=rt_vcm, ckpt=ckpt)
             if use_vk_vcm:
@@ -2741,7 +2742,7 @@ def parse_and_render(
                     rtcore_destroy(rt_hw_end_v)
                 vulkaninterop_rt_destroy_scene(interop_scene_vcm)
         else:
-            ret = vcm_render_gpu(handle, psc, sd[unsafe_offset=0], resolved_vcm_spp, n_photons, no_denoise, verbose, vcm_budget, vcm_cap, vcm_no_keep_mis, vcm_radius_from_camera, vcm_radius_cam_percentile, vcm_radius_cam_fraction_mult, vcm_no_footprint, vcm_radius_scale, ckpt=ckpt)
+            ret = vcm_render_gpu(handle, psc, sd[], resolved_vcm_spp, n_photons, no_denoise, verbose, vcm_budget, vcm_cap, vcm_no_keep_mis, vcm_radius_from_camera, vcm_radius_cam_percentile, vcm_radius_cam_fraction_mult, vcm_no_footprint, vcm_radius_scale, ckpt=ckpt)
         gpu_free_scene(handle)
         sd.unsafe_free()
         mojo_parsed_free(psc)
@@ -2753,9 +2754,9 @@ def parse_and_render(
             sd.unsafe_free()
             mojo_parsed_free(psc)
             return Int32(-1)
-        var resolved = _resolve_sppm_params(psc, sd[unsafe_offset=0], sppm_photons, sppm_radius)
+        var resolved = _resolve_sppm_params(psc, sd[], sppm_photons, sppm_radius)
         var ret = sppm_render_gpu(
-            handle, psc, sd[unsafe_offset=0],
+            handle, psc, sd[],
             Int(sppm_passes), Int(resolved[0]), resolved[1],
             no_denoise, verbose, use_jb, jb_spacing, jb_near, ckpt,
         )
@@ -2768,13 +2769,13 @@ def parse_and_render(
             print("--checkpoint/--resume: the path tracer saves its plain wavefront render only (not --guide, --restir or --vol-restir-reuse)")
             mojo_parsed_free(psc)
             return Int32(-1)
-        var spp = Int(psc[unsafe_offset=0].samples_per_pixel)
+        var spp = Int(psc[].samples_per_pixel)
         var ret = Int32(0)
         var handle = gpu_upload_scene(psc, sobol_matrices, n_pixels, spectral.coeffs, spectral.res, spectral.cie_x, spectral.cie_y, spectral.cie_z, spectral.d65, _kernels_ready(gpu_ctx), restir_di=use_restir, restir_vol=use_vol_restir_reuse, instances_external=_instances_in_tlas(psc))
         if not _is_real_ptr(handle):
             mojo_parsed_free(psc)
             return Int32(-1)
-        handle[].cam_fp = camera_footprint(psc[unsafe_offset=0].camera(), res, spp)
+        handle[].cam_fp = camera_footprint(psc[].camera(), res, spp)
 
         # Task #163 stage 3: build the interop-AND-ray-query-capable Vulkan
         # RT scene once (if requested and the scene is within scope) and
@@ -2789,7 +2790,7 @@ def parse_and_render(
         if use_vulkan_rt_shade and use_restir:
             print("Note: --restir batch mode does not support --vulkan-rt-shade yet "
                   "(gpu_render_sample has no Vulkan RT interop path) -- using CUDA intersection.")
-        var interop_scene = Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling()
+        var interop_scene = Ptr[UInt8].unsafe_dangling()
         var own_rt_used = False
         var interop_rays_buf_opt: Optional[DeviceBuffer[DType.float32]] = None
         var interop_results_buf_opt: Optional[DeviceBuffer[DType.float32]] = None
@@ -2812,14 +2813,14 @@ def parse_and_render(
             instance_base_mesh_buf_opt = rtb.instance_base_mesh
             n_meshes_vk = rtb.n_meshes
         if use_vk and not rtb.on:
-            n_meshes_vk = Int(psc[unsafe_offset=0].mesh_count)
+            n_meshes_vk = Int(psc[].mesh_count)
             var vmeshes = unsafe_alloc[TriangleMesh](max(n_meshes_vk, 1))
             var point_counts = unsafe_alloc[Int64](max(n_meshes_vk, 1))
             var vidx_counts = unsafe_alloc[Int64](max(n_meshes_vk, 1))
             for i in range(n_meshes_vk):
-                vmeshes[unsafe_offset=i] = psc[unsafe_offset=0].meshes[unsafe_offset=i]
-                point_counts[unsafe_offset=i] = Int64(psc[unsafe_offset=0].mesh_n_verts[unsafe_offset=i])
-                vidx_counts[unsafe_offset=i] = Int64(psc[unsafe_offset=0].mesh_n_tris[unsafe_offset=i]) * 3
+                vmeshes[unsafe_offset=i] = psc[].meshes[unsafe_offset=i]
+                point_counts[unsafe_offset=i] = Int64(psc[].mesh_n_verts[unsafe_offset=i])
+                vidx_counts[unsafe_offset=i] = Int64(psc[].mesh_n_tris[unsafe_offset=i]) * 3
 
             # Object instancing (project_vulkan_rt_backend memory's
             # "close the Vulkan RT gap" plan, item 1): template_mesh_
@@ -2830,14 +2831,14 @@ def parse_and_render(
             # world/instance_template_idx place one TLAS instance per
             # ObjectInstance. Empty (n_templates=0) is byte-identical to
             # the pre-instancing call.
-            var n_templates_vk = Int(psc[unsafe_offset=0].blas_count)
+            var n_templates_vk = Int(psc[].blas_count)
             var template_mesh_start_vk = unsafe_alloc[Int64](max(n_templates_vk, 1))
             var template_mesh_end_vk   = unsafe_alloc[Int64](max(n_templates_vk, 1))
             for t in range(n_templates_vk):
-                template_mesh_start_vk[unsafe_offset=t] = Int64(psc[unsafe_offset=0].template_mesh_start[unsafe_offset=t])
-                template_mesh_end_vk[unsafe_offset=t]   = Int64(psc[unsafe_offset=0].template_mesh_end[unsafe_offset=t])
+                template_mesh_start_vk[unsafe_offset=t] = Int64(psc[].template_mesh_start[unsafe_offset=t])
+                template_mesh_end_vk[unsafe_offset=t]   = Int64(psc[].template_mesh_end[unsafe_offset=t])
 
-            var n_instances_vk = Int(psc[unsafe_offset=0].instance_count)
+            var n_instances_vk = Int(psc[].instance_count)
             var instance_o2w_vk = unsafe_alloc[Float32](max(n_instances_vk, 1) * 16)
             var instance_tmpl_idx_vk = unsafe_alloc[Int32](max(n_instances_vk, 1))
             # Precompute each instance's real BASE mesh index (its
@@ -2846,11 +2847,11 @@ def parse_and_render(
             # see vulkaninterop_unpack_results_kernel (gpu.mojo).
             var instance_base_mesh_host = unsafe_alloc[Int32](max(n_instances_vk, 1))
             for k in range(n_instances_vk):
-                var inst = psc[unsafe_offset=0].instances[unsafe_offset=k]
+                var inst = psc[].instances[unsafe_offset=k]
                 for ci in range(16):
                     instance_o2w_vk[unsafe_offset=k * 16 + ci] = inst.obj_to_world()[ci]
                 instance_tmpl_idx_vk[unsafe_offset=k] = Int32(inst.blasIdx)
-                instance_base_mesh_host[unsafe_offset=k] = psc[unsafe_offset=0].template_mesh_start[unsafe_offset=Int(inst.blasIdx)]
+                instance_base_mesh_host[unsafe_offset=k] = psc[].template_mesh_start[unsafe_offset=Int(inst.blasIdx)]
 
             # Curves: NOT tessellated. Scan the ordinary top-level prim_ids
             # for type==5 (curve) leaf entries -- each becomes one
@@ -2868,19 +2869,19 @@ def parse_and_render(
             # own control points/widths/piece count once (independent of
             # how many leaves reference it).
             var n_curve_leaves_vk = 0
-            for i in range(Int(psc[unsafe_offset=0].prim_count)):
-                if psc[unsafe_offset=0].prim_ids[unsafe_offset=i].type == PrimKind.curve:
+            for i in range(Int(psc[].prim_count)):
+                if psc[].prim_ids[unsafe_offset=i].type == PrimKind.curve:
                     n_curve_leaves_vk += 1
             var curve_leaf_aabbs_vk = unsafe_alloc[Float32](max(n_curve_leaves_vk, 1) * 6)
             var curve_leaf_curve_idx_vk = unsafe_alloc[Int32](max(n_curve_leaves_vk, 1))
             var curve_leaf_piece_info_vk = unsafe_alloc[Int32](max(n_curve_leaves_vk, 1))
             var curve_leaf_mat_idx_vk = unsafe_alloc[Int32](max(n_curve_leaves_vk, 1))
             var curve_leaf_write = 0
-            for i in range(Int(psc[unsafe_offset=0].prim_count)):
-                var p = psc[unsafe_offset=0].prim_ids[unsafe_offset=i]
+            for i in range(Int(psc[].prim_count)):
+                var p = psc[].prim_ids[unsafe_offset=i]
                 if p.type != PrimKind.curve:
                     continue
-                var curve = psc[unsafe_offset=0].curves[unsafe_offset=Int(p.id1)]
+                var curve = psc[].curves[unsafe_offset=Int(p.id1)]
                 var first_piece = Int(p.id2) // 8
                 var piece_count = Int(p.id2) % 8
                 var (xmin, ymin, zmin, xmax, ymax, zmax) = curve_piece_bounds(curve, first_piece)
@@ -2896,11 +2897,11 @@ def parse_and_render(
                 curve_leaf_mat_idx_vk[unsafe_offset=curve_leaf_write] = Int32(p.materialIndex)
                 curve_leaf_write += 1
 
-            var n_curves_vk = Int(psc[unsafe_offset=0].curve_count)
+            var n_curves_vk = Int(psc[].curve_count)
             var curve_data_vk = unsafe_alloc[Float32](max(n_curves_vk, 1) * 14)
             var curve_n_pieces_vk = unsafe_alloc[Int32](max(n_curves_vk, 1))
             for ci in range(n_curves_vk):
-                var c = psc[unsafe_offset=0].curves[unsafe_offset=ci]
+                var c = psc[].curves[unsafe_offset=ci]
                 var cb = ci * 14
                 curve_data_vk[unsafe_offset=cb+0] = c.cp0.x; curve_data_vk[unsafe_offset=cb+1] = c.cp0.y; curve_data_vk[unsafe_offset=cb+2] = c.cp0.z
                 curve_data_vk[unsafe_offset=cb+3] = c.cp1.x; curve_data_vk[unsafe_offset=cb+4] = c.cp1.y; curve_data_vk[unsafe_offset=cb+5] = c.cp1.z
@@ -2949,24 +2950,24 @@ def parse_and_render(
                     _rt_curve_clusters(handle, psc)
                     if _instances_in_tlas(psc) and own_rt:
                         _share_instances(handle, rt_hw, psc)
-                        n_instances_vk = Int(psc[unsafe_offset=0].instance_count)
+                        n_instances_vk = Int(psc[].instance_count)
                         instance_base_mesh_host.unsafe_free()
                         instance_base_mesh_host = unsafe_alloc[Int32](max(n_instances_vk, 1))
                         for k in range(n_instances_vk):
-                            var tk = Int(psc[unsafe_offset=0].instances[unsafe_offset=k].blasIdx)
-                            instance_base_mesh_host[unsafe_offset=k] = psc[unsafe_offset=0].template_mesh_start[unsafe_offset=tk] if tk < Int(psc[unsafe_offset=0].blas_count) else Int32(0)
+                            var tk = Int(psc[].instances[unsafe_offset=k].blasIdx)
+                            instance_base_mesh_host[unsafe_offset=k] = psc[].template_mesh_start[unsafe_offset=tk] if tk < Int(psc[].blas_count) else Int32(0)
                     # Usable shadow slots: a second one only pays off when a bounce can add a second NEE candidate, i.e. the
                     # scene has more than one kind of light (measured: it costs ~13 ms/spp otherwise).
-                    var light_kinds = Int(psc[unsafe_offset=0].area_light_count > Int32(0)) + Int(psc[unsafe_offset=0].infinite_count > Int32(0)) + Int(psc[unsafe_offset=0].distant_count > Int32(0)) + Int(psc[unsafe_offset=0].point_count > Int32(0))
+                    var light_kinds = Int(psc[].area_light_count > Int32(0)) + Int(psc[].infinite_count > Int32(0)) + Int(psc[].distant_count > Int32(0)) + Int(psc[].point_count > Int32(0))
                     # Pruned software structures cannot trace a candidate that finds no free slot: give every candidate one.
-                    var rt_pruned = env_on["GONZALES_RT_PRUNE"]() and psc[unsafe_offset=0].instance_count > Int32(0)
+                    var rt_pruned = env_on["GONZALES_RT_PRUNE"]() and psc[].instance_count > Int32(0)
                     var usable_slots = 2 if (light_kinds >= 2 or rt_pruned) else 1
                     var has_alpha = _scene_has_alpha(psc)
                     rtcore_set_shadow(Int32(0) if env_on["GONZALES_RTCORE_NOSHADOW"]() else Int32(usable_slots))
                     rtcore_set_alpha(Int32(1) if has_alpha else Int32(0))
                 else:
                     hw_failed = True
-                    if env_on["GONZALES_RT_PRUNE"]() and psc[unsafe_offset=0].instance_count > Int32(0):
+                    if env_on["GONZALES_RT_PRUNE"]() and psc[].instance_count > Int32(0):
                         print("ERROR: the RT structures failed (out of memory?) and GONZALES_RT_PRUNE left the software BVH without triangles")
                         exit(1)
                     if not own_rt:
@@ -3041,7 +3042,7 @@ def parse_and_render(
                   "1 sample/pixel per dispatch (like --interactive-frames) "
                   "for full reservoir reuse, trading wavefront-batching "
                   "throughput for it.")
-            gpu_gen_aux_buffers(handle, psc[unsafe_offset=0].camera(), Int64(n_pixels))
+            gpu_gen_aux_buffers(handle, psc[].camera(), Int64(n_pixels))
             if use_restir:
                 gpu_clear_restir(handle, Int64(n_pixels))
             if use_vol_restir_reuse:
@@ -3053,20 +3054,20 @@ def parse_and_render(
         depth_gpu.resize(n_pixels, Float32(0))
         var aux_job = unsafe_alloc[_AuxJob](1)
         aux_job.unsafe_write(_AuxJob(psc, spectral, res,
-            normals_gpu.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            depth_gpu.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()))
-        aux_job[unsafe_offset=0].thread.start(_aux_thread_main, aux_job.unsafe_bitcast[UInt8]().unsafe_origin_cast[MutUntrackedOrigin]())
+            untracked(normals_gpu.unsafe_ptr()),
+            untracked(depth_gpu.unsafe_ptr())))
+        aux_job[].thread.start(_aux_thread_main, untracked(aux_job.unsafe_bitcast[UInt8]()))
         if vol_reuse_needs_sample_dispatch:
             var prog_gpu = Progress(spp, "spp")
             for si in range(spp):
                 gpu_render_sample(
                     handle,
-                    psc[unsafe_offset=0].camera(),
-                    Int32(si), psc[unsafe_offset=0].log2_spp, psc[unsafe_offset=0].n_base4_digits,
-                    UInt32(psc[unsafe_offset=0].rng_seed & UInt64(0xFFFFFFFF)),
-                    UInt32(psc[unsafe_offset=0].rng_seed >> UInt64(32)),
-                    Int64(n_pixels), psc[unsafe_offset=0].max_depth,
-                    sample_clamp=psc[unsafe_offset=0].sample_clamp(),
+                    psc[].camera(),
+                    Int32(si), psc[].log2_spp, psc[].n_base4_digits,
+                    UInt32(psc[].rng_seed & UInt64(0xFFFFFFFF)),
+                    UInt32(psc[].rng_seed >> UInt64(32)),
+                    Int64(n_pixels), psc[].max_depth,
+                    sample_clamp=psc[].sample_clamp(),
                     use_restir=use_restir, frame_index=si,
                     use_vol_restir_reuse=use_vol_restir_reuse,
                 )
@@ -3075,14 +3076,14 @@ def parse_and_render(
         else:
             # --guide trains an SD-tree over up to 4 iterations (guide.mojo's train_guided, shared with the CPU
             # driver); only diffuse surfaces are guided and only inline (software) shadow rays teach the tree.
-            var guided = use_guide and psc[unsafe_offset=0].bvh_node_count > Int32(0)
+            var guided = use_guide and psc[].bvh_node_count > Int32(0)
             var renderer = GpuGuidedRenderer(
                 handle, psc, n_pixels, spp, guided, use_vk, interop_scene,
                 interop_rays_buf_opt^, interop_results_buf_opt^, mesh_material_idx_buf_opt^, mesh_al_idx_buf_opt^,
                 n_meshes_vk, instance_base_mesh_buf_opt^)
             renderer.start_ptex()
             if guided:
-                var root = psc[unsafe_offset=0].bvh_nodes[unsafe_offset=0]
+                var root = psc[].bvh_nodes[]
                 print("Path guiding: adaptive SD-tree on the GPU")
                 train_guided(renderer, Bounds3f(root.min, root.max), spp)
             elif ckpt.active():
@@ -3097,7 +3098,7 @@ def parse_and_render(
                     print("Error:", e)
                     ret = Int32(-1)
                 if not finished:
-                    aux_job[unsafe_offset=0].thread.join()
+                    aux_job[].thread.join()
                     _ = aux_job.unsafe_take_pointee()
                     aux_job.unsafe_free()
                     mojo_parsed_free(psc)
@@ -3129,10 +3130,10 @@ def parse_and_render(
         denoised_gpu.resize(n_pixels * 3, Float32(0))
         albedo_gpu.resize(n_pixels * 3, Float32(0))
         if rtb.on:
-            gpu_gen_aux_buffers(handle, psc[unsafe_offset=0].camera(), Int64(n_pixels), rtb.rays, rtb.results,
+            gpu_gen_aux_buffers(handle, psc[].camera(), Int64(n_pixels), rtb.rays, rtb.results,
                                 rtb.mesh_material_idx, rtb.mesh_al_idx, rtb.n_meshes, rtb.instance_base_mesh)
         else:
-            gpu_gen_aux_buffers(handle, psc[unsafe_offset=0].camera(), Int64(n_pixels))
+            gpu_gen_aux_buffers(handle, psc[].camera(), Int64(n_pixels))
         _gpu_resolve(handle, psc, denoised_gpu.unsafe_ptr(), n_pixels, spp, not no_denoise)
         # The image before denoising, for the .noisy.exr sidecar: the same
         # normalize pass without the a-trous blur (it only reads the film).
@@ -3148,7 +3149,7 @@ def parse_and_render(
             gpu_free_scene(handle)
         # Normals and depth for the output layers: the same host first-hit pass every other driver uses
         # (render_aux_buffers), started before the render.
-        aux_job[unsafe_offset=0].thread.join()
+        aux_job[].thread.join()
         _ = aux_job.unsafe_take_pointee()
         aux_job.unsafe_free()
         _ = write_render_outputs(psc, denoised_gpu.unsafe_ptr(), noisy_gpu.unsafe_ptr(), not no_denoise,
@@ -3156,7 +3157,7 @@ def parse_and_render(
         # the buffers and results are freed automatically
         mojo_parsed_free(psc)
         return Int32(0)
-    elif psc[unsafe_offset=0].prim_count == 0 and psc[unsafe_offset=0].sphere_count == 0:
+    elif psc[].prim_count == 0 and psc[].sphere_count == 0:
         # Analytic spheres are NOT in prim_count -- they live in their own flat
         # psc[0].spheres array (see bvh.mojo's test_spheres), so a scene whose
         # only geometry is Shape "sphere" has prim_count == 0 and was rejected
@@ -3167,16 +3168,16 @@ def parse_and_render(
     elif use_vcm:
         var sd = mojo_parsed_scene_descriptor(psc, spectral, host_textures=True)
         var n_photons = _resolve_vcm_photons(vcm_photons, n_pixels)
-        var resolved_vcm_spp = _resolve_vcm_spp(vcm_spp, psc[unsafe_offset=0].samples_per_pixel)
-        var ret = vcm_render(psc, sd[unsafe_offset=0], resolved_vcm_spp, n_photons, no_denoise, verbose)
+        var resolved_vcm_spp = _resolve_vcm_spp(vcm_spp, psc[].samples_per_pixel)
+        var ret = vcm_render(psc, sd[], resolved_vcm_spp, n_photons, no_denoise, verbose)
         sd.unsafe_free()
         mojo_parsed_free(psc)
         return ret
     elif use_sppm:
         var sd = mojo_parsed_scene_descriptor(psc, spectral, host_textures=True)
-        var resolved = _resolve_sppm_params(psc, sd[unsafe_offset=0], sppm_photons, sppm_radius)
+        var resolved = _resolve_sppm_params(psc, sd[], sppm_photons, sppm_radius)
         var ret = sppm_render(
-            psc, sd[unsafe_offset=0],
+            psc, sd[],
             Int(sppm_passes), Int(resolved[0]), resolved[1],
             no_denoise, verbose, use_jb, jb_spacing, jb_near,
         )
@@ -3192,28 +3193,28 @@ def parse_and_render(
             results.append(zero)
         var sd = mojo_parsed_scene_descriptor(psc, spectral, host_textures=True)
 
-        if use_guide and psc[unsafe_offset=0].bvh_node_count > Int32(0):
+        if use_guide and psc[].bvh_node_count > Int32(0):
             # ── Guided rendering: guide.mojo's train_guided, the schedule the GPU driver also uses ──
-            var root = psc[unsafe_offset=0].bvh_nodes[unsafe_offset=0]
-            var spp = Int(psc[unsafe_offset=0].samples_per_pixel)
+            var root = psc[].bvh_nodes[]
+            var spp = Int(psc[].samples_per_pixel)
             print("Path guiding: adaptive SD-tree, up to 4 iterations")
             var t0_g = perf_counter_ns()
             var cpu_renderer = CpuGuidedRenderer(
-                psc, sd, results.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](), sobol_matrices, fw, fh, n_pixels)
+                psc, sd, untracked(results.unsafe_ptr()), sobol_matrices, fw, fh, n_pixels)
             train_guided(cpu_renderer, Bounds3f(root.min, root.max), spp)
             var total_g = Float64(perf_counter_ns() - t0_g) / 1.0e9
             print("Path guiding done in " + fmt_time(total_g) + "                ")
         else:
             # ── Standard single-call rendering ───────────────────────────────
-            var sp = psc[unsafe_offset=0].tile_sampler_params(sobol_matrices, psc[unsafe_offset=0].samples_per_pixel, Int32(0))
+            var sp = psc[].tile_sampler_params(sobol_matrices, psc[].samples_per_pixel, Int32(0))
             var sp_ptr = OwnedPointer[TileSamplerParams](sp)
             render_all_tiles(
-                psc[unsafe_offset=0].camera(),
+                psc[].camera(),
                 Int32(0), Int32(0), fw, fh,
                 CPU_TILE_SIZE, CPU_TILE_SIZE,
-                sp_ptr.ptr(), sd, results.unsafe_ptr(), psc[unsafe_offset=0].max_depth,
+                sp_ptr.ptr(), sd, results.unsafe_ptr(), psc[].max_depth,
                 quiet=False, guide_read=null_guide(),
-                write_guides=Pointer[GuideGrid, MutUntrackedOrigin].unsafe_dangling(), n_write_guides=0,
+                write_guides=Ptr[GuideGrid].unsafe_dangling(), n_write_guides=0,
                 use_restir=use_restir, use_gi=use_restir and use_restir_gi)
             # sp_ptr freed automatically
 
@@ -3223,7 +3224,7 @@ def parse_and_render(
         for _ in range(n_pixels * 3): normals.append(Float32(0))
         for _ in range(n_pixels):     dept.append(Float32(0))
         render_aux_buffers(
-            psc[unsafe_offset=0].camera(),
+            psc[].camera(),
             res, sd,
             normals.unsafe_ptr(), dept.unsafe_ptr())
         sd.unsafe_free()
@@ -3234,9 +3235,9 @@ def parse_and_render(
         var denoised = List[Float32](capacity=n_pixels * 3)
         for _ in range(n_pixels * 3): beauty.append(Float32(0)); albedo.append(Float32(0)); denoised.append(Float32(0))
         normalize_film(results.unsafe_ptr(), Int32(n_pixels),
-                            psc[unsafe_offset=0].sensor.iso(), psc[unsafe_offset=0].sensor.max_component(),
+                            psc[].sensor.iso(), psc[].sensor.max_component(),
                             beauty.unsafe_ptr(), albedo.unsafe_ptr())
-        apply_film_sensor(beauty.unsafe_ptr(), n_pixels, psc[unsafe_offset=0].sensor.exposure_time(), psc[unsafe_offset=0].sensor.white_balance())
+        apply_film_sensor(beauty.unsafe_ptr(), n_pixels, psc[].sensor.exposure_time(), psc[].sensor.white_balance())
         if no_denoise:
             # --no-denoise: write the normalized beauty directly (raw render).
             for i in range(n_pixels * 3): denoised[i] = beauty[i]
@@ -3253,8 +3254,8 @@ def parse_and_render(
 
 
 def render_interactive(
-    path: Pointer[UInt8, MutUntrackedOrigin],
-    sobol: Pointer[UInt32, MutUntrackedOrigin],
+    path: Ptr[UInt8],
+    sobol: Ptr[UInt32],
     use_gpu: Bool,
     spectral: SpectralHandle = null_spectral_handle(),
     fullscreen: Bool = False,
@@ -3304,11 +3305,11 @@ def render_interactive(
         var monitor = viewer_monitor_size()      # fullscreen without --resolution: the monitor's native size
         override_w = monitor[0]
         override_h = monitor[1]
-    psc[unsafe_offset=0].override_resolution(override_w, override_h)
+    psc[].override_resolution(override_w, override_h)
 
     mojo_apply_overrides(psc, spp_override, Int32(0), Int32(0), seed_override)
 
-    var res = psc[unsafe_offset=0].resolution()
+    var res = psc[].resolution()
     var fw = Int32(res.width)
     var fh = Int32(res.height)
     var n_pixels = res.pixel_count()
@@ -3333,7 +3334,7 @@ def render_interactive(
         print("Failed to create viewer window")
         mojo_parsed_free(psc)
         return
-    var handle = Pointer[GpuSceneHandle, MutUntrackedOrigin].unsafe_dangling()
+    var handle = Ptr[GpuSceneHandle].unsafe_dangling()
     if use_gpu:
         handle = gpu_upload_scene(psc, sobol, n_pixels, spectral.coeffs, spectral.res, spectral.cie_x, spectral.cie_y, spectral.cie_z, spectral.d65, _kernels_ready(None), restir_di=False, restir_vol=False, instances_external=_instances_in_tlas(psc))
         if not _is_real_ptr(handle):
@@ -3349,7 +3350,7 @@ def render_interactive(
         if rtb.on:
             print("RT hardware: interactive frames trace on the RT cores")
 
-    if not use_gpu and psc[unsafe_offset=0].prim_count == 0 and psc[unsafe_offset=0].sphere_count == 0:
+    if not use_gpu and psc[].prim_count == 0 and psc[].sphere_count == 0:
         # See the batch-path guard above: analytic spheres are not counted in
         # prim_count.
         print("Warning: scene has no geometry, skipping render")
@@ -3357,7 +3358,7 @@ def render_interactive(
         mojo_parsed_free(psc)
         return
 
-    var start = psc[unsafe_offset=0].camera()
+    var start = psc[].camera()
     var cam_buf = OwnedPointer[CameraState](CameraState(
         position=start.position(),
         direction=start.forward(),
@@ -3369,7 +3370,7 @@ def render_interactive(
     var c2w_buf = List[Float32](capacity=16)
     for i in range(16): c2w_buf.append(start.pose_data()[unsafe_offset=i])
     # The viewer's own pose over the scene's projection; c2w_buf is kept alive to the end of the function.
-    var view_cam = Camera(start.raster_data(), c2w_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]())
+    var view_cam = Camera(start.raster_data(), untracked(c2w_buf.unsafe_ptr()))
     # Texture footprints as pbrt scales them at 16 samples (a quarter pixel): Ptex streaming asks for that resolution.
     # GONZALES_TEX_SPP=1 asks for the pixel's own (4% frame time on the island instead of 19%, blurrier close up).
     var FP_SPP = 16
@@ -3393,7 +3394,7 @@ def render_interactive(
     var frame_count = 0
 
     # Mode-specific buffers — dangling until allocated below
-    var sd           = Pointer[SceneView, MutUntrackedOrigin].unsafe_dangling()
+    var sd           = Ptr[SceneView].unsafe_dangling()
     # Phase 2.3+2.5 (docs/A2_restir_migration_plan.md): two persistent
     # DIReservoir buffers per pixel, ping-ponged each frame -- CPU-only
     # (--restir has no GPU wiring yet, see restir_di.mojo's header).
@@ -3406,23 +3407,23 @@ def render_interactive(
     # pixel written by exactly one thread, at 1 spp/frame) makes both
     # race-free without any locking. Swapped after each frame completes,
     # below.
-    var restir_buf_a = Pointer[DIReservoir, MutUntrackedOrigin].unsafe_dangling()
-    var restir_buf_b = Pointer[DIReservoir, MutUntrackedOrigin].unsafe_dangling()
-    var restir_read  = Pointer[DIReservoir, MutUntrackedOrigin].unsafe_dangling()
-    var restir_write = Pointer[DIReservoir, MutUntrackedOrigin].unsafe_dangling()
-    var gi_buf_a = Pointer[GIReservoir, MutUntrackedOrigin].unsafe_dangling()
-    var gi_buf_b = Pointer[GIReservoir, MutUntrackedOrigin].unsafe_dangling()
-    var gi_read  = Pointer[GIReservoir, MutUntrackedOrigin].unsafe_dangling()
-    var gi_write = Pointer[GIReservoir, MutUntrackedOrigin].unsafe_dangling()
+    var restir_buf_a = Ptr[DIReservoir].unsafe_dangling()
+    var restir_buf_b = Ptr[DIReservoir].unsafe_dangling()
+    var restir_read  = Ptr[DIReservoir].unsafe_dangling()
+    var restir_write = Ptr[DIReservoir].unsafe_dangling()
+    var gi_buf_a = Ptr[GIReservoir].unsafe_dangling()
+    var gi_buf_b = Ptr[GIReservoir].unsafe_dangling()
+    var gi_read  = Ptr[GIReservoir].unsafe_dangling()
+    var gi_write = Ptr[GIReservoir].unsafe_dangling()
     # Phase 6: ping-ponged SMSReservoir buffers, same race-free scheme as
     # restir_buf_a/b and gi_buf_a/b above -- SMS_MAX_FINALIZED_WEIGHT
     # (shading.mojo) was applied proactively from the start (not
     # discovered via a live bug this time, unlike DI/GI's own history),
     # so no separate bug-fix narrative applies here.
-    var sms_buf_a = Pointer[SMSReservoir, MutUntrackedOrigin].unsafe_dangling()
-    var sms_buf_b = Pointer[SMSReservoir, MutUntrackedOrigin].unsafe_dangling()
-    var sms_read  = Pointer[SMSReservoir, MutUntrackedOrigin].unsafe_dangling()
-    var sms_write = Pointer[SMSReservoir, MutUntrackedOrigin].unsafe_dangling()
+    var sms_buf_a = Ptr[SMSReservoir].unsafe_dangling()
+    var sms_buf_b = Ptr[SMSReservoir].unsafe_dangling()
+    var sms_read  = Ptr[SMSReservoir].unsafe_dangling()
+    var sms_write = Ptr[SMSReservoir].unsafe_dangling()
     # Phase 7.3: ping-ponged VolReservoir buffers, same race-free scheme as
     # restir_buf_a/b above -- INDEPENDENT of use_restir, matching
     # use_sms_restir's own independence (this is the medium sampler's own
@@ -3430,10 +3431,10 @@ def render_interactive(
     # through (see render_all_tiles's vol_io construction below), so
     # vol_temporal_spatial_combine's spatial pass self-disables, mirroring
     # the GPU wiring's own scope exactly (commit 1685154c).
-    var vol_buf_a = Pointer[VolReservoir, MutUntrackedOrigin].unsafe_dangling()
-    var vol_buf_b = Pointer[VolReservoir, MutUntrackedOrigin].unsafe_dangling()
-    var vol_read  = Pointer[VolReservoir, MutUntrackedOrigin].unsafe_dangling()
-    var vol_write = Pointer[VolReservoir, MutUntrackedOrigin].unsafe_dangling()
+    var vol_buf_a = Ptr[VolReservoir].unsafe_dangling()
+    var vol_buf_b = Ptr[VolReservoir].unsafe_dangling()
+    var vol_read  = Ptr[VolReservoir].unsafe_dangling()
+    var vol_write = Ptr[VolReservoir].unsafe_dangling()
     # Phase 4: ping-ponged GIReservoir buffers, same scheme as
     # restir_buf_a/b above (race-free for the same reason: read only from
     # `gi_read`, write only to `gi_write`, swapped after each frame).
@@ -3467,7 +3468,7 @@ def render_interactive(
     # and so needs that point. Nothing else in render_interactive reads them.
     var material_id_int = List[Int32]()
     var world_pos_int   = List[Float32]()
-    var sp_one = psc[unsafe_offset=0].tile_sampler_params(sobol, Int32(1), Int32(0))   # one sample, its own seed
+    var sp_one = psc[].tile_sampler_params(sobol, Int32(1), Int32(0))   # one sample, its own seed
     sp_one.rngSeed = UInt64(0); sp_one.log2SamplesPerPixel = 0; sp_one.nBase4Digits = 1
     var sp_int = OwnedPointer[TileSamplerParams](sp_one)
 
@@ -3477,7 +3478,7 @@ def render_interactive(
             gpu_clear_restir(handle, Int64(n_pixels))
         if use_vol_restir_reuse:
             gpu_clear_restir_vol(handle, Int64(n_pixels))
-        gpu_gen_aux_buffers(handle, psc[unsafe_offset=0].camera(), Int64(n_pixels), rtb.rays, rtb.results, rtb.mesh_material_idx, rtb.mesh_al_idx, rtb.n_meshes, rtb.instance_base_mesh)
+        gpu_gen_aux_buffers(handle, psc[].camera(), Int64(n_pixels), rtb.rays, rtb.results, rtb.mesh_material_idx, rtb.mesh_al_idx, rtb.n_meshes, rtb.instance_base_mesh)
     else:
         sd = mojo_parsed_scene_descriptor(psc, spectral, host_textures=True)
         for _ in range(n_pixels * 3):
@@ -3634,9 +3635,9 @@ def render_interactive(
                     handle, view_cam,
                     si, Int32(1), Int32(log2spp_i), Int32(n_base4_i),
                     UInt32(0), UInt32(0),   # seed; frames differ by si
-                    Int64(n_pixels), psc[unsafe_offset=0].max_depth,
-                    psc[unsafe_offset=0].sample_clamp(),
-                    True, Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(), rtb.rays, rtb.results,
+                    Int64(n_pixels), psc[].max_depth,
+                    psc[].sample_clamp(),
+                    True, Ptr[UInt8].unsafe_dangling(), rtb.rays, rtb.results,
                     rtb.mesh_material_idx, rtb.mesh_al_idx, rtb.n_meshes, rtb.instance_base_mesh,
                 )
             else:
@@ -3644,7 +3645,7 @@ def render_interactive(
                     handle, view_cam,
                     si, Int32(log2spp_i), Int32(n_base4_i),
                     UInt32(0), UInt32(0),   # seed; frames differ by si
-                    Int64(n_pixels), psc[unsafe_offset=0].max_depth,
+                    Int64(n_pixels), psc[].max_depth,
                     use_restir=use_restir, frame_index=frame_count,
                     use_vol_restir_reuse=use_vol_restir_reuse,
                 )
@@ -3677,13 +3678,13 @@ def render_interactive(
             var t_a = perf_counter_ns()
             gpu_atrous_denoise(handle, denoised.unsafe_ptr(), Int64(n_pixels),
                                     Int32(1 if move_step != Float32(0) else frame_count),
-                                    psc[unsafe_offset=0].sensor.iso(), psc[unsafe_offset=0].sensor.max_component(),
+                                    psc[].sensor.iso(), psc[].sensor.max_component(),
                                     apply_denoise=(headless and not env_on["GONZALES_NO_DENOISE"]()) or (not headless and viewer_denoise_enabled(v) != Int32(0)), min_passes=5)
             var t_b = perf_counter_ns()
-            apply_film_sensor(denoised.unsafe_ptr(), n_pixels, psc[unsafe_offset=0].sensor.exposure_time(), psc[unsafe_offset=0].sensor.white_balance())
+            apply_film_sensor(denoised.unsafe_ptr(), n_pixels, psc[].sensor.exposure_time(), psc[].sensor.white_balance())
             t_denoise += Int(t_b - t_a); t_sensor += Int(perf_counter_ns() - t_b)
         else:
-            var sp_one = psc[unsafe_offset=0].tile_sampler_params(sobol, Int32(1), Int32(0))   # one sample, its own seed
+            var sp_one = psc[].tile_sampler_params(sobol, Int32(1), Int32(0))   # one sample, its own seed
             sp_one.rngSeed = UInt64(frame_count); sp_one.log2SamplesPerPixel = 0; sp_one.nBase4Digits = 1
             sp_int[] = sp_one
             for i in range(n_pixels):
@@ -3717,30 +3718,30 @@ def render_interactive(
             if use_restir:
                 restir_io = ReservoirIO(
                     read=restir_read, write=restir_write,
-                    gbuf_normal=normals_int.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-                    gbuf_depth=depth_int.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-                    gbuf_material_id=material_id_int.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-                    gbuf_world_pos=world_pos_int.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
+                    gbuf_normal=untracked(normals_int.unsafe_ptr()),
+                    gbuf_depth=untracked(depth_int.unsafe_ptr()),
+                    gbuf_material_id=untracked(material_id_int.unsafe_ptr()),
+                    gbuf_world_pos=untracked(world_pos_int.unsafe_ptr()),
                     frame_w=fw, frame_h=fh,
                 )
             var gi_io = gi_reservoir_io_null()
             if use_restir_gi:
                 gi_io = GIReservoirIO(
                     read=gi_read, write=gi_write,
-                    gbuf_normal=normals_int.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-                    gbuf_depth=depth_int.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-                    gbuf_material_id=material_id_int.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-                    gbuf_world_pos=world_pos_int.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
+                    gbuf_normal=untracked(normals_int.unsafe_ptr()),
+                    gbuf_depth=untracked(depth_int.unsafe_ptr()),
+                    gbuf_material_id=untracked(material_id_int.unsafe_ptr()),
+                    gbuf_world_pos=untracked(world_pos_int.unsafe_ptr()),
                     frame_w=fw, frame_h=fh,
                 )
             var sms_io = sms_reservoir_io_null()
             if use_sms_restir:
                 sms_io = SMSReservoirIO(
                     read=sms_read, write=sms_write,
-                    gbuf_normal=normals_int.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-                    gbuf_depth=depth_int.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-                    gbuf_material_id=material_id_int.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-                    gbuf_world_pos=world_pos_int.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
+                    gbuf_normal=untracked(normals_int.unsafe_ptr()),
+                    gbuf_depth=untracked(depth_int.unsafe_ptr()),
+                    gbuf_material_id=untracked(material_id_int.unsafe_ptr()),
+                    gbuf_world_pos=untracked(world_pos_int.unsafe_ptr()),
                     frame_w=fw, frame_h=fh,
                 )
             # TEMPORAL + SPATIAL (2026-09-08): gbuf_depth/gbuf_world_pos now
@@ -3756,16 +3757,16 @@ def render_interactive(
             if use_vol_restir_reuse:
                 vol_io.read = vol_read
                 vol_io.write = vol_write
-                vol_io.gbuf_depth = depth_int.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
-                vol_io.gbuf_world_pos = world_pos_int.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
+                vol_io.gbuf_depth = untracked(depth_int.unsafe_ptr())
+                vol_io.gbuf_world_pos = untracked(world_pos_int.unsafe_ptr())
                 vol_io.frame_w = fw
                 vol_io.frame_h = fh
             render_all_tiles(
                 view_cam,
                 Int32(0), Int32(0), fw, fh,
                 Int32(32), Int32(32),
-                sp_int.ptr(), sd, results.unsafe_ptr(), psc[unsafe_offset=0].max_depth, True,
-                guide_read=null_guide(), write_guides=Pointer[GuideGrid, MutUntrackedOrigin].unsafe_dangling(),
+                sp_int.ptr(), sd, results.unsafe_ptr(), psc[].max_depth, True,
+                guide_read=null_guide(), write_guides=Ptr[GuideGrid].unsafe_dangling(),
                 n_write_guides=0, use_restir=use_restir, frame_w=fw, restir_io=restir_io,
                 use_gi=use_restir_gi, gi_io=gi_io,
                 use_sms_restir=use_sms_restir, sms_io=sms_io, vol_io=vol_io)
@@ -3797,9 +3798,9 @@ def render_interactive(
             var albedo_frame = List[Float32](capacity=n_pixels * 3)
             for _ in range(n_pixels * 3): beauty_frame.append(Float32(0)); albedo_frame.append(Float32(0))
             normalize_film(results.unsafe_ptr(), Int32(n_pixels),
-                                psc[unsafe_offset=0].sensor.iso(), psc[unsafe_offset=0].sensor.max_component(),
+                                psc[].sensor.iso(), psc[].sensor.max_component(),
                                 beauty_frame.unsafe_ptr(), albedo_frame.unsafe_ptr())
-            apply_film_sensor(beauty_frame.unsafe_ptr(), n_pixels, psc[unsafe_offset=0].sensor.exposure_time(), psc[unsafe_offset=0].sensor.white_balance())
+            apply_film_sensor(beauty_frame.unsafe_ptr(), n_pixels, psc[].sensor.exposure_time(), psc[].sensor.white_balance())
             frame_count += 1
             var w = Float32(1) / Float32(frame_count)
             if frame_count == 1:
@@ -3834,9 +3835,9 @@ def render_interactive(
             print("Gonzales: hit counts not written:", e)
     if headless and bench_warm > 0 and use_gpu and frame_count > bench_warm:
         var bf = frame_count - bench_warm
-        var br = handle[].bench[unsafe_offset=0] + handle[].bench[unsafe_offset=1]
+        var br = handle[].bench[] + handle[].bench[unsafe_offset=1]
         print("bench: frames", bf, "render ms/frame", Float64(bench_render) / 1.0e6 / Float64(bf),
-              "rays/pixel", Float64(br) / Float64(bf) / Float64(n_pixels), "closest", handle[].bench[unsafe_offset=0] // bf, "shadow", handle[].bench[unsafe_offset=1] // bf,
+              "rays/pixel", Float64(br) / Float64(bf) / Float64(n_pixels), "closest", handle[].bench[] // bf, "shadow", handle[].bench[unsafe_offset=1] // bf,
               "Mray/s", Float64(br) * 1.0e3 / Float64(bench_render), "trace ms/frame", Float64(handle[].bench[unsafe_offset=2]) / 1.0e6 / Float64(bf))
         if handle[].bench[unsafe_offset=4] > 0:
             print("bench software ms/frame: closest", Float64(handle[].bench[unsafe_offset=4]) / 1.0e6 / Float64(bf),
@@ -3849,7 +3850,7 @@ def render_interactive(
               "make-room", ptex_t[1] // 1000000, "poll", ptex_t[2] // 1000000)
     if headless:
         _ = write_image_cropped(denoised.unsafe_ptr(), res, Point2i(0, 0), res,
-                                 psc[unsafe_offset=0].sensor.filename(), Int32(32), Int32(32))
+                                 psc[].sensor.filename(), Int32(32), Int32(32))
 
     _ = c2w_buf^   # view_cam reads it
     # results, beauty, albedo, denoised, cam_buf, sp_int freed automatically
@@ -3878,17 +3879,17 @@ def render_interactive(
 # A scene kept on the GPU between renders, for progressive rendering: a camera move or a resize clears the film,
 # nothing is uploaded or built again.
 struct RenderSession(Movable):
-    var psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]
+    var psc: Ptr[ParsedScene_Mojo]
     var renderer: GpuGuidedRenderer
     var spectral: SpectralHandle
     var spp: Int        # samples in the film
     var resolves: Int   # since the film was cleared
     var integrator: Int # 0 path tracing, 1 BDPT, 2 VCM
-    var vcm: Pointer[VcmGpu, MutUntrackedOrigin]   # BDPT's and VCM's buffers, made at their first pass
+    var vcm: Ptr[VcmGpu]   # BDPT's and VCM's buffers, made at their first pass
     var xert: List[DeviceBuffer[DType.uint8]]      # Intel Xe2 structures and tables: the GPU holds their addresses
     var xert_host: List[HostBuffer[DType.uint8]]
 
-    def __init__(out self, psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], var renderer: GpuGuidedRenderer,
+    def __init__(out self, psc: Ptr[ParsedScene_Mojo], var renderer: GpuGuidedRenderer,
                  spectral: SpectralHandle, var xert: List[DeviceBuffer[DType.uint8]], var xert_host: List[HostBuffer[DType.uint8]]):
         self.psc = psc
         self.renderer = renderer^
@@ -3896,20 +3897,20 @@ struct RenderSession(Movable):
         self.spp = 0
         self.resolves = 0
         self.integrator = 0
-        self.vcm = Pointer[VcmGpu, MutUntrackedOrigin].unsafe_dangling()
+        self.vcm = Ptr[VcmGpu].unsafe_dangling()
         self.xert = xert^
         self.xert_host = xert_host^
 
-comptime SessionPtr = Pointer[RenderSession, MutUntrackedOrigin]
+comptime SessionPtr = Ptr[RenderSession]
 
 # About a million paths keep the GPU busy; more only cost memory (some 350 bytes a path).
 def _session_batch(n_pixels: Int) -> Int:
     return max(1, min(WAVEFRONT_BATCH, (1 << 20) // max(n_pixels, 1)))
 
-def session_new(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], sobol: Pointer[UInt32, MutUntrackedOrigin],
+def session_new(psc: Ptr[ParsedScene_Mojo], sobol: Ptr[UInt32],
                 spectral: SpectralHandle, gpu_ctx: Optional[DeviceContext[]]) -> SessionPtr:
     """Uploads the parsed scene, which the session then owns; dangling if that fails."""
-    var n_pixels = psc[unsafe_offset=0].resolution().pixel_count()
+    var n_pixels = psc[].resolution().pixel_count()
     var timing = env_on["GONZALES_TIMING"]()
     var t0 = perf_counter_ns()
     var handle = gpu_upload_scene(psc, sobol, n_pixels, spectral.coeffs, spectral.res, spectral.cie_x, spectral.cie_y,
@@ -3927,14 +3928,14 @@ def session_new(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], sobol: Point
             rtb = _rt_wavefront_setup(handle, psc, n_pixels * _session_batch(n_pixels))
         except e:
             print("Gonzales: RT setup failed:", e)
-        if psc[unsafe_offset=0].curve_first >= Int32(0) and handle[].curve_bvh.n_clusters == Int32(0) and Int(oxc_active()) == 0:
+        if psc[].curve_first >= Int32(0) and handle[].curve_bvh.n_clusters == Int32(0) and Int(oxc_active()) == 0:
             print("Gonzales: no curve clusters: the curves, kept out of the scene BVH for them, will be missing")
         if timing:
             print("Gonzales:   rt build", Float64(perf_counter_ns() - t0) / 1.0e9, "s")
     var s = unsafe_alloc[RenderSession](1)
     s.unsafe_write(RenderSession(psc, GpuGuidedRenderer(
         handle, psc, n_pixels,
-        Int(psc[unsafe_offset=0].samples_per_pixel), False, rtb.on, Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(),
+        Int(psc[].samples_per_pixel), False, rtb.on, Ptr[UInt8].unsafe_dangling(),
         rtb.rays, rtb.results, rtb.mesh_material_idx, rtb.mesh_al_idx, rtb.n_meshes, rtb.instance_base_mesh, quiet=True),
         spectral, rtb.xert.copy(), rtb.xert_host.copy()))
     session_clear(s)
@@ -3944,7 +3945,7 @@ def _session_vcm_free(s: SessionPtr):
     if _is_real_ptr(s[].vcm):
         s[].vcm.unsafe_deinit_pointee()
         s[].vcm.unsafe_free()
-        s[].vcm = Pointer[VcmGpu, MutUntrackedOrigin].unsafe_dangling()
+        s[].vcm = Ptr[VcmGpu].unsafe_dangling()
 
 def _session_vcm(s: SessionPtr) raises:
     """The session's VCM state for its integrator, made anew for another integrator or film size."""
@@ -3953,7 +3954,7 @@ def _session_vcm(s: SessionPtr) raises:
         _session_vcm_free(s)
     if not _is_real_ptr(s[].vcm):
         var sd = mojo_parsed_scene_descriptor(s[].psc, s[].spectral)   # the host scene: bounding sphere and media
-        var v = VcmGpu(s[].renderer.handle, s[].psc, sd[unsafe_offset=0], 0, merging)
+        var v = VcmGpu(s[].renderer.handle, s[].psc, sd[], 0, merging)
         sd.unsafe_free()
         s[].vcm = unsafe_alloc[VcmGpu](1)
         s[].vcm.unsafe_write(v^)
@@ -3975,42 +3976,42 @@ def session_clear(s: SessionPtr):
             except e:
                 print("Gonzales: VCM camera:", e)
                 _session_vcm_free(s)
-    handle[].cam_fp = camera_footprint(psc[unsafe_offset=0].camera(),
-                                       psc[unsafe_offset=0].resolution(),
-                                       Int(psc[unsafe_offset=0].samples_per_pixel))
+    handle[].cam_fp = camera_footprint(psc[].camera(),
+                                       psc[].resolution(),
+                                       Int(psc[].samples_per_pixel))
     gpu_clear_film(handle, Int64(n))
     ref r = s[].renderer
     if r.use_vk:
-        gpu_gen_aux_buffers(handle, psc[unsafe_offset=0].camera(), Int64(n), r.interop_rays_buf, r.interop_results_buf,
+        gpu_gen_aux_buffers(handle, psc[].camera(), Int64(n), r.interop_rays_buf, r.interop_results_buf,
                             r.mesh_material_idx_buf, r.mesh_al_idx_buf, r.n_meshes_vk, r.instance_base_mesh_buf)
     else:
-        gpu_gen_aux_buffers(handle, psc[unsafe_offset=0].camera(), Int64(n))
+        gpu_gen_aux_buffers(handle, psc[].camera(), Int64(n))
 
-def session_set_camera(s: SessionPtr, world_to_camera: Pointer[Float32, MutUntrackedOrigin], fov_deg: Float32,
+def session_set_camera(s: SessionPtr, world_to_camera: Ptr[Float32], fov_deg: Float32,
                        res: Resolution) raises:
     """`world_to_camera` looks along +z; `fov_deg` spans the shorter image axis."""
     ref psc = s[].psc
     var handle = s[].renderer.handle
     var n = res.pixel_count()
-    var framing = psc[unsafe_offset=0].framing_differs(fov_deg, res)
-    psc[unsafe_offset=0].matrices.set_world_to_camera(world_to_camera)
+    var framing = psc[].framing_differs(fov_deg, res)
+    psc[].matrices.set_world_to_camera(world_to_camera)
     if framing:
         if n > handle[].n_pixels:
             gpu_alloc_pixel_buffers(handle, n, restir_di=False, restir_vol=False, batch=_session_batch(n))
-        psc[unsafe_offset=0].set_framing(fov_deg, res)
-        mojo_apply_overrides(psc, psc[unsafe_offset=0].samples_per_pixel, Int32(0), Int32(0))
+        psc[].set_framing(fov_deg, res)
+        mojo_apply_overrides(psc, psc[].samples_per_pixel, Int32(0), Int32(0))
         s[].renderer.n_pixels = n
         handle[].film = res
-        handle[].ctx.enqueue_copy(handle[].r2c_buf, psc[unsafe_offset=0].camera().raster_data().unsafe_bitcast[UInt8]())
+        handle[].ctx.enqueue_copy(handle[].r2c_buf, psc[].camera().raster_data().unsafe_bitcast[UInt8]())
         handle[].ctx.enqueue_memset(handle[].hist_len_buf, UInt8(0))    # the history is of another framing
         handle[].ctx.synchronize()
     session_clear(s)
 
 def session_set_lens(s: SessionPtr, radius: Float32, focal_distance: Float32):
     ref psc = s[].psc
-    if not psc[unsafe_offset=0].optics.set_lens(radius, focal_distance):
+    if not psc[].optics.set_lens(radius, focal_distance):
         return
-    s[].renderer.handle[].lens = psc[unsafe_offset=0].camera_lens()
+    s[].renderer.handle[].lens = psc[].camera_lens()
     session_clear(s)
 
 def session_set_clamp(s: SessionPtr, clamp: Float32):
@@ -4059,15 +4060,15 @@ def session_set_filter_glossy(s: SessionPtr, filter: Float32):
 def session_set_samples(s: SessionPtr, spp: Int32, max_depth: Int32):
     """The sample count a render converges at, which lays out the sample sequence, and the path depth."""
     ref psc = s[].psc
-    if spp == psc[unsafe_offset=0].samples_per_pixel and max_depth == psc[unsafe_offset=0].max_depth:
+    if spp == psc[].samples_per_pixel and max_depth == psc[].max_depth:
         return
     mojo_apply_overrides(psc, spp, Int32(0), Int32(0))
-    psc[unsafe_offset=0].max_depth = max_depth
+    psc[].max_depth = max_depth
     session_clear(s)
 
 def session_render(s: SessionPtr, n_spp: Int) raises -> Int:
     """Adds up to `n_spp` samples, never beyond the converged count; returns the samples in the film."""
-    var end = min(s[].spp + n_spp, Int(s[].psc[unsafe_offset=0].samples_per_pixel))
+    var end = min(s[].spp + n_spp, Int(s[].psc[].samples_per_pixel))
     if end > s[].spp and s[].integrator != 0:
         _session_vcm(s)
         var handle = s[].renderer.handle
@@ -4096,7 +4097,7 @@ def session_render(s: SessionPtr, n_spp: Int) raises -> Int:
                 print("adaptive: spp", end, "active pixels", active, "of", n)
     return s[].spp
 
-def session_resolve(s: SessionPtr, rgb: Pointer[Float32, MutUntrackedOrigin], denoise: Bool) raises:
+def session_resolve(s: SessionPtr, rgb: Ptr[Float32], denoise: Bool) raises:
     """Writes the film as width*height RGB floats. Only the first resolve after a camera move blends in
     the previous view; later ones see the film alone, as a batch render does."""
     var handle = s[].renderer.handle
@@ -4104,7 +4105,7 @@ def session_resolve(s: SessionPtr, rgb: Pointer[Float32, MutUntrackedOrigin], de
         handle[].ctx.enqueue_memset(handle[].hist_len_buf, UInt8(0))
     if s[].integrator != 0 and _is_real_ptr(s[].vcm):
         # As a batch VCM render: the film is denoised, merging's caustics are added after, then the sensor.
-        ref psc = s[].psc[unsafe_offset=0]
+        ref psc = s[].psc[]
         var n = s[].renderer.n_pixels
         var spp = max(s[].spp, 1)
         gpu_atrous_denoise(handle, rgb, Int64(n), Int32(spp), psc.sensor.iso(), psc.sensor.max_component(), apply_denoise=denoise)
@@ -4126,7 +4127,7 @@ def session_free(s: SessionPtr):
         print("bench ms: primary", b[unsafe_offset=9] // 1000000, "closest", b[unsafe_offset=4] // 1000000,
               "medium/walk", b[unsafe_offset=12] // 1000000,
               "shade", b[unsafe_offset=5] // 1000000, "shadow", b[unsafe_offset=6] // 1000000,
-              "| rays: closest", b[unsafe_offset=0], "shadow", b[unsafe_offset=1], "walking paths", b[unsafe_offset=13], "rounds", b[unsafe_offset=14])
+              "| rays: closest", b[], "shadow", b[unsafe_offset=1], "walking paths", b[unsafe_offset=13], "rounds", b[unsafe_offset=14])
         var names: List[String] = ["preamble", "-", "diffuse", "-", "conductor", "dielectric", "coated", "diffuse_transmit", "coated_conductor", "mix", "thin", "interface", "hair", "measured"]
         var line = String("bench shade ms:")
         for k in range(len(names)):

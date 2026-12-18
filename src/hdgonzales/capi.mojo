@@ -1,4 +1,5 @@
 # C API of the Gonzales shared library, called by the Hydra render delegate.
+from gonzales.core.ptr import Ptr
 from std.ffi import external_call
 from std.memory.alloc import unsafe_alloc
 from std.os import setenv
@@ -16,25 +17,25 @@ from gonzales.scene.description.scene_builder import store_mesh
 from gonzales.scene.appearance.shader import ShaderOp, SHADER_STRIDE, instruction_words, shader_texture_name
 from gonzales.core.spectrum import load_spectral_context, spectral_handle, SpectralContext
 
-comptime F32Ptr = Pointer[Float32, MutUntrackedOrigin]
-comptime I32Ptr = Pointer[Int32, MutUntrackedOrigin]
-comptime ScenePtr = Pointer[SceneParseState, MutUntrackedOrigin]
-comptime CStrPtr = Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin]
+comptime F32Ptr = Ptr[Float32]
+comptime I32Ptr = Ptr[Int32]
+comptime ScenePtr = Ptr[SceneParseState]
+comptime CStrPtr = Ptr[Ptr[UInt8]]
 
 struct Renderer(Movable):
-    var sobol: Pointer[UInt32, MutUntrackedOrigin]
+    var sobol: Ptr[UInt32]
     var spectral: SpectralContext
     var ctx: Optional[DeviceContext[]]
 
-    def __init__(out self, sobol: Pointer[UInt32, MutUntrackedOrigin], var spectral: SpectralContext, var ctx: Optional[DeviceContext[]]):
+    def __init__(out self, sobol: Ptr[UInt32], var spectral: SpectralContext, var ctx: Optional[DeviceContext[]]):
         self.sobol = sobol
         self.spectral = spectral^
         self.ctx = ctx^
 
-comptime RendererPtr = Pointer[Renderer, MutUntrackedOrigin]
+comptime RendererPtr = Ptr[Renderer]
 
 @export
-def gz_renderer_new(data_dir: Pointer[UInt8, MutUntrackedOrigin]) abi("C") -> RendererPtr:
+def gz_renderer_new(data_dir: Ptr[UInt8]) abi("C") -> RendererPtr:
     # Without the caching allocator a freed session gives its memory back to the driver; renders allocate nothing.
     _ = setenv("MODULAR_DEVICE_CONTEXT_MEMORY_MANAGER_SIZE", "0", False)
     initialize_runtime()  # Mojo's CPU worker pool; an executable's main starts it
@@ -63,31 +64,31 @@ def gz_scene_new() abi("C") -> ScenePtr:
     s.unsafe_write(SceneParseState())
     return s
 
-def _register_texture(s: ScenePtr, name: String, path: Pointer[UInt8, MutUntrackedOrigin]) -> Int32:
+def _register_texture(s: ScenePtr, name: String, path: Ptr[UInt8]) -> Int32:
     if Int(path) == 0:
         return Int32(-1)
-    s[unsafe_offset=0].tex_names.append(name)
-    s[unsafe_offset=0].tex_files.append(String(unsafe_from_utf8_ptr=path.as_imm()))
-    return Int32(len(s[unsafe_offset=0].tex_names) - 1)
+    s[].tex_names.append(name)
+    s[].tex_files.append(String(unsafe_from_utf8_ptr=path.as_imm()))
+    return Int32(len(s[].tex_names) - 1)
 
 @export
-def gz_scene_add_diffuse(s: ScenePtr, r: Float32, g: Float32, b: Float32, texture: Pointer[UInt8, MutUntrackedOrigin],
-                         normal_map: Pointer[UInt8, MutUntrackedOrigin]) abi("C") -> Int32:
+def gz_scene_add_diffuse(s: ScenePtr, r: Float32, g: Float32, b: Float32, texture: Ptr[UInt8],
+                         normal_map: Ptr[UInt8]) abi("C") -> Int32:
     """`texture` (sRGB colour) and `normal_map` (tangent space) are image paths or null."""
-    var name = String("m") + String(len(s[unsafe_offset=0].named_materials))
+    var name = String("m") + String(len(s[].named_materials))
     var nm = NamedMaterial(name)
     nm.kind = MatKind.diffuse
     nm.albedo = RGB(r, g, b)
     nm.tex_idx = _register_texture(s, name, texture)
     nm.normal_tex_idx = _register_texture(s, String("__normalmap"), normal_map)
-    s[unsafe_offset=0].named_materials.append(nm^)
-    return Int32(len(s[unsafe_offset=0].named_materials) - 1)
+    s[].named_materials.append(nm^)
+    return Int32(len(s[].named_materials) - 1)
 
 @export
-def gz_scene_add_coated(s: ScenePtr, r: Float32, g: Float32, b: Float32, texture: Pointer[UInt8, MutUntrackedOrigin],
-                        normal_map: Pointer[UInt8, MutUntrackedOrigin], alpha: Float32, ior: Float32) abi("C") -> Int32:
+def gz_scene_add_coated(s: ScenePtr, r: Float32, g: Float32, b: Float32, texture: Ptr[UInt8],
+                        normal_map: Ptr[UInt8], alpha: Float32, ior: Float32) abi("C") -> Int32:
     """Cycles' Principled BSDF: a GGX dielectric specular layer of roughness `alpha` and index `ior` over a diffuse base."""
-    var name = String("m") + String(len(s[unsafe_offset=0].named_materials))
+    var name = String("m") + String(len(s[].named_materials))
     var nm = NamedMaterial(name)
     nm.kind = MatKind.coated_diffuse
     nm.albedo = RGB(r, g, b)
@@ -97,8 +98,8 @@ def gz_scene_add_coated(s: ScenePtr, r: Float32, g: Float32, b: Float32, texture
     nm.roughness_v = alpha
     nm.ior = ior
     nm.principled = True
-    s[unsafe_offset=0].named_materials.append(nm^)
-    return Int32(len(s[unsafe_offset=0].named_materials) - 1)
+    s[].named_materials.append(nm^)
+    return Int32(len(s[].named_materials) - 1)
 
 @export
 def gz_scene_add_mesh(s: ScenePtr, xform: F32Ptr, points: F32Ptr, n_verts: Int32, indices: I32Ptr, n_tris: Int32,
@@ -106,9 +107,9 @@ def gz_scene_add_mesh(s: ScenePtr, xform: F32Ptr, points: F32Ptr, n_verts: Int32
     """`xform` is object-to-world in USD's GfMatrix4d layout, which is Gonzales's CTM layout.
     `normals` (world space, unit length) and `uvs` are per vertex, or null."""
     set_static_ctm(s, xform)
-    s[unsafe_offset=0].cur_attr.mat_idx = material
+    s[].cur_attr.mat_idx = material
     store_mesh(s, points, indices, n_verts, n_tris)
-    ref m = s[unsafe_offset=0].meshes[len(s[unsafe_offset=0].meshes) - 1]
+    ref m = s[].meshes[len(s[].meshes) - 1]
     if Int(normals) != 0:
         for i in range(Int(n_verts) * 3):
             m.normals.append(normals[unsafe_offset=i])
@@ -121,60 +122,60 @@ def gz_scene_add_area_light(s: ScenePtr, xform: F32Ptr, points: F32Ptr, n_verts:
                             indices: I32Ptr, n_tris: Int32, r: Float32, g: Float32, b: Float32) abi("C"):
     """A one-sided emitter of radiance (r, g, b), transparent like a Cycles lamp."""
     set_static_ctm(s, xform)
-    s[unsafe_offset=0].cur_attr.mat_idx = Int32(-1)
-    s[unsafe_offset=0].cur_attr.is_alight = True
-    s[unsafe_offset=0].cur_attr.al_transparent = True
-    s[unsafe_offset=0].cur_attr.al_rgb = RGB(r, g, b)
+    s[].cur_attr.mat_idx = Int32(-1)
+    s[].cur_attr.is_alight = True
+    s[].cur_attr.al_transparent = True
+    s[].cur_attr.al_rgb = RGB(r, g, b)
     store_mesh(s, points, indices, n_verts, n_tris)
-    s[unsafe_offset=0].cur_attr.is_alight = False
-    s[unsafe_offset=0].cur_attr.al_transparent = False
+    s[].cur_attr.is_alight = False
+    s[].cur_attr.al_transparent = False
 
 def _add_infinite(s: ScenePtr, tex_idx: Int32, r: Float32, g: Float32, b: Float32):
-    s[unsafe_offset=0].inf_tex_idx.append(tex_idx)
-    s[unsafe_offset=0].inf_rgb.append(r); s[unsafe_offset=0].inf_rgb.append(g); s[unsafe_offset=0].inf_rgb.append(b)
+    s[].inf_tex_idx.append(tex_idx)
+    s[].inf_rgb.append(r); s[].inf_rgb.append(g); s[].inf_rgb.append(b)
     for ci in range(16):
-        s[unsafe_offset=0].inf_ctm.append(Float32(1) if ci % 5 == 0 else Float32(0))
-    s[unsafe_offset=0].inf_has_portal.append(Int32(0))
+        s[].inf_ctm.append(Float32(1) if ci % 5 == 0 else Float32(0))
+    s[].inf_has_portal.append(Int32(0))
     for _ in range(12):
-        s[unsafe_offset=0].inf_portal.append(Float32(0))
+        s[].inf_portal.append(Float32(0))
 
 @export
 def gz_scene_add_dome(s: ScenePtr, r: Float32, g: Float32, b: Float32) abi("C"):
     _add_infinite(s, Int32(-1), r, g, b)
 
 @export
-def gz_scene_add_dome_map(s: ScenePtr, path: Pointer[UInt8, MutUntrackedOrigin], r: Float32, g: Float32, b: Float32) abi("C"):
+def gz_scene_add_dome_map(s: ScenePtr, path: Ptr[UInt8], r: Float32, g: Float32, b: Float32) abi("C"):
     """`path` is an equal-area square image in world space."""
-    s[unsafe_offset=0].tex_names.append(String("__inf"))
-    s[unsafe_offset=0].tex_files.append(String(unsafe_from_utf8_ptr=path.as_imm()))
-    _add_infinite(s, Int32(len(s[unsafe_offset=0].tex_names) - 1), r, g, b)
+    s[].tex_names.append(String("__inf"))
+    s[].tex_files.append(String(unsafe_from_utf8_ptr=path.as_imm()))
+    _add_infinite(s, Int32(len(s[].tex_names) - 1), r, g, b)
 
 @export
 def gz_scene_add_distant(s: ScenePtr, dx: Float32, dy: Float32, dz: Float32,
                          r: Float32, g: Float32, b: Float32) abi("C"):
     """(dx, dy, dz) is the direction the light travels."""
-    s[unsafe_offset=0].distant_dirs.append(dx); s[unsafe_offset=0].distant_dirs.append(dy); s[unsafe_offset=0].distant_dirs.append(dz)
-    s[unsafe_offset=0].distant_rgbs.append(r); s[unsafe_offset=0].distant_rgbs.append(g); s[unsafe_offset=0].distant_rgbs.append(b)
+    s[].distant_dirs.append(dx); s[].distant_dirs.append(dy); s[].distant_dirs.append(dz)
+    s[].distant_rgbs.append(r); s[].distant_rgbs.append(g); s[].distant_rgbs.append(b)
 
 @export
 def gz_scene_set_camera(s: ScenePtr, world_to_camera: F32Ptr, fov_deg: Float32, width: Int32, height: Int32) abi("C"):
     """`world_to_camera` in Gonzales's camera convention (+z forward); `fov_deg` spans the shorter image axis."""
     for i in range(16):
-        s[unsafe_offset=0].cam2w_raw[i] = world_to_camera[unsafe_offset=i]
-    s[unsafe_offset=0].camera_fov = fov_deg
-    s[unsafe_offset=0].film_w = width
-    s[unsafe_offset=0].film_h = height
+        s[].cam2w_raw[i] = world_to_camera[unsafe_offset=i]
+    s[].camera_fov = fov_deg
+    s[].film_w = width
+    s[].film_h = height
 
 @export
 def gz_scene_set_lens(s: ScenePtr, radius: Float32, focal_distance: Float32) abi("C"):
     """A thin lens in scene units; radius 0 is a pinhole."""
-    s[unsafe_offset=0].lens_radius = radius
-    s[unsafe_offset=0].focal_distance = focal_distance
+    s[].lens_radius = radius
+    s[].focal_distance = focal_distance
 
 @export
 def gz_session_new(r: RendererPtr, s: ScenePtr, spp: Int32, max_depth: Int32) abi("C") -> OptionalPointer[RenderSession, MutUntrackedOrigin]:
     """Consumes the scene and puts it on the GPU; null if that fails."""
-    s[unsafe_offset=0].max_depth = max_depth
+    s[].max_depth = max_depth
     var psc = unsafe_alloc[ParsedScene_Mojo](1)
     var t0 = perf_counter_ns()
     finalize_scene(s, psc, False, curves_apart=env_on["GONZALES_RTCORE"]() and env_str["GONZALES_CURVE_BVH"]() != "0")
@@ -183,7 +184,7 @@ def gz_session_new(r: RendererPtr, s: ScenePtr, spp: Int32, max_depth: Int32) ab
     _ = s.unsafe_take_pointee()
     s.unsafe_free()
     mojo_apply_overrides(psc, spp, Int32(0), Int32(0))
-    var session = session_new(psc, r[unsafe_offset=0].sobol, spectral_handle(r[unsafe_offset=0].spectral), r[unsafe_offset=0].ctx)
+    var session = session_new(psc, r[].sobol, spectral_handle(r[].spectral), r[].ctx)
     if _is_real_ptr(session):
         return session
     return None
@@ -259,69 +260,69 @@ def gz_session_free(s: SessionPtr) abi("C"):
 @export
 def gz_scene_add_point(s: ScenePtr, x: Float32, y: Float32, z: Float32, r: Float32, g: Float32, b: Float32) abi("C"):
     """(r, g, b) is the radiant intensity."""
-    s[unsafe_offset=0].point_pos.append(x); s[unsafe_offset=0].point_pos.append(y); s[unsafe_offset=0].point_pos.append(z)
-    s[unsafe_offset=0].point_rgbs.append(r); s[unsafe_offset=0].point_rgbs.append(g); s[unsafe_offset=0].point_rgbs.append(b)
+    s[].point_pos.append(x); s[].point_pos.append(y); s[].point_pos.append(z)
+    s[].point_rgbs.append(r); s[].point_rgbs.append(g); s[].point_rgbs.append(b)
     for v in [Float32(0), Float32(0), Float32(1), Float32(-2), Float32(-2)]:
-        s[unsafe_offset=0].point_spot.append(v)
+        s[].point_spot.append(v)
 
 @export
 def gz_scene_add_sphere_light(s: ScenePtr, x: Float32, y: Float32, z: Float32, radius: Float32,
                               r: Float32, g: Float32, b: Float32) abi("C"):
     """(r, g, b) is the radiance."""
-    s[unsafe_offset=0].spheres.add(Point3f(x, y, z), radius, Int32(-1), Int32(-1), Int32(-1), True, RGB(r, g, b))
+    s[].spheres.add(Point3f(x, y, z), radius, Int32(-1), Int32(-1), Int32(-1), True, RGB(r, g, b))
 
 @export
 def gz_scene_add_hair(s: ScenePtr, sigma_r: Float32, sigma_g: Float32, sigma_b: Float32,
                       beta_m: Float32, beta_n: Float32, ior: Float32, alpha: Float32) abi("C") -> Int32:
     """Hair: pbrt's BSDF from absorption, roughnesses, index of refraction and scale tilt in degrees."""
-    var nm = NamedMaterial(String("m") + String(len(s[unsafe_offset=0].named_materials)))
+    var nm = NamedMaterial(String("m") + String(len(s[].named_materials)))
     nm.kind = MatKind.hair
     nm.albedo = RGB(sigma_r, sigma_g, sigma_b)
     nm.ior = ior
     nm.roughness_u = beta_m
     nm.roughness_v = beta_n
     nm.hair_alpha = alpha
-    s[unsafe_offset=0].named_materials.append(nm^)
-    return Int32(len(s[unsafe_offset=0].named_materials) - 1)
+    s[].named_materials.append(nm^)
+    return Int32(len(s[].named_materials) - 1)
 
 @export
 def gz_scene_set_subsurface(s: ScenePtr, material: Int32, weight: Float32, radius_r: Float32, radius_g: Float32,
                             radius_b: Float32, anisotropy: Float32, van_de_hulst: Int32) abi("C"):
     """Gives a coated diffuse a Cycles-style random-walk base: its share, mean free path per channel and anisotropy."""
-    ref nm = s[unsafe_offset=0].named_materials[Int(material)]
+    ref nm = s[].named_materials[Int(material)]
     nm.sss_weight = min(max(weight, Float32(0)), Float32(1))
     nm.sss_mfp = RGB(radius_r, radius_g, radius_b)
     nm.sss_g = min(max(anisotropy, Float32(-0.9)), Float32(0.9))
     nm.sss_van_de_hulst = van_de_hulst
 
 @export
-def gz_scene_set_emission(s: ScenePtr, material: Int32, texture: Pointer[UInt8, MutUntrackedOrigin]) abi("C"):
+def gz_scene_set_emission(s: ScenePtr, material: Int32, texture: Ptr[UInt8]) abi("C"):
     """Gives a material emitted radiance from an image of linear RGB (Blender's Principled emission colour times strength)."""
-    ref nm = s[unsafe_offset=0].named_materials[Int(material)]
+    ref nm = s[].named_materials[Int(material)]
     nm.emit_tex_idx = _register_texture(s, nm.name + "_emission", texture)
 
 @export
 def gz_scene_add_dielectric(s: ScenePtr, ior: Float32, alpha: Float32) abi("C") -> Int32:
     """Glass with GGX roughness `alpha` (0 is smooth)."""
-    var nm = NamedMaterial(String("m") + String(len(s[unsafe_offset=0].named_materials)))
+    var nm = NamedMaterial(String("m") + String(len(s[].named_materials)))
     nm.kind = MatKind.dielectric
     nm.ior = ior
     nm.roughness_u = alpha
     nm.roughness_v = alpha
-    s[unsafe_offset=0].named_materials.append(nm^)
-    return Int32(len(s[unsafe_offset=0].named_materials) - 1)
+    s[].named_materials.append(nm^)
+    return Int32(len(s[].named_materials) - 1)
 
 @export
 def gz_scene_add_curves(s: ScenePtr, control_points: F32Ptr, widths: F32Ptr, n_segments: Int32, material: Int32,
                         materials: I32Ptr) abi("C"):
     """Round cubic B-spline segments in world space: 4 control points and 2 diameters each.
     `materials` (per segment) overrides `material` when not null."""
-    ref st = s[unsafe_offset=0]
+    ref st = s[]
     var n = Int(n_segments)
     for i in range(n):
         var cp = control_points.unsafe_offset(12 * i)
         var mat = materials[unsafe_offset=i] if Int(materials) != 0 else material
-        st.curves.add(Point3f(cp[unsafe_offset=0], cp[unsafe_offset=1], cp[unsafe_offset=2]), Point3f(cp[unsafe_offset=3], cp[unsafe_offset=4], cp[unsafe_offset=5]), Point3f(cp[unsafe_offset=6], cp[unsafe_offset=7], cp[unsafe_offset=8]), Point3f(cp[unsafe_offset=9], cp[unsafe_offset=10], cp[unsafe_offset=11]),
+        st.curves.add(Point3f(cp[], cp[unsafe_offset=1], cp[unsafe_offset=2]), Point3f(cp[unsafe_offset=3], cp[unsafe_offset=4], cp[unsafe_offset=5]), Point3f(cp[unsafe_offset=6], cp[unsafe_offset=7], cp[unsafe_offset=8]), Point3f(cp[unsafe_offset=9], cp[unsafe_offset=10], cp[unsafe_offset=11]),
                       widths[unsafe_offset=2 * i], widths[unsafe_offset=2 * i + 1], mat, Int32(0), False, RGB(Float32(0)))
 
 @export
@@ -333,7 +334,7 @@ def gz_scene_set_shader(s: ScenePtr, material: Int32, slot: Int32, code: I32Ptr,
     var n = Int(n_words)
     if n < 1 or slot < Int32(0) or slot > Int32(4):
         return Int32(-1)
-    var base = Int32(len(s[unsafe_offset=0].tex_names))
+    var base = Int32(len(s[].tex_names))
     var words = List[Int32](capacity=n)
     for i in range(n):
         words.append(code[unsafe_offset=i])
@@ -347,12 +348,12 @@ def gz_scene_set_shader(s: ScenePtr, material: Int32, slot: Int32, code: I32Ptr,
     if pc != n:
         return Int32(-1)
     for k in range(Int(n_images)):
-        s[unsafe_offset=0].tex_names.append(String("__shader_image"))
-        s[unsafe_offset=0].tex_files.append(String(unsafe_from_utf8_ptr=images[unsafe_offset=k].as_imm()))
-    s[unsafe_offset=0].tex_names.append(String("__shader"))
-    s[unsafe_offset=0].tex_files.append(shader_texture_name(words))
-    var idx = Int32(len(s[unsafe_offset=0].tex_names) - 1)
-    ref nm = s[unsafe_offset=0].named_materials[Int(material)]
+        s[].tex_names.append(String("__shader_image"))
+        s[].tex_files.append(String(unsafe_from_utf8_ptr=images[unsafe_offset=k].as_imm()))
+    s[].tex_names.append(String("__shader"))
+    s[].tex_files.append(shader_texture_name(words))
+    var idx = Int32(len(s[].tex_names) - 1)
+    ref nm = s[].named_materials[Int(material)]
     if slot == Int32(0):
         nm.tex_idx = idx
         nm.albedo = RGB(Float32(1))

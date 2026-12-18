@@ -5,6 +5,7 @@ separate ranges in geometry.mojo (the last two sitting inside what had grown
 into the media section, not their own) -- each depends only on the core
 (Point3f/Vec3f/RGB/_is_real_ptr), confirmed by scanning each block with
 comments and docstrings stripped before moving it."""
+from gonzales.core.ptr import Ptr
 from std.memory.alloc import unsafe_alloc
 from std.math import max, min, sqrt
 from gonzales.scene.shapes.motion import MotionTable
@@ -38,11 +39,11 @@ struct AreaLight(TrivialRegisterPassable):
     # every consumer (PT NEE, VCM light paths and MIS, SPPM photons) divides
     # by. Dangling (curves, hand-built fixtures) falls back to a uniform pick,
     # which is only right when the triangles are equal.
-    var tri_cdf: Pointer[Float32, MutUntrackedOrigin]
+    var tri_cdf: Ptr[Float32]
 
     def __init__(out self, meshIdx: Int32, n_tris: Int32, emission: RGB, total_area: Float32,
                  kind: Int8, _pad0: Int8, _pad1: Int8, _pad2: Int8,
-                 tri_cdf: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()):
+                 tri_cdf: Ptr[Float32] = Ptr[Float32].unsafe_dangling()):
         self.meshIdx = meshIdx
         self.n_tris = n_tris
         self.emission = emission
@@ -129,9 +130,9 @@ struct InfiniteLight(TrivialRegisterPassable):
     var tex_idx: Int32   # -1 = solid colour, >= 0 = texture
     var cdf_w: Int32     # env-map pixel width (also CDF width; 0 = no texture)
     var cdf_h: Int32     # env-map pixel height
-    var cdf_ptr: Pointer[Float32, MutUntrackedOrigin]   # flat 2D CDF (marginal + conditional)
-    var pixels_ptr: Pointer[Float32, MutUntrackedOrigin] # raw HDR pixels, 3 floats/pixel (CPU only)
-    var world_to_light: Pointer[Float32, MutUntrackedOrigin]  # 16-float col-major inverse of light CTM
+    var cdf_ptr: Ptr[Float32]   # flat 2D CDF (marginal + conditional)
+    var pixels_ptr: Ptr[Float32] # raw HDR pixels, 3 floats/pixel (CPU only)
+    var world_to_light: Ptr[Float32]  # 16-float col-major inverse of light CTM
     # pbrt-v4 portal (`LightSource "infinite" "point3 portal" [...]`): restricts
     # this light to the solid angle actually visible through a world-space
     # quadrilateral (p0,p1,p2,p3, wound in order) instead of the whole sphere --
@@ -160,7 +161,7 @@ struct InfiniteLight(TrivialRegisterPassable):
         return portal_passes(origin, emit_dir, self.portal_p0, self.portal_p1, self.portal_p3, False)
 
 # Flat 2D sampling table of an equal-area environment map: (ih+1) marginal entries, then ih rows of (iw+1) conditional entries.
-def env_build_cdf(pixels: Pointer[Float32, MutUntrackedOrigin], iw: Int, ih: Int) -> Pointer[Float32, MutUntrackedOrigin]:
+def env_build_cdf(pixels: Ptr[Float32], iw: Int, ih: Int) -> Ptr[Float32]:
     var cdf_size = (ih + 1) + ih * (iw + 1)
     var cdf_buf = unsafe_alloc[Float32](cdf_size)
     var row_sums = unsafe_alloc[Float32](ih)
@@ -173,7 +174,7 @@ def env_build_cdf(pixels: Pointer[Float32, MutUntrackedOrigin], iw: Int, ih: Int
             var lum = Float32(0.2126) * r2 + Float32(0.7152) * g2 + Float32(0.0722) * b2
             row_sum += lum
         row_sums[unsafe_offset=ry] = row_sum
-    cdf_buf[unsafe_offset=0] = Float32(0.0)
+    cdf_buf[] = Float32(0.0)
     for ry in range(ih):
         cdf_buf[unsafe_offset=ry + 1] = cdf_buf[unsafe_offset=ry] + row_sums[unsafe_offset=ry]
     var total = cdf_buf[unsafe_offset=ih]
@@ -200,7 +201,7 @@ def env_build_cdf(pixels: Pointer[Float32, MutUntrackedOrigin], iw: Int, ih: Int
 
 
 # 2x2 box average of an RGB map (odd edges dropped).
-def env_downsample(pixels: Pointer[Float32, MutUntrackedOrigin], iw: Int, ih: Int) -> Pointer[Float32, MutUntrackedOrigin]:
+def env_downsample(pixels: Ptr[Float32], iw: Int, ih: Int) -> Ptr[Float32]:
     var ow = iw // 2
     var oh = ih // 2
     var out = unsafe_alloc[Float32](ow * oh * 3)
@@ -226,9 +227,9 @@ struct LightSampler(TrivialRegisterPassable):
     """Area-light picker: the power CDF (cdf[0]=0, cdf[n]=1, pdf[i] = cdf[i+1] - cdf[i], mixed with uniform) and pbrt's
     light tree over every emissive triangle and curve light (light_tree.mojo), header only when off. Built at parse
     time; on GPU both pointers are patched to device memory."""
-    var cdf: Pointer[Float32, MutUntrackedOrigin]
+    var cdf: Ptr[Float32]
     var n: Int32
-    var tree: Pointer[UInt32, MutUntrackedOrigin]
+    var tree: Ptr[UInt32]
 
 
 @fieldwise_init
@@ -291,7 +292,7 @@ def area_light_side_pdf(al: AreaLight) -> Float32:
 
 
 @always_inline
-def point_light_at(motion: MotionTable, lights: Pointer[PointLight, MutUntrackedOrigin], k: Int) -> PointLight:
+def point_light_at(motion: MotionTable, lights: Ptr[PointLight], k: Int) -> PointLight:
     """Point light k placed at the motion table's time."""
     var l = lights[unsafe_offset=k]
     var (moving, m) = motion.placement(motion.point_index, k)
@@ -308,7 +309,7 @@ def point_light_at(motion: MotionTable, lights: Pointer[PointLight, MutUntracked
 
 
 @always_inline
-def distant_light_at(motion: MotionTable, lights: Pointer[DistantLight, MutUntrackedOrigin], k: Int) -> DistantLight:
+def distant_light_at(motion: MotionTable, lights: Ptr[DistantLight], k: Int) -> DistantLight:
     """Distant light k turned to the motion table's time."""
     var l = lights[unsafe_offset=k]
     var (moving, m) = motion.placement(motion.distant_index, k)

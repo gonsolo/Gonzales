@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.math import abs
 from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, TestSuite
@@ -9,25 +10,25 @@ comptime EPS: Float32 = 1e-4
 def _close(a: Float32, b: Float32) -> Bool:
     return abs(a - b) < EPS
 
-def _identity(m: Pointer[Float32, MutUntrackedOrigin]):
+def _identity(m: Ptr[Float32]):
     for i in range(16):
         m[unsafe_offset=i] = Float32(0)
-    m[unsafe_offset=0] = Float32(1)
+    m[] = Float32(1)
     m[unsafe_offset=5] = Float32(1)
     m[unsafe_offset=10] = Float32(1)
     m[unsafe_offset=15] = Float32(1)
 
-def _translation(m: Pointer[Float32, MutUntrackedOrigin], tx: Float32, ty: Float32, tz: Float32):
+def _translation(m: Ptr[Float32], tx: Float32, ty: Float32, tz: Float32):
     # Column-major: flat[col*4+row] = matrix[row,col]. Translation lives in
     # column 3 (indices 12,13,14) — matches _psc_handle_translate in pbrt_parser.mojo.
     _identity(m)
     m[unsafe_offset=12] = tx; m[unsafe_offset=13] = ty; m[unsafe_offset=14] = tz
 
-def _scale(m: Pointer[Float32, MutUntrackedOrigin], sx: Float32, sy: Float32, sz: Float32):
+def _scale(m: Ptr[Float32], sx: Float32, sy: Float32, sz: Float32):
     _identity(m)
-    m[unsafe_offset=0] = sx; m[unsafe_offset=5] = sy; m[unsafe_offset=10] = sz
+    m[] = sx; m[unsafe_offset=5] = sy; m[unsafe_offset=10] = sz
 
-def _mat_close(a: Pointer[Float32, MutUntrackedOrigin], b: Pointer[Float32, MutUntrackedOrigin]) -> Bool:
+def _mat_close(a: Ptr[Float32], b: Ptr[Float32]) -> Bool:
     for i in range(16):
         if not _close(a[unsafe_offset=i], b[unsafe_offset=i]):
             return False
@@ -144,10 +145,10 @@ def test_matrix_invert_singular_writes_identity_and_reports_failure() raises:
 def test_transform_points_identity_leaves_points_unchanged() raises:
     var id = unsafe_alloc[Float32](16); _identity(id)
     var pts_in = unsafe_alloc[Float32](4)
-    pts_in[unsafe_offset=0] = Float32(1.0); pts_in[unsafe_offset=1] = Float32(2.0); pts_in[unsafe_offset=2] = Float32(3.0); pts_in[unsafe_offset=3] = Float32(1.0)
+    pts_in[] = Float32(1.0); pts_in[unsafe_offset=1] = Float32(2.0); pts_in[unsafe_offset=2] = Float32(3.0); pts_in[unsafe_offset=3] = Float32(1.0)
     var pts_out = unsafe_alloc[Float32](4)
     transform_points(id, pts_in, Int32(1), pts_out)
-    assert_true(_close(pts_out[unsafe_offset=0], Float32(1.0)))
+    assert_true(_close(pts_out[], Float32(1.0)))
     assert_true(_close(pts_out[unsafe_offset=1], Float32(2.0)))
     assert_true(_close(pts_out[unsafe_offset=2], Float32(3.0)))
     id.unsafe_free(); pts_in.unsafe_free(); pts_out.unsafe_free()
@@ -155,10 +156,10 @@ def test_transform_points_identity_leaves_points_unchanged() raises:
 def test_transform_points_translation_moves_by_exact_vector() raises:
     var t = unsafe_alloc[Float32](16); _translation(t, Float32(10.0), Float32(-5.0), Float32(2.0))
     var pts_in = unsafe_alloc[Float32](4)
-    pts_in[unsafe_offset=0] = Float32(1.0); pts_in[unsafe_offset=1] = Float32(1.0); pts_in[unsafe_offset=2] = Float32(1.0); pts_in[unsafe_offset=3] = Float32(1.0)
+    pts_in[] = Float32(1.0); pts_in[unsafe_offset=1] = Float32(1.0); pts_in[unsafe_offset=2] = Float32(1.0); pts_in[unsafe_offset=3] = Float32(1.0)
     var pts_out = unsafe_alloc[Float32](4)
     transform_points(t, pts_in, Int32(1), pts_out)
-    assert_true(_close(pts_out[unsafe_offset=0], Float32(11.0)))
+    assert_true(_close(pts_out[], Float32(11.0)))
     assert_true(_close(pts_out[unsafe_offset=1], Float32(-4.0)))
     assert_true(_close(pts_out[unsafe_offset=2], Float32(3.0)))
     t.unsafe_free(); pts_in.unsafe_free(); pts_out.unsafe_free()
@@ -166,11 +167,11 @@ def test_transform_points_translation_moves_by_exact_vector() raises:
 def test_transform_points_scale_scales_coordinates_exactly() raises:
     var s = unsafe_alloc[Float32](16); _scale(s, Float32(2.0), Float32(3.0), Float32(-1.0))
     var pts_in = unsafe_alloc[Float32](8)
-    pts_in[unsafe_offset=0] = Float32(1.0); pts_in[unsafe_offset=1] = Float32(2.0); pts_in[unsafe_offset=2] = Float32(3.0); pts_in[unsafe_offset=3] = Float32(1.0)
+    pts_in[] = Float32(1.0); pts_in[unsafe_offset=1] = Float32(2.0); pts_in[unsafe_offset=2] = Float32(3.0); pts_in[unsafe_offset=3] = Float32(1.0)
     pts_in[unsafe_offset=4] = Float32(-2.0); pts_in[unsafe_offset=5] = Float32(0.5); pts_in[unsafe_offset=6] = Float32(4.0); pts_in[unsafe_offset=7] = Float32(1.0)
     var pts_out = unsafe_alloc[Float32](8)
     transform_points(s, pts_in, Int32(2), pts_out)
-    assert_true(_close(pts_out[unsafe_offset=0], Float32(2.0)))
+    assert_true(_close(pts_out[], Float32(2.0)))
     assert_true(_close(pts_out[unsafe_offset=1], Float32(6.0)))
     assert_true(_close(pts_out[unsafe_offset=2], Float32(-3.0)))
     assert_true(_close(pts_out[unsafe_offset=4], Float32(-4.0)))
@@ -192,10 +193,10 @@ def test_transform_normal_follows_a_rotated_instance() raises:
     var buf = unsafe_alloc[Float32](16)
     for i in range(16): buf[unsafe_offset=i] = w2o[i]
     var n_in = unsafe_alloc[Float32](3)
-    n_in[unsafe_offset=0] = 1.0; n_in[unsafe_offset=1] = 0.0; n_in[unsafe_offset=2] = 0.0
+    n_in[] = 1.0; n_in[unsafe_offset=1] = 0.0; n_in[unsafe_offset=2] = 0.0
     var n_out = unsafe_alloc[Float32](3)
     transform_normals(buf, n_in, Int32(1), n_out)
-    assert_true(_close(n_out[unsafe_offset=0], 0.0) and _close(n_out[unsafe_offset=1], 1.0))
+    assert_true(_close(n_out[], 0.0) and _close(n_out[unsafe_offset=1], 1.0))
     buf.unsafe_free(); n_in.unsafe_free(); n_out.unsafe_free()
 
 def test_transform_normals_identity_leaves_normal_unchanged() raises:
@@ -203,10 +204,10 @@ def test_transform_normals_identity_leaves_normal_unchanged() raises:
     identity transform the inverse is itself, so the normal passes through."""
     var id = unsafe_alloc[Float32](16); _identity(id)
     var n_in = unsafe_alloc[Float32](3)
-    n_in[unsafe_offset=0] = Float32(0.0); n_in[unsafe_offset=1] = Float32(1.0); n_in[unsafe_offset=2] = Float32(0.0)
+    n_in[] = Float32(0.0); n_in[unsafe_offset=1] = Float32(1.0); n_in[unsafe_offset=2] = Float32(0.0)
     var n_out = unsafe_alloc[Float32](3)
     transform_normals(id, n_in, Int32(1), n_out)
-    assert_true(_close(n_out[unsafe_offset=0], Float32(0.0)))
+    assert_true(_close(n_out[], Float32(0.0)))
     assert_true(_close(n_out[unsafe_offset=1], Float32(1.0)))
     assert_true(_close(n_out[unsafe_offset=2], Float32(0.0)))
     id.unsafe_free(); n_in.unsafe_free(); n_out.unsafe_free()
@@ -218,10 +219,10 @@ def test_transform_normals_uniform_scale_inverse_rescales_normal() raises:
     var k = Float32(2.0)
     var inv_s = unsafe_alloc[Float32](16); _scale(inv_s, Float32(1.0) / k, Float32(1.0) / k, Float32(1.0) / k)
     var n_in = unsafe_alloc[Float32](3)
-    n_in[unsafe_offset=0] = Float32(0.0); n_in[unsafe_offset=1] = Float32(0.0); n_in[unsafe_offset=2] = Float32(1.0)
+    n_in[] = Float32(0.0); n_in[unsafe_offset=1] = Float32(0.0); n_in[unsafe_offset=2] = Float32(1.0)
     var n_out = unsafe_alloc[Float32](3)
     transform_normals(inv_s, n_in, Int32(1), n_out)
-    assert_true(_close(n_out[unsafe_offset=0], Float32(0.0)))
+    assert_true(_close(n_out[], Float32(0.0)))
     assert_true(_close(n_out[unsafe_offset=1], Float32(0.0)))
     assert_true(_close(n_out[unsafe_offset=2], Float32(0.5)))
     inv_s.unsafe_free(); n_in.unsafe_free(); n_out.unsafe_free()

@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.ffi import external_call
 from max.gpu import block_idx, thread_idx, block_dim
 from max.gpu.host import CUstream
@@ -14,7 +15,7 @@ from gonzales.scene.shapes.primitives import TriangleMesh
 # backend that's actually faster than gonzales's existing software-BVH GPU
 # path, not just correct).
 
-comptime VulkanInteropHandle = Pointer[UInt8, MutUntrackedOrigin]
+comptime VulkanInteropHandle = Ptr[UInt8]
 
 def vulkaninterop_create(elem_count: Int64) -> VulkanInteropHandle:
     return external_call["vulkaninterop_create", VulkanInteropHandle, Int64](elem_count)
@@ -24,8 +25,8 @@ def vulkaninterop_create(elem_count: Int64) -> VulkanInteropHandle:
 # owning=False)` to read/write it with ordinary enqueue_function kernels --
 # `owning=False` is essential, this memory is owned by the interop context
 # (freed by vulkaninterop_destroy), not by the DeviceBuffer wrapper.
-def vulkaninterop_get_cuda_ptr(interop: VulkanInteropHandle) -> Pointer[Float32, MutUntrackedOrigin]:
-    return external_call["vulkaninterop_get_cuda_ptr", Pointer[Float32, MutUntrackedOrigin],
+def vulkaninterop_get_cuda_ptr(interop: VulkanInteropHandle) -> Ptr[Float32]:
+    return external_call["vulkaninterop_get_cuda_ptr", Ptr[Float32],
         VulkanInteropHandle](interop)
 
 # Enqueues one GPU-side round trip on `cuda_stream` (get one via
@@ -44,7 +45,7 @@ def vulkaninterop_destroy(interop: VulkanInteropHandle):
 # standalone C/CUDA test) -- lives in the package rather than the test file
 # itself since fresh kernel definitions at `mojo run` top level for a
 # standalone test script were not picked up for GPU codegen correctly.
-def vulkaninterop_fill_kernel_test(data: Pointer[Float32, MutUntrackedOrigin], n: Int32, base: Float32):
+def vulkaninterop_fill_kernel_test(data: Ptr[Float32], n: Int32, base: Float32):
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
     if tid < Int(n):
         data[unsafe_offset=tid] = base + Float32(tid)
@@ -53,7 +54,7 @@ def vulkaninterop_fill_kernel_test(data: Pointer[Float32, MutUntrackedOrigin], n
 # Stage 2: real VK_KHR_ray_query tracing through the same interop mechanism.
 # ---------------------------------------------------------------------------
 
-comptime VulkanInteropRtSceneHandle = Pointer[UInt8, MutUntrackedOrigin]
+comptime VulkanInteropRtSceneHandle = Ptr[UInt8]
 
 # Builds an interop-AND-ray-query-capable scene from gonzales's own
 # TriangleMesh data (same field-for-field-mirror trick as vulkanrt.mojo's
@@ -84,34 +85,34 @@ comptime VulkanInteropRtSceneHandle = Pointer[UInt8, MutUntrackedOrigin]
 # n_curve_leaves=0/n_curves=0 for a scene with no curves -- byte-identical
 # to before curve support existed. Returns a null handle on failure.
 def vulkaninterop_rt_create_scene(
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
+    meshes: Ptr[TriangleMesh],
     mesh_count: Int64,
-    point_counts: Pointer[Int64, MutUntrackedOrigin],
-    vertex_index_counts: Pointer[Int64, MutUntrackedOrigin],
+    point_counts: Ptr[Int64],
+    vertex_index_counts: Ptr[Int64],
     template_count: Int64,
-    template_mesh_start: Pointer[Int64, MutUntrackedOrigin],
-    template_mesh_end: Pointer[Int64, MutUntrackedOrigin],
+    template_mesh_start: Ptr[Int64],
+    template_mesh_end: Ptr[Int64],
     instance_count: Int64,
-    instance_obj_to_world: Pointer[Float32, MutUntrackedOrigin],
-    instance_template_idx: Pointer[Int32, MutUntrackedOrigin],
+    instance_obj_to_world: Ptr[Float32],
+    instance_template_idx: Ptr[Int32],
     n_curve_leaves: Int64,
-    curve_leaf_aabbs: Pointer[Float32, MutUntrackedOrigin],
-    curve_leaf_curve_idx: Pointer[Int32, MutUntrackedOrigin],
-    curve_leaf_piece_info: Pointer[Int32, MutUntrackedOrigin],
-    curve_leaf_mat_idx: Pointer[Int32, MutUntrackedOrigin],
+    curve_leaf_aabbs: Ptr[Float32],
+    curve_leaf_curve_idx: Ptr[Int32],
+    curve_leaf_piece_info: Ptr[Int32],
+    curve_leaf_mat_idx: Ptr[Int32],
     n_curves: Int64,
-    curve_data: Pointer[Float32, MutUntrackedOrigin],
-    curve_n_pieces: Pointer[Int32, MutUntrackedOrigin],
+    curve_data: Ptr[Float32],
+    curve_n_pieces: Ptr[Int32],
     max_rays: Int64,
 ) -> VulkanInteropRtSceneHandle:
     return external_call["vulkaninterop_rt_create_scene", VulkanInteropRtSceneHandle,
-        Pointer[TriangleMesh, MutUntrackedOrigin], Int64,
-        Pointer[Int64, MutUntrackedOrigin], Pointer[Int64, MutUntrackedOrigin],
-        Int64, Pointer[Int64, MutUntrackedOrigin], Pointer[Int64, MutUntrackedOrigin],
-        Int64, Pointer[Float32, MutUntrackedOrigin], Pointer[Int32, MutUntrackedOrigin],
-        Int64, Pointer[Float32, MutUntrackedOrigin],
-        Pointer[Int32, MutUntrackedOrigin], Pointer[Int32, MutUntrackedOrigin], Pointer[Int32, MutUntrackedOrigin],
-        Int64, Pointer[Float32, MutUntrackedOrigin], Pointer[Int32, MutUntrackedOrigin],
+        Ptr[TriangleMesh], Int64,
+        Ptr[Int64], Ptr[Int64],
+        Int64, Ptr[Int64], Ptr[Int64],
+        Int64, Ptr[Float32], Ptr[Int32],
+        Int64, Ptr[Float32],
+        Ptr[Int32], Ptr[Int32], Ptr[Int32],
+        Int64, Ptr[Float32], Ptr[Int32],
         Int64](
         meshes, mesh_count, point_counts, vertex_index_counts,
         template_count, template_mesh_start, template_mesh_end,
@@ -125,8 +126,8 @@ def vulkaninterop_rt_create_scene(
 # (ox,oy,oz,tmin,dx,dy,dz,tmax) layout vulkanrt_trace_rays takes). Wrap with
 # DeviceBuffer[DType.float32](ctx, ptr, max_rays * 8, owning=False) to
 # write ray data directly from a Mojo kernel -- no host round trip.
-def vulkaninterop_rt_get_rays_ptr(scene: VulkanInteropRtSceneHandle) -> Pointer[Float32, MutUntrackedOrigin]:
-    return external_call["vulkaninterop_rt_get_rays_ptr", Pointer[Float32, MutUntrackedOrigin],
+def vulkaninterop_rt_get_rays_ptr(scene: VulkanInteropRtSceneHandle) -> Ptr[Float32]:
+    return external_call["vulkaninterop_rt_get_rays_ptr", Ptr[Float32],
         VulkanInteropRtSceneHandle](scene)
 
 # CUDA device pointer for the shared results buffer (max_rays * 32 bytes,
@@ -139,8 +140,8 @@ def vulkaninterop_rt_get_rays_ptr(scene: VulkanInteropRtSceneHandle) -> Pointer[
 # vulkaninterop_unpack_results_kernel (gpu.mojo) for the instancing decode
 # and the curve decode (hitFlag==2 -- fields mean something different there,
 # see that kernel's own comment).
-def vulkaninterop_rt_get_results_ptr(scene: VulkanInteropRtSceneHandle) -> Pointer[Float32, MutUntrackedOrigin]:
-    return external_call["vulkaninterop_rt_get_results_ptr", Pointer[Float32, MutUntrackedOrigin],
+def vulkaninterop_rt_get_results_ptr(scene: VulkanInteropRtSceneHandle) -> Ptr[Float32]:
+    return external_call["vulkaninterop_rt_get_results_ptr", Ptr[Float32],
         VulkanInteropRtSceneHandle](scene)
 
 # Enqueues one GPU-side ray-query dispatch on `cuda_stream`, tracing the
@@ -156,21 +157,21 @@ def vulkaninterop_rt_trace(scene: VulkanInteropRtSceneHandle, ray_count: Int32, 
 # in out_address[0].
 def vulkaninterop_rt_debug_read_as(
     scene: VulkanInteropRtSceneHandle, kind: Int32, index: Int32,
-    dst: Pointer[UInt8, MutUntrackedOrigin], capacity: Int64,
-    out_address: Pointer[UInt64, MutUntrackedOrigin],
+    dst: Ptr[UInt8], capacity: Int64,
+    out_address: Ptr[UInt64],
 ) -> Int64:
     return external_call["vulkaninterop_rt_debug_read_as", Int64,
-        VulkanInteropRtSceneHandle, Int32, Int32, Pointer[UInt8, MutUntrackedOrigin], Int64,
-        Pointer[UInt64, MutUntrackedOrigin]](scene, kind, index, dst, capacity, out_address)
+        VulkanInteropRtSceneHandle, Int32, Int32, Ptr[UInt8], Int64,
+        Ptr[UInt64]](scene, kind, index, dst, capacity, out_address)
 
 # --rt-hardware on an instanced scene: ordinary meshes become merged chunks (one BLAS + one TLAS instance each); call before create_scene.
 def vulkaninterop_rt_set_merge_ordinary(on: Int32):
     external_call["vulkaninterop_rt_set_merge_ordinary", NoneType, Int32](on)
 
 # Chunk of every ordinary mesh (-1 for template meshes); returns the chunk count.
-def vulkaninterop_rt_chunk_info(scene: VulkanInteropRtSceneHandle, chunk_of_mesh: Pointer[Int64, MutUntrackedOrigin], n: Int64) -> Int64:
+def vulkaninterop_rt_chunk_info(scene: VulkanInteropRtSceneHandle, chunk_of_mesh: Ptr[Int64], n: Int64) -> Int64:
     return external_call["vulkaninterop_rt_chunk_info", Int64,
-        VulkanInteropRtSceneHandle, Pointer[Int64, MutUntrackedOrigin], Int64](scene, chunk_of_mesh, n)
+        VulkanInteropRtSceneHandle, Ptr[Int64], Int64](scene, chunk_of_mesh, n)
 
 def vulkaninterop_rt_destroy_scene(scene: VulkanInteropRtSceneHandle):
     external_call["vulkaninterop_rt_destroy_scene", NoneType, VulkanInteropRtSceneHandle](scene)
@@ -179,11 +180,11 @@ def vulkaninterop_rt_destroy_scene(scene: VulkanInteropRtSceneHandle):
 # write 3 known test rays directly into the interop rays buffer (same
 # reasoning as vulkaninterop_fill_kernel_test for living in the package
 # rather than the test file).
-def vulkaninterop_rt_write_test_rays_kernel(rays: Pointer[Float32, MutUntrackedOrigin]):
+def vulkaninterop_rt_write_test_rays_kernel(rays: Ptr[Float32]):
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
     if i == 0:
         # Hits mesh 0's triangle at (0.25, 0.25).
-        rays[unsafe_offset=0] = Float32(0.25); rays[unsafe_offset=1] = Float32(0.25); rays[unsafe_offset=2] = Float32(-1.0); rays[unsafe_offset=3] = Float32(0.001)
+        rays[] = Float32(0.25); rays[unsafe_offset=1] = Float32(0.25); rays[unsafe_offset=2] = Float32(-1.0); rays[unsafe_offset=3] = Float32(0.001)
         rays[unsafe_offset=4] = Float32(0.0);  rays[unsafe_offset=5] = Float32(0.0);  rays[unsafe_offset=6] = Float32(1.0);  rays[unsafe_offset=7] = Float32(10.0)
     elif i == 1:
         # Hits mesh 1's triangle at (5.25, 0.25).

@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.math import abs
 from std.testing import assert_true, TestSuite
 from gonzales.core.spectrum import sample_wavelengths, SampledWavelengths, visible_wavelength_pdf, rgb_to_spectral_sample, rgb_illuminant_to_spectral_sample, spectral_sample_to_rgb, SpectralContext, spectral_handle, LAMBDA_MIN, LAMBDA_MAX, N_SPECTRAL_SAMPLES
@@ -28,9 +29,9 @@ comptime N_TRIALS = 2000
 # fields are unpacked at each call site: handle.coeffs, handle.res,
 # handle.cie_x, handle.cie_y, handle.cie_z, handle.d65.
 def _roundtrip(
-    coeffs: Pointer[Float32, MutUntrackedOrigin], res: Int,
-    cie_x: Pointer[Float32, MutUntrackedOrigin], cie_y: Pointer[Float32, MutUntrackedOrigin],
-    cie_z: Pointer[Float32, MutUntrackedOrigin], d65: Pointer[Float32, MutUntrackedOrigin],
+    coeffs: Ptr[Float32], res: Int,
+    cie_x: Ptr[Float32], cie_y: Ptr[Float32],
+    cie_z: Ptr[Float32], d65: Ptr[Float32],
     r: Float32, g: Float32, b: Float32,
 ) -> Tuple[Float32, Float32, Float32]:
     """A bare reflectance spectrum is fit assuming it's viewed under a D65

@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.ffi import external_call
 from gonzales.scene.shapes.primitives import TriangleMesh
 
@@ -20,7 +21,7 @@ def vulkanrt_smoke_test() -> Int32:
 # destroy_scene below). Mirrors viewer.mojo's ViewerHandle pattern -- a
 # UInt8* stays away from the !kgen.pointer<none> representation Mojo
 # rejects.
-comptime VulkanRtSceneHandle = Pointer[UInt8, MutUntrackedOrigin]
+comptime VulkanRtSceneHandle = Ptr[UInt8]
 
 # Task #162 step 2: build a real Vulkan RT scene (one BLAS per mesh, one
 # TLAS instancing all of them with an identity transform) directly from
@@ -34,14 +35,14 @@ comptime VulkanRtSceneHandle = Pointer[UInt8, MutUntrackedOrigin]
 # Returns a null handle on failure (extension unsupported, device creation
 # failed, AS build failed) -- check before calling vulkanrt_trace_ray.
 def vulkanrt_build_scene(
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
+    meshes: Ptr[TriangleMesh],
     mesh_count: Int64,
-    point_counts: Pointer[Int64, MutUntrackedOrigin],
-    vertex_index_counts: Pointer[Int64, MutUntrackedOrigin],
+    point_counts: Ptr[Int64],
+    vertex_index_counts: Ptr[Int64],
 ) -> VulkanRtSceneHandle:
     return external_call["vulkanrt_build_scene", VulkanRtSceneHandle,
-        Pointer[TriangleMesh, MutUntrackedOrigin], Int64,
-        Pointer[Int64, MutUntrackedOrigin], Pointer[Int64, MutUntrackedOrigin]](
+        Ptr[TriangleMesh], Int64,
+        Ptr[Int64], Ptr[Int64]](
         meshes, mesh_count, point_counts, vertex_index_counts)
 
 # Traces one ray against a scene built by vulkanrt_build_scene. Returns 1 on
@@ -54,15 +55,15 @@ def vulkanrt_trace_ray(
     ox: Float32, oy: Float32, oz: Float32,
     dx: Float32, dy: Float32, dz: Float32,
     t_min: Float32, t_max: Float32,
-    out_t: Pointer[Float32, MutUntrackedOrigin],
-    out_mesh: Pointer[Int32, MutUntrackedOrigin],
-    out_triangle: Pointer[Int32, MutUntrackedOrigin],
+    out_t: Ptr[Float32],
+    out_mesh: Ptr[Int32],
+    out_triangle: Ptr[Int32],
 ) -> Int32:
     return external_call["vulkanrt_trace_ray", Int32,
         VulkanRtSceneHandle,
         Float32, Float32, Float32, Float32, Float32, Float32, Float32, Float32,
-        Pointer[Float32, MutUntrackedOrigin], Pointer[Int32, MutUntrackedOrigin],
-        Pointer[Int32, MutUntrackedOrigin]](
+        Ptr[Float32], Ptr[Int32],
+        Ptr[Int32]](
         scene, ox, oy, oz, dx, dy, dz, t_min, t_max, out_t, out_mesh, out_triangle)
 
 # Destroys a scene built by vulkanrt_build_scene.
@@ -86,19 +87,19 @@ def vulkanrt_destroy_scene(scene: VulkanRtSceneHandle):
 def vulkanrt_trace_rays(
     scene: VulkanRtSceneHandle,
     ray_count: Int32,
-    rays: Pointer[Float32, MutUntrackedOrigin],
-    out_t: Pointer[Float32, MutUntrackedOrigin],
-    out_u: Pointer[Float32, MutUntrackedOrigin],
-    out_v: Pointer[Float32, MutUntrackedOrigin],
-    out_mesh: Pointer[Int32, MutUntrackedOrigin],
-    out_triangle: Pointer[Int32, MutUntrackedOrigin],
-    out_hit: Pointer[UInt8, MutUntrackedOrigin],
+    rays: Ptr[Float32],
+    out_t: Ptr[Float32],
+    out_u: Ptr[Float32],
+    out_v: Ptr[Float32],
+    out_mesh: Ptr[Int32],
+    out_triangle: Ptr[Int32],
+    out_hit: Ptr[UInt8],
 ) -> Int32:
     return external_call["vulkanrt_trace_rays", Int32,
-        VulkanRtSceneHandle, Int32, Pointer[Float32, MutUntrackedOrigin],
-        Pointer[Float32, MutUntrackedOrigin], Pointer[Float32, MutUntrackedOrigin],
-        Pointer[Float32, MutUntrackedOrigin], Pointer[Int32, MutUntrackedOrigin],
-        Pointer[Int32, MutUntrackedOrigin], Pointer[UInt8, MutUntrackedOrigin]](
+        VulkanRtSceneHandle, Int32, Ptr[Float32],
+        Ptr[Float32], Ptr[Float32],
+        Ptr[Float32], Ptr[Int32],
+        Ptr[Int32], Ptr[UInt8]](
         scene, ray_count, rays, out_t, out_u, out_v, out_mesh, out_triangle, out_hit)
 
 # Research helper (docs/rtcore): copies a built acceleration structure's bytes to host memory. kind 0 = BLAS `index`,
@@ -106,9 +107,9 @@ def vulkanrt_trace_rays(
 # Pass a null `dst` to only query the size/address.
 def vulkanrt_debug_read_as(
     scene: VulkanRtSceneHandle, kind: Int32, index: Int32,
-    dst: Pointer[UInt8, MutUntrackedOrigin], capacity: Int64,
-    out_address: Pointer[UInt64, MutUntrackedOrigin],
+    dst: Ptr[UInt8], capacity: Int64,
+    out_address: Ptr[UInt64],
 ) -> Int64:
     return external_call["vulkanrt_debug_read_as", Int64,
-        VulkanRtSceneHandle, Int32, Int32, Pointer[UInt8, MutUntrackedOrigin], Int64,
-        Pointer[UInt64, MutUntrackedOrigin]](scene, kind, index, dst, capacity, out_address)
+        VulkanRtSceneHandle, Int32, Int32, Ptr[UInt8], Int64,
+        Ptr[UInt64]](scene, kind, index, dst, capacity, out_address)

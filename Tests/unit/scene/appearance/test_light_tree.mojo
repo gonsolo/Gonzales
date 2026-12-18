@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.math import abs, sqrt
 from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, assert_equal, TestSuite
@@ -21,7 +22,7 @@ def _flat(n: Int) -> List[Int]:
     return b^
 
 
-def _blob(words: List[UInt32]) -> Pointer[UInt32, MutUntrackedOrigin]:
+def _blob(words: List[UInt32]) -> Ptr[UInt32]:
     var t = unsafe_alloc[UInt32](len(words))
     for i in range(len(words)):
         t[unsafe_offset=i] = words[i]
@@ -42,7 +43,7 @@ def test_pmf_sums_to_one_and_matches_sample() raises:
     var pcg = PCG32(7, 1)
     var bounds = _scene(300, pcg)
     var t = _blob(build_light_tree(bounds, _flat(len(bounds))))
-    var single = List[Pointer[UInt32, MutUntrackedOrigin]]()
+    var single = List[Ptr[UInt32]]()
     for e in range(len(bounds)):
         var one = List[LightBounds]()
         one.append(bounds[e])

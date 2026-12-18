@@ -1,4 +1,5 @@
 """What the path tracer's material shaders share: hit geometry, spectra, shadow rays, Russian roulette."""
+from gonzales.core.ptr import Ptr
 from std.sys import size_of
 from std.math import sqrt, abs
 from gonzales.core.geometry import offset_point, offset_eps, RGB, Point3f, Vec3f, dot, face_toward, cross, Frame, INV_PI, _is_real_ptr, _atan2f, Point2f
@@ -45,8 +46,8 @@ def gi_pending_x1_init() -> GIPendingX1:
 @always_inline
 def area_light_hit_cos(
     inter: Intersection,
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    instances: Pointer[Instance, MutUntrackedOrigin],
+    meshes: Ptr[TriangleMesh],
+    instances: Ptr[Instance],
     ray_dir: Vec3f,
     motion: MotionTable,
 ) -> Float32:
@@ -73,8 +74,8 @@ def area_light_hit_cos(
 @always_inline
 def curve_light_hit(
     inter: Intersection,
-    curves: Pointer[Curve, MutUntrackedOrigin],
-    area_lights: Pointer[AreaLight, MutUntrackedOrigin],
+    curves: Ptr[Curve],
+    area_lights: Ptr[AreaLight],
     n_area_lights: Int,
     ray_dir: Vec3f,
 ) -> Tuple[Int, Float32]:
@@ -113,7 +114,7 @@ def _shading_normal(
     bu: Float32, bv: Float32,
     geo_normal: Vec3f,
     instance_idx: Int32 = Int32(-1),
-    instances: Pointer[Instance, MutUntrackedOrigin] = Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(),
+    instances: Ptr[Instance] = Ptr[Instance].unsafe_dangling(),
     *, motion: MotionTable,
 ) -> Vec3f:
     """Interpolate per-vertex shading normals with barycentric (bu, bv).
@@ -134,7 +135,7 @@ def _shading_normal(
 
 
 @always_inline
-def _ptex_missed(textures: Pointer[GpuTexture, MutUntrackedOrigin], n_textures: Int, ti: Int,
+def _ptex_missed(textures: Ptr[GpuTexture], n_textures: Int, ti: Int,
                  inter: Intersection, mesh: TriangleMesh, fp_width: Float32, v0: Int = 0, v1: Int = 0, v2: Int = 0,
                  bounce: Int = 0, tiled_only: Bool = False) -> Bool:
     """Whether texture `ti` is a paged Ptex whose face at this hit is coarser than the lookup needs and can
@@ -157,7 +158,7 @@ def _ptex_missed(textures: Pointer[GpuTexture, MutUntrackedOrigin], n_textures: 
             var pw0 = Float32(1.0) - inter.u - inter.v
             pu = pw0 * mesh_uv(mesh, v0)[0] + inter.u * mesh_uv(mesh, v1)[0] + inter.v * mesh_uv(mesh, v2)[0]
             pv = pw0 * mesh_uv(mesh, v0)[1] + inter.u * mesh_uv(mesh, v1)[1] + inter.v * mesh_uv(mesh, v2)[1]
-        return ptex_tiled_missing(tex, face, pu, pv, fp_width) and tex.pool[unsafe_offset=0] != UInt8(0)
+        return ptex_tiled_missing(tex, face, pu, pv, fp_width) and tex.pool[] != UInt8(0)
     if tiled_only:
         return False
     var want = Int(entry[unsafe_offset=6])
@@ -166,7 +167,7 @@ def _ptex_missed(textures: Pointer[GpuTexture, MutUntrackedOrigin], n_textures: 
         return False
     if need > want:
         _ptex_ask(tex, entry, face, need)   # a withheld sample always has its request placed
-    return tex.pool[unsafe_offset=0] != UInt8(0)
+    return tex.pool[] != UInt8(0)
 
 
 # ── Shading frame helper ──────────────────────────────────────────────────────
@@ -175,12 +176,12 @@ def _ptex_missed(textures: Pointer[GpuTexture, MutUntrackedOrigin], n_textures: 
 # Returns (geom_normal_ff, ray_dir, ray_org).
 @always_inline
 def _geom_normal_and_ray(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     p0: Vec3f,
     p1: Vec3f,
     p2: Vec3f,
     instance_idx: Int32 = Int32(-1),
-    instances: Pointer[Instance, MutUntrackedOrigin] = Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(),
+    instances: Ptr[Instance] = Ptr[Instance].unsafe_dangling(),
     n_obj: Vec3f = Vec3f(0, 0, 0),   # nonzero: this object-space normal instead of the triangle's (a displaced hit)
     *, motion: MotionTable,
 ) -> Tuple[Vec3f, Vec3f, Vec3f]:
@@ -210,9 +211,9 @@ def _geom_normal_and_ray(
 # unlike the triangle path there is no object/world transform to apply.
 @always_inline
 def _sphere_geom_normal_and_ray(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     inter: Intersection,
-    spheres: Pointer[Sphere, MutUntrackedOrigin],
+    spheres: Ptr[Sphere],
     motion: MotionTable,
 ) -> Tuple[Vec3f, Vec3f, Vec3f]:
     var sph = motion.sphere(spheres, Int(inter.primId.id1))
@@ -230,8 +231,8 @@ def _sphere_geom_normal_and_ray(
 
 
 @always_inline
-def _hit_curve(inter: Intersection, curves: Pointer[Curve, MutUntrackedOrigin],
-               instances: Pointer[Instance, MutUntrackedOrigin], motion: MotionTable) -> Curve:
+def _hit_curve(inter: Intersection, curves: Ptr[Curve],
+               instances: Ptr[Instance], motion: MotionTable) -> Curve:
     """The curve a hit is on, in world space. A curve of an object template is stored in the template's
     space; its control points go through the hit instance's transform (a cubic's control points transform
     like the curve) and its widths through that transform's mean scale."""
@@ -250,10 +251,10 @@ def _hit_curve(inter: Intersection, curves: Pointer[Curve, MutUntrackedOrigin],
 
 @always_inline
 def _curve_geom_normal_and_ray(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     inter: Intersection,
-    curves: Pointer[Curve, MutUntrackedOrigin],
-    instances: Pointer[Instance, MutUntrackedOrigin] = Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(),
+    curves: Ptr[Curve],
+    instances: Ptr[Instance] = Ptr[Instance].unsafe_dangling(),
     *, motion: MotionTable,
 ) -> Tuple[Vec3f, Vec3f, Vec3f]:
     var rd = Vec3f(path_ptr[].ray.direction.x, path_ptr[].ray.direction.y, path_ptr[].ray.direction.z)
@@ -288,8 +289,8 @@ def _curve_geom_normal_and_ray(
 
 
 @always_inline
-def _curve_extra_offset(inter: Intersection, curves: Pointer[Curve, MutUntrackedOrigin],
-                        instances: Pointer[Instance, MutUntrackedOrigin] = Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(),
+def _curve_extra_offset(inter: Intersection, curves: Ptr[Curve],
+                        instances: Ptr[Instance] = Ptr[Instance].unsafe_dangling(),
                         *, motion: MotionTable) -> Float32:
     """Radius-scaled origin offset for a ray leaving a curve hit (same rule as shade_hair); 0 for other primitives."""
     if inter.primId.type != PrimKind.curve or not _is_real_ptr(curves):
@@ -312,22 +313,22 @@ def _curve_extra_offset(inter: Intersection, curves: Pointer[Curve, MutUntracked
 # False the caller must deactivate the path without reading anything else.
 @always_inline
 def _hit_geom(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     inter: Intersection,
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    spheres: Pointer[Sphere, MutUntrackedOrigin],
+    meshes: Ptr[TriangleMesh],
+    spheres: Ptr[Sphere],
     instance_idx: Int32 = Int32(-1),
-    instances: Pointer[Instance, MutUntrackedOrigin] = Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(),
-    curves: Pointer[Curve, MutUntrackedOrigin] = Pointer[Curve, MutUntrackedOrigin].unsafe_dangling(),
+    instances: Ptr[Instance] = Ptr[Instance].unsafe_dangling(),
+    curves: Ptr[Curve] = Ptr[Curve].unsafe_dangling(),
     *, motion: MotionTable,
 ) -> Tuple[Bool, Bool, Vec3f, Vec3f, Vec3f, TriangleMesh, Int, Int, Int]:
     """Returns (ok, is_sphere, geo_normal, ray_dir, ray_org, mesh, v0, v1, v2). A curve hit (non-hair material) counts as is_sphere: no mesh, no UVs."""
     if inter.primId.type == PrimKind.curve and _is_real_ptr(curves):
         var crv = _curve_geom_normal_and_ray(path_ptr, inter, curves, instances, motion=motion)
-        return (True, True, crv[0], crv[1], crv[2], meshes[unsafe_offset=0], 0, 0, 0)
+        return (True, True, crv[0], crv[1], crv[2], meshes[], 0, 0, 0)
     if inter.primId.type == PrimKind.sphere:
         var sph_r = _sphere_geom_normal_and_ray(path_ptr, inter, spheres, motion)
-        return (True, True, sph_r[0], sph_r[1], sph_r[2], meshes[unsafe_offset=0], 0, 0, 0)
+        return (True, True, sph_r[0], sph_r[1], sph_r[2], meshes[], 0, 0, 0)
     var (mesh, v0, v1, v2, ok) = _get_tri_verts(inter, meshes)
     if not ok:
         var z = Vec3f(Float32(0.0), Float32(0.0), Float32(0.0))
@@ -470,7 +471,7 @@ def _shadow_blocked(ctx: ShadeContext, origin: Vec3f, dir: Vec3f, tmax: Float32,
 
 @always_inline
 def _shadow_contribute[enqueue_shadow: Bool, defer_only: Bool = False](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     ctx: ShadeContext,
     origin: Vec3f,
     dir: Vec3f,
@@ -566,7 +567,7 @@ comptime BOUNCE_NONE = -1   # not a bounce Cycles counts (a subsurface boundary)
 
 
 @always_inline
-def _count_bounce(path_ptr: Pointer[PathState, MutUntrackedOrigin], cycles: SIMD[DType.int32, 4], kind: Int):
+def _count_bounce(path_ptr: Ptr[PathState], cycles: SIMD[DType.int32, 4], kind: Int):
     """Cycles' diffuse, glossy and transmission bounce limits: past one, the path ends at its next scattering."""
     if cycles[3] == 0 or kind < 0:
         return
@@ -578,7 +579,7 @@ def _count_bounce(path_ptr: Pointer[PathState, MutUntrackedOrigin], cycles: SIMD
 
 @always_inline
 def _apply_russian_roulette(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     cycles: SIMD[DType.int32, 4],
     pcg: PCG32,
     u_rr: Float32,
@@ -631,7 +632,7 @@ def spawn_origin(hit_point: Vec3f, geo_n: Vec3f, dir: Vec3f) -> Vec3f:
 
 
 def _finish_delta_bounce(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     cycles: SIMD[DType.int32, 4],
     mut pcg: PCG32,
     bs: BxDFSample,
@@ -675,8 +676,8 @@ def _apply_normal_map_sphere[use_gpu: Bool](
     center: Vec3f,
     hit_point: Vec3f,
     geom_normal: Vec3f,
-    tex_filenames: Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin],
-    textures: Pointer[GpuTexture, MutUntrackedOrigin],
+    tex_filenames: Ptr[Ptr[UInt8]],
+    textures: Ptr[GpuTexture],
     n_textures: Int,
 ) -> Vec3f:
     """Analytic-sphere counterpart to `_apply_normal_map` -- no mesh/UVs
@@ -752,13 +753,13 @@ def _apply_normal_map_sphere[use_gpu: Bool](
 # once a non-specular scatter has cleared it to -1.
 @always_inline
 def _pt_hit_footprint(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     mat: Material,
     cam: CameraFootprint,
-    instances: Pointer[Instance, MutUntrackedOrigin],
+    instances: Ptr[Instance],
     mesh: TriangleMesh, v0: Int, v1: Int, v2: Int,
     inter: Intersection, ray_org: Vec3f, ray_dir: Vec3f,
-    textures: Pointer[GpuTexture, MutUntrackedOrigin], n_textures: Int,
+    textures: Ptr[GpuTexture], n_textures: Int,
     motion: MotionTable,
 ) -> Tuple[TriWorld, UVFootprint]:
     var tri = tri_world(mesh, v0, v1, v2, inter.primId.instanceIdx, instances, motion)
@@ -787,7 +788,7 @@ def _pt_hit_footprint(
 # The shading normal comes back turned toward wo (face_toward).
 @always_inline
 def _build_geom_context_full[use_gpu: Bool](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     inter: Intersection,
     mat: Material,
     ctx: ShadeContext,
@@ -832,8 +833,8 @@ def _build_geom_context_full[use_gpu: Bool](
 # the path's sampler_dim counter.
 @always_inline
 def _draw_sobol_8(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
-    sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
+    sobol_matrices: Ptr[UInt32],
 ) -> SobolSamples8:
     var _sidx = Int(path_ptr[].sobol_idx)
     var _sdim = Int(path_ptr[].sampler_dim)

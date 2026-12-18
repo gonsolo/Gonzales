@@ -1,6 +1,7 @@
 """BVH2 builds on the GPU: H-PLOC (Benthin et al., HPG 2024) over sorted Morton codes, written out in bvh.build_bvh2's
 depth-first layout. Segments (contiguous primitive ranges) get trees of their own: the segment id sits above the Morton
 bits, so each segment is one node of the radix tree, and its clusters merge down to one root without leaving it."""
+from gonzales.core.ptr import Ptr, typed_ptr
 from std.math import ceildiv
 from std.atomic import Atomic, Ordering, fence
 from std.sys.info import is_nvidia_gpu
@@ -44,9 +45,6 @@ def _buf[T: AnyType](ctx: DeviceContext, n: Int) raises -> DeviceBuffer[DType.ui
     return dev_buf(ctx, max(n, 1) * size_of[T]())
 
 
-@always_inline
-def _p[T: AnyType](mut b: DeviceBuffer[DType.uint8]) -> Pointer[T, MutUntrackedOrigin]:
-    return b.unsafe_ptr().unsafe_bitcast[T]().unsafe_origin_cast[MutUntrackedOrigin]()
 
 
 @always_inline
@@ -73,7 +71,7 @@ def _half_area(lx: Float32, ly: Float32, lz: Float32, hx: Float32, hy: Float32, 
 
 
 @always_inline
-def _seg_of(seg_start: Pointer[Int32, MutUntrackedOrigin], nseg: Int, i: Int) -> Int:
+def _seg_of(seg_start: Ptr[Int32], nseg: Int, i: Int) -> Int:
     var a = 0
     var b = nseg - 1
     while a < b:
@@ -87,7 +85,7 @@ def _seg_of(seg_start: Pointer[Int32, MutUntrackedOrigin], nseg: Int, i: Int) ->
 
 # ---- exclusive scan of Int32 ----
 
-def _scan_kernel(data: Pointer[Int32, MutUntrackedOrigin], n_dp: Int64, sums: Pointer[Int32, MutUntrackedOrigin]):
+def _scan_kernel(data: Ptr[Int32], n_dp: Int64, sums: Ptr[Int32]):
     var n = Int(n_dp)
     var sh = stack_allocation[TPB, Scalar[DType.int32], address_space=AddressSpace.shared]()
     var k = Int(thread_idx.x)
@@ -117,33 +115,33 @@ def _scan_kernel(data: Pointer[Int32, MutUntrackedOrigin], n_dp: Int64, sums: Po
         sums[unsafe_offset=Int(block_idx.x)] = acc
 
 
-def _scan_add_kernel(data: Pointer[Int32, MutUntrackedOrigin], n_dp: Int64, sums: Pointer[Int32, MutUntrackedOrigin]):
+def _scan_add_kernel(data: Ptr[Int32], n_dp: Int64, sums: Ptr[Int32]):
     var i = _tid()
     if i < Int(n_dp):
         data[unsafe_offset=i] += sums[unsafe_offset=i // (TPB * 4)]
 
 
-def _exclusive_scan(ctx: DeviceContext, data: Pointer[Int32, MutUntrackedOrigin], n: Int) raises:
+def _exclusive_scan(ctx: DeviceContext, data: Ptr[Int32], n: Int) raises:
     var nb = ceildiv(n, TPB * 4)
     var sums = _buf[Int32](ctx, nb)
-    ctx.enqueue_function[_scan_kernel](data, Int64(n), _p[Int32](sums), grid_dim=nb, block_dim=TPB)
+    ctx.enqueue_function[_scan_kernel](data, Int64(n), typed_ptr[Int32](sums), grid_dim=nb, block_dim=TPB)
     if nb > 1:
-        _exclusive_scan(ctx, _p[Int32](sums), nb)
-        ctx.enqueue_function[_scan_add_kernel](data, Int64(n), _p[Int32](sums), grid_dim=ceildiv(n, TPB), block_dim=TPB)
+        _exclusive_scan(ctx, typed_ptr[Int32](sums), nb)
+        ctx.enqueue_function[_scan_add_kernel](data, Int64(n), typed_ptr[Int32](sums), grid_dim=ceildiv(n, TPB), block_dim=TPB)
     ctx.synchronize()
     _ = sums^                                            # a buffer goes back to the pool when dropped, run or not
 
 
 # ---- keys: centroid bounds per segment, Morton codes ----
 
-def _bounds_init_kernel(sb: Pointer[Int32, MutUntrackedOrigin], nseg_dp: Int64):
+def _bounds_init_kernel(sb: Ptr[Int32], nseg_dp: Int64):
     var t = _tid()
     if t < Int(nseg_dp) * 6:
         sb[unsafe_offset=t] = _ord(Float32(1e30)) if t % 6 < 3 else _ord(Float32(-1e30))
 
 
-def _bounds_kernel(boxes: Pointer[Float32, MutUntrackedOrigin], n_dp: Int64, seg_start: Pointer[Int32, MutUntrackedOrigin], nseg_dp: Int64,
-                   sb: Pointer[Int32, MutUntrackedOrigin]):
+def _bounds_kernel(boxes: Ptr[Float32], n_dp: Int64, seg_start: Ptr[Int32], nseg_dp: Int64,
+                   sb: Ptr[Int32]):
     """Centroid bounds per segment; a block inside one segment reduces before its atomics."""
     var n = Int(n_dp); var nseg = Int(nseg_dp)
     var t = _tid()
@@ -151,7 +149,7 @@ def _bounds_kernel(boxes: Pointer[Float32, MutUntrackedOrigin], n_dp: Int64, seg
     var hi = SIMD[DType.float32, 4](Float32(-1e30))
     if t < n:
         var b = boxes.unsafe_offset(6 * t)
-        lo = SIMD[DType.float32, 4](b[unsafe_offset=0] + b[unsafe_offset=3], b[unsafe_offset=1] + b[unsafe_offset=4],
+        lo = SIMD[DType.float32, 4](b[] + b[unsafe_offset=3], b[unsafe_offset=1] + b[unsafe_offset=4],
                                     b[unsafe_offset=2] + b[unsafe_offset=5], Float32(0)) * Float32(0.5)
         hi = lo
     var first = Int(block_idx.x) * TPB
@@ -190,8 +188,8 @@ def _expand(v: UInt32) -> UInt32:
     return x
 
 
-def _morton_kernel(boxes: Pointer[Float32, MutUntrackedOrigin], n_dp: Int64, seg_start: Pointer[Int32, MutUntrackedOrigin], nseg_dp: Int64,
-                   sb: Pointer[Int32, MutUntrackedOrigin], bits_dp: Int64, keys: Pointer[UInt32, MutUntrackedOrigin], vals: Pointer[Int32, MutUntrackedOrigin]):
+def _morton_kernel(boxes: Ptr[Float32], n_dp: Int64, seg_start: Ptr[Int32], nseg_dp: Int64,
+                   sb: Ptr[Int32], bits_dp: Int64, keys: Ptr[UInt32], vals: Ptr[Int32]):
     var t = _tid()
     if t >= Int(n_dp):
         return
@@ -212,7 +210,7 @@ def _morton_kernel(boxes: Pointer[Float32, MutUntrackedOrigin], n_dp: Int64, seg
 # ---- stable LSD radix sort, four bits a pass ----
 
 @always_inline
-def _digits(keys: Pointer[UInt32, MutUntrackedOrigin], n: Int, base: Int, shift: Int) -> U16x16:
+def _digits(keys: Ptr[UInt32], n: Int, base: Int, shift: Int) -> U16x16:
     var lanes = U16x16(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
     var cnt = U16x16(0)
     for j in range(ITEMS):
@@ -241,15 +239,15 @@ def _block_scan16(v: U16x16) -> Tuple[U16x16, U16x16]:
     return (acc - v, sh.unsafe_load[width=16](16 * (TPB - 1)))
 
 
-def _radix_hist_kernel(keys: Pointer[UInt32, MutUntrackedOrigin], n_dp: Int64, shift_dp: Int64, hist: Pointer[Int32, MutUntrackedOrigin], nb_dp: Int64):
+def _radix_hist_kernel(keys: Ptr[UInt32], n_dp: Int64, shift_dp: Int64, hist: Ptr[Int32], nb_dp: Int64):
     var k = Int(thread_idx.x)
     var r = _block_scan16(_digits(keys, Int(n_dp), Int(block_idx.x) * TPB * ITEMS + k * ITEMS, Int(shift_dp)))
     if k < 16:
         hist[unsafe_offset=k * Int(nb_dp) + Int(block_idx.x)] = Int32(r[1][k])
 
 
-def _radix_scatter_kernel(keys: Pointer[UInt32, MutUntrackedOrigin], vals: Pointer[Int32, MutUntrackedOrigin], keys_out: Pointer[UInt32, MutUntrackedOrigin],
-                          vals_out: Pointer[Int32, MutUntrackedOrigin], n_dp: Int64, shift_dp: Int64, hist: Pointer[Int32, MutUntrackedOrigin], nb_dp: Int64):
+def _radix_scatter_kernel(keys: Ptr[UInt32], vals: Ptr[Int32], keys_out: Ptr[UInt32],
+                          vals_out: Ptr[Int32], n_dp: Int64, shift_dp: Int64, hist: Ptr[Int32], nb_dp: Int64):
     var n = Int(n_dp); var shift = Int(shift_dp); var nb = Int(nb_dp)
     var base = Int(block_idx.x) * TPB * ITEMS + Int(thread_idx.x) * ITEMS
     var run = _block_scan16(_digits(keys, n, base, shift))[0]
@@ -271,10 +269,10 @@ def _radix_sort(ctx: DeviceContext, mut keys: DeviceBuffer[DType.uint8], mut val
     var vals2 = _buf[Int32](ctx, n)
     var shift = 0
     while shift < key_bits:
-        ctx.enqueue_function[_radix_hist_kernel](_p[UInt32](keys), Int64(n), Int64(shift), _p[Int32](hist), Int64(nb), grid_dim=nb, block_dim=TPB)
-        _exclusive_scan(ctx, _p[Int32](hist), 16 * nb)
-        ctx.enqueue_function[_radix_scatter_kernel](_p[UInt32](keys), _p[Int32](vals), _p[UInt32](keys2), _p[Int32](vals2), Int64(n), Int64(shift),
-                                                    _p[Int32](hist), Int64(nb), grid_dim=nb, block_dim=TPB)
+        ctx.enqueue_function[_radix_hist_kernel](typed_ptr[UInt32](keys), Int64(n), Int64(shift), typed_ptr[Int32](hist), Int64(nb), grid_dim=nb, block_dim=TPB)
+        _exclusive_scan(ctx, typed_ptr[Int32](hist), 16 * nb)
+        ctx.enqueue_function[_radix_scatter_kernel](typed_ptr[UInt32](keys), typed_ptr[Int32](vals), typed_ptr[UInt32](keys2), typed_ptr[Int32](vals2), Int64(n), Int64(shift),
+                                                    typed_ptr[Int32](hist), Int64(nb), grid_dim=nb, block_dim=TPB)
         swap(keys, keys2)
         swap(vals, vals2)
         shift += 4
@@ -285,40 +283,40 @@ def _radix_sort(ctx: DeviceContext, mut keys: DeviceBuffer[DType.uint8], mut val
 # ---- H-PLOC ----
 
 @always_inline
-def _delta(keys: Pointer[UInt32, MutUntrackedOrigin], i: Int) -> UInt64:
+def _delta(keys: Ptr[UInt32], i: Int) -> UInt64:
     """How far apart sorted keys i and i + 1 are; equal keys by index."""
     var x = keys[unsafe_offset=i] ^ keys[unsafe_offset=i + 1]
     return (UInt64(x) << 32) | UInt64(UInt32(i ^ (i + 1)))
 
 
 @always_inline
-def _exchange(p: Pointer[Int32, MutUntrackedOrigin], v: Int32) -> Int32:
+def _exchange(p: Ptr[Int32], v: Int32) -> Int32:
     var e = Int32(-1)
     while not Atomic.compare_exchange[success_ordering=Ordering.relaxed, failure_ordering=Ordering.relaxed](p, e, v):
         pass
     return e
 
 
-def _leaves_kernel(boxes: Pointer[Float32, MutUntrackedOrigin], vals: Pointer[Int32, MutUntrackedOrigin], n_dp: Int64,
-                   nbox: Pointer[Float32, MutUntrackedOrigin], nl: Pointer[Int32, MutUntrackedOrigin], nr: Pointer[Int32, MutUntrackedOrigin],
-                   ncnt: Pointer[Int32, MutUntrackedOrigin], nsize: Pointer[Int32, MutUntrackedOrigin], ncost: Pointer[Float32, MutUntrackedOrigin],
-                   cl: Pointer[Int32, MutUntrackedOrigin], pidx: Pointer[Int32, MutUntrackedOrigin]):
+def _leaves_kernel(boxes: Ptr[Float32], vals: Ptr[Int32], n_dp: Int64,
+                   nbox: Ptr[Float32], nl: Ptr[Int32], nr: Ptr[Int32],
+                   ncnt: Ptr[Int32], nsize: Ptr[Int32], ncost: Ptr[Float32],
+                   cl: Ptr[Int32], pidx: Ptr[Int32]):
     var i = _tid()
     if i >= Int(n_dp):
         return
     var b = boxes.unsafe_offset(6 * Int(vals[unsafe_offset=i]))
-    nbox.unsafe_store(8 * i, SIMD[DType.float32, 4](b[unsafe_offset=0], b[unsafe_offset=1], b[unsafe_offset=2], Float32(0)))
+    nbox.unsafe_store(8 * i, SIMD[DType.float32, 4](b[], b[unsafe_offset=1], b[unsafe_offset=2], Float32(0)))
     nbox.unsafe_store(8 * i + 4, SIMD[DType.float32, 4](b[unsafe_offset=3], b[unsafe_offset=4], b[unsafe_offset=5], Float32(0)))
     nl[unsafe_offset=i] = Int32(-1); nr[unsafe_offset=i] = Int32(i)
     ncnt[unsafe_offset=i] = Int32(1); nsize[unsafe_offset=i] = Int32(1)
-    ncost[unsafe_offset=i] = _half_area(b[unsafe_offset=0], b[unsafe_offset=1], b[unsafe_offset=2], b[unsafe_offset=3], b[unsafe_offset=4], b[unsafe_offset=5])
+    ncost[unsafe_offset=i] = _half_area(b[], b[unsafe_offset=1], b[unsafe_offset=2], b[unsafe_offset=3], b[unsafe_offset=4], b[unsafe_offset=5])
     cl[unsafe_offset=i] = Int32(i); pidx[unsafe_offset=i] = Int32(-1)
 
 
-def _hploc_kernel(keys: Pointer[UInt32, MutUntrackedOrigin], n_dp: Int64, seg_shift_dp: Int64, min_leaf_dp: Int64, max_leaf_dp: Int64,
-                  cl: Pointer[Int32, MutUntrackedOrigin], pidx: Pointer[Int32, MutUntrackedOrigin], counter: Pointer[Int32, MutUntrackedOrigin],
-                  nbox: Pointer[Float32, MutUntrackedOrigin], nl: Pointer[Int32, MutUntrackedOrigin], nr: Pointer[Int32, MutUntrackedOrigin],
-                  ncnt: Pointer[Int32, MutUntrackedOrigin], nsize: Pointer[Int32, MutUntrackedOrigin], ncost: Pointer[Float32, MutUntrackedOrigin]):
+def _hploc_kernel(keys: Ptr[UInt32], n_dp: Int64, seg_shift_dp: Int64, min_leaf_dp: Int64, max_leaf_dp: Int64,
+                  cl: Ptr[Int32], pidx: Ptr[Int32], counter: Ptr[Int32],
+                  nbox: Ptr[Float32], nl: Ptr[Int32], nr: Ptr[Int32],
+                  ncnt: Ptr[Int32], nsize: Ptr[Int32], ncost: Ptr[Float32]):
     """Each thread climbs the radix tree from its leaf (Apetrei's bottom-up build); the second child to arrive goes on. A
     range larger than THRESH (or a whole segment) is reduced by its warp: PLOC merges of mutual nearest neighbours down to
     THRESH clusters (one for a whole segment), stored at the front of the range."""
@@ -438,16 +436,16 @@ def _hploc_kernel(keys: Pointer[UInt32, MutUntrackedOrigin], n_dp: Int64, seg_sh
 
 # ---- depth-first layout ----
 
-def _roots_kernel(cl: Pointer[Int32, MutUntrackedOrigin], seg_start: Pointer[Int32, MutUntrackedOrigin], nseg_dp: Int64, nsize: Pointer[Int32, MutUntrackedOrigin],
-                  roots: Pointer[Int32, MutUntrackedOrigin]):
+def _roots_kernel(cl: Ptr[Int32], seg_start: Ptr[Int32], nseg_dp: Int64, nsize: Ptr[Int32],
+                  roots: Ptr[Int32]):
     var s = _tid()
     if s < Int(nseg_dp):
         roots[unsafe_offset=s] = nsize[unsafe_offset=Int(cl[unsafe_offset=Int(seg_start[unsafe_offset=s])])]
 
 
-def _front_kernel(cl: Pointer[Int32, MutUntrackedOrigin], seg_start: Pointer[Int32, MutUntrackedOrigin], nseg_dp: Int64, nsize: Pointer[Int32, MutUntrackedOrigin],
-                  roots: Pointer[Int32, MutUntrackedOrigin], dfs: Pointer[Int32, MutUntrackedOrigin], pst: Pointer[Int32, MutUntrackedOrigin],
-                  front: Pointer[Int32, MutUntrackedOrigin], total: Pointer[Int32, MutUntrackedOrigin]):
+def _front_kernel(cl: Ptr[Int32], seg_start: Ptr[Int32], nseg_dp: Int64, nsize: Ptr[Int32],
+                  roots: Ptr[Int32], dfs: Ptr[Int32], pst: Ptr[Int32],
+                  front: Ptr[Int32], total: Ptr[Int32]):
     var s = _tid()
     var nseg = Int(nseg_dp)
     if s >= nseg:
@@ -457,14 +455,14 @@ def _front_kernel(cl: Pointer[Int32, MutUntrackedOrigin], seg_start: Pointer[Int
     pst[unsafe_offset=r] = seg_start[unsafe_offset=s]
     front[unsafe_offset=s] = Int32(r)
     if s == nseg - 1:
-        total[unsafe_offset=0] = roots[unsafe_offset=s] + nsize[unsafe_offset=r]
+        total[] = roots[unsafe_offset=s] + nsize[unsafe_offset=r]
 
 
-def _layout_kernel(front: Pointer[Int32, MutUntrackedOrigin], nfront_dp: Int64, next: Pointer[Int32, MutUntrackedOrigin], nnext: Pointer[Int32, MutUntrackedOrigin],
-                   dfs: Pointer[Int32, MutUntrackedOrigin], pst: Pointer[Int32, MutUntrackedOrigin], nbox: Pointer[Float32, MutUntrackedOrigin],
-                   nl: Pointer[Int32, MutUntrackedOrigin], nr: Pointer[Int32, MutUntrackedOrigin], ncnt: Pointer[Int32, MutUntrackedOrigin],
-                   nsize: Pointer[Int32, MutUntrackedOrigin], vals: Pointer[Int32, MutUntrackedOrigin], dst: Pointer[BVH2Node, MutUntrackedOrigin],
-                   order: Pointer[Int32, MutUntrackedOrigin], below: Pointer[Int32, MutUntrackedOrigin], first: Pointer[Int32, MutUntrackedOrigin], ranges_dp: Int64):
+def _layout_kernel(front: Ptr[Int32], nfront_dp: Int64, next: Ptr[Int32], nnext: Ptr[Int32],
+                   dfs: Ptr[Int32], pst: Ptr[Int32], nbox: Ptr[Float32],
+                   nl: Ptr[Int32], nr: Ptr[Int32], ncnt: Ptr[Int32],
+                   nsize: Ptr[Int32], vals: Ptr[Int32], dst: Ptr[BVH2Node],
+                   order: Ptr[Int32], below: Ptr[Int32], first: Ptr[Int32], ranges_dp: Int64):
     """One level: writes the front's nodes (dfs -1: inside a leaf) and their primitives' slots; the children go next.
     No early return: the warp appends the children together."""
     var t = _tid()
@@ -510,12 +508,12 @@ def _read_int(ctx: DeviceContext, mut b: DeviceBuffer[DType.uint8]) raises -> In
     var h = unsafe_alloc[UInt8](len(b))
     ctx.enqueue_copy(h, b)
     ctx.synchronize()
-    var v = Int(h.unsafe_bitcast[Int32]()[unsafe_offset=0])
+    var v = Int(h.unsafe_bitcast[Int32]()[])
     h.unsafe_free()
     return v
 
 
-def gpu_morton_sort(ctx: DeviceContext, boxes: Pointer[Float32, MutUntrackedOrigin], n: Int, seg_start: Pointer[Int32, MutUntrackedOrigin],
+def gpu_morton_sort(ctx: DeviceContext, boxes: Ptr[Float32], n: Int, seg_start: Ptr[Int32],
                     nseg: Int) raises -> Tuple[DeviceBuffer[DType.uint8], DeviceBuffer[DType.uint8], Int]:
     """(keys, primitives in key order, Morton bits per axis); a segment's keys sort before the next one's."""
     var seg_bits = 0
@@ -523,18 +521,18 @@ def gpu_morton_sort(ctx: DeviceContext, boxes: Pointer[Float32, MutUntrackedOrig
         seg_bits += 1
     var bits = min(10, (32 - seg_bits) // 3)
     var sb = _buf[Int32](ctx, 6 * nseg)
-    ctx.enqueue_function[_bounds_init_kernel](_p[Int32](sb), Int64(nseg), grid_dim=ceildiv(6 * nseg, TPB), block_dim=TPB)
-    ctx.enqueue_function[_bounds_kernel](boxes, Int64(n), seg_start, Int64(nseg), _p[Int32](sb), grid_dim=ceildiv(n, TPB), block_dim=TPB)
+    ctx.enqueue_function[_bounds_init_kernel](typed_ptr[Int32](sb), Int64(nseg), grid_dim=ceildiv(6 * nseg, TPB), block_dim=TPB)
+    ctx.enqueue_function[_bounds_kernel](boxes, Int64(n), seg_start, Int64(nseg), typed_ptr[Int32](sb), grid_dim=ceildiv(n, TPB), block_dim=TPB)
     var keys = _buf[UInt32](ctx, n)
     var vals = _buf[Int32](ctx, n)
-    ctx.enqueue_function[_morton_kernel](boxes, Int64(n), seg_start, Int64(nseg), _p[Int32](sb), Int64(bits), _p[UInt32](keys), _p[Int32](vals),
+    ctx.enqueue_function[_morton_kernel](boxes, Int64(n), seg_start, Int64(nseg), typed_ptr[Int32](sb), Int64(bits), typed_ptr[UInt32](keys), typed_ptr[Int32](vals),
                                          grid_dim=ceildiv(n, TPB), block_dim=TPB)
     _radix_sort(ctx, keys, vals, n, 3 * bits + seg_bits)
     _ = sb^
     return (keys^, vals^, bits)
 
 
-def gpu_build_bvh2(ctx: DeviceContext, boxes: Pointer[Float32, MutUntrackedOrigin], n: Int, seg_start: Pointer[Int32, MutUntrackedOrigin], nseg: Int,
+def gpu_build_bvh2(ctx: DeviceContext, boxes: Ptr[Float32], n: Int, seg_start: Ptr[Int32], nseg: Int,
                    min_leaf: Int = 1, max_leaf: Int = 4, ranges: Bool = False) raises -> GpuBvh:
     """`boxes`: six floats per primitive, on the device; `seg_start`: nseg + 1 offsets on the device (0, ..., n). Leaves
     index `order` as build_bvh2's do."""
@@ -547,22 +545,22 @@ def gpu_build_bvh2(ctx: DeviceContext, boxes: Pointer[Float32, MutUntrackedOrigi
     var cl = _buf[Int32](ctx, n); var pidx = _buf[Int32](ctx, n)
     var counter = _buf[Int32](ctx, 1)
     ctx.enqueue_memset(counter, 0)
-    ctx.enqueue_function[_leaves_kernel](boxes, _p[Int32](vals), Int64(n), _p[Float32](nbox), _p[Int32](nl), _p[Int32](nr), _p[Int32](ncnt),
-                                         _p[Int32](nsize), _p[Float32](ncost), _p[Int32](cl), _p[Int32](pidx), grid_dim=ceildiv(n, TPB), block_dim=TPB)
-    ctx.enqueue_function[_hploc_kernel](_p[UInt32](keys), Int64(n), Int64(3 * bits), Int64(min_leaf), Int64(max_leaf), _p[Int32](cl), _p[Int32](pidx),
-                                        _p[Int32](counter), _p[Float32](nbox), _p[Int32](nl), _p[Int32](nr), _p[Int32](ncnt), _p[Int32](nsize),
-                                        _p[Float32](ncost), grid_dim=ceildiv(n, TPB), block_dim=TPB)
+    ctx.enqueue_function[_leaves_kernel](boxes, typed_ptr[Int32](vals), Int64(n), typed_ptr[Float32](nbox), typed_ptr[Int32](nl), typed_ptr[Int32](nr), typed_ptr[Int32](ncnt),
+                                         typed_ptr[Int32](nsize), typed_ptr[Float32](ncost), typed_ptr[Int32](cl), typed_ptr[Int32](pidx), grid_dim=ceildiv(n, TPB), block_dim=TPB)
+    ctx.enqueue_function[_hploc_kernel](typed_ptr[UInt32](keys), Int64(n), Int64(3 * bits), Int64(min_leaf), Int64(max_leaf), typed_ptr[Int32](cl), typed_ptr[Int32](pidx),
+                                        typed_ptr[Int32](counter), typed_ptr[Float32](nbox), typed_ptr[Int32](nl), typed_ptr[Int32](nr), typed_ptr[Int32](ncnt), typed_ptr[Int32](nsize),
+                                        typed_ptr[Float32](ncost), grid_dim=ceildiv(n, TPB), block_dim=TPB)
     ctx.synchronize()
     _ = keys^; _ = pidx^; _ = ncost^
 
     var roots = _buf[Int32](ctx, nseg)
-    ctx.enqueue_function[_roots_kernel](_p[Int32](cl), seg_start, Int64(nseg), _p[Int32](nsize), _p[Int32](roots), grid_dim=ceildiv(nseg, TPB), block_dim=TPB)
-    _exclusive_scan(ctx, _p[Int32](roots), nseg)
+    ctx.enqueue_function[_roots_kernel](typed_ptr[Int32](cl), seg_start, Int64(nseg), typed_ptr[Int32](nsize), typed_ptr[Int32](roots), grid_dim=ceildiv(nseg, TPB), block_dim=TPB)
+    _exclusive_scan(ctx, typed_ptr[Int32](roots), nseg)
     var dfs = _buf[Int32](ctx, nn); var pst = _buf[Int32](ctx, nn)
     var front = _buf[Int32](ctx, n + nseg); var next = _buf[Int32](ctx, n + nseg)
     var total = _buf[Int32](ctx, 1)
-    ctx.enqueue_function[_front_kernel](_p[Int32](cl), seg_start, Int64(nseg), _p[Int32](nsize), _p[Int32](roots), _p[Int32](dfs), _p[Int32](pst),
-                                        _p[Int32](front), _p[Int32](total), grid_dim=ceildiv(nseg, TPB), block_dim=TPB)
+    ctx.enqueue_function[_front_kernel](typed_ptr[Int32](cl), seg_start, Int64(nseg), typed_ptr[Int32](nsize), typed_ptr[Int32](roots), typed_ptr[Int32](dfs), typed_ptr[Int32](pst),
+                                        typed_ptr[Int32](front), typed_ptr[Int32](total), grid_dim=ceildiv(nseg, TPB), block_dim=TPB)
     var n_nodes = _read_int(ctx, total)
     var dst = _buf[BVH2Node](ctx, n_nodes)
     var order = _buf[Int32](ctx, n)
@@ -571,9 +569,9 @@ def gpu_build_bvh2(ctx: DeviceContext, boxes: Pointer[Float32, MutUntrackedOrigi
     var nfront = nseg
     while nfront > 0:
         ctx.enqueue_memset(counter, 0)
-        ctx.enqueue_function[_layout_kernel](_p[Int32](front), Int64(nfront), _p[Int32](next), _p[Int32](counter), _p[Int32](dfs), _p[Int32](pst),
-                                             _p[Float32](nbox), _p[Int32](nl), _p[Int32](nr), _p[Int32](ncnt), _p[Int32](nsize), _p[Int32](vals),
-                                             _p[BVH2Node](dst), _p[Int32](order), _p[Int32](below), _p[Int32](first), Int64(1 if ranges else 0),
+        ctx.enqueue_function[_layout_kernel](typed_ptr[Int32](front), Int64(nfront), typed_ptr[Int32](next), typed_ptr[Int32](counter), typed_ptr[Int32](dfs), typed_ptr[Int32](pst),
+                                             typed_ptr[Float32](nbox), typed_ptr[Int32](nl), typed_ptr[Int32](nr), typed_ptr[Int32](ncnt), typed_ptr[Int32](nsize), typed_ptr[Int32](vals),
+                                             typed_ptr[BVH2Node](dst), typed_ptr[Int32](order), typed_ptr[Int32](below), typed_ptr[Int32](first), Int64(1 if ranges else 0),
                                              grid_dim=ceildiv(nfront, TPB), block_dim=TPB)
         nfront = _read_int(ctx, counter)
         swap(front, next)

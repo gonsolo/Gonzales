@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr, untracked, typed_ptr
 from max.gpu import MAX_THREADS_PER_BLOCK_METADATA
 from std.utils import StaticTuple
 from gonzales.scene.accel.bvh import BVH2Node, BVH4, SceneView, build_bvh2
@@ -48,17 +49,6 @@ from gonzales.scene.shapes.motion import MotionTable, InstanceMotion
 # Concurrent samples a pixel; build with -D WAVEFRONT_BATCH=2 where the per-pixel buffers must shrink (the whole island).
 comptime WAVEFRONT_BATCH: Int = get_defined_int["WAVEFRONT_BATCH", 8]()
 
-@always_inline
-def typed_ptr[T: AnyType](mut buf: DeviceBuffer[DType.uint8]) -> Pointer[T, MutUntrackedOrigin]:
-    """Reinterpret a type-erased byte DeviceBuffer's pointer as Pointer[T]
-    with an origin that can escape the caller (unsafe_ptr() alone ties the
-    origin to the buffer's local scope; MutUntrackedOrigin is required for
-    GpuSceneHandle's buffer accessor methods, whose return values are used
-    well past that scope). Collapses the buf.unsafe_ptr().unsafe_bitcast[T]()
-    .unsafe_origin_cast[MutUntrackedOrigin]() chain repeated at every
-    GpuSceneHandle sub-struct's accessor into one call."""
-    return buf.unsafe_ptr().unsafe_bitcast[T]().unsafe_origin_cast[MutUntrackedOrigin]()
-
 @fieldwise_init
 struct SpectralBuffers(Movable):
     """Device-side twin of the host SpectralHandle -- see spectrum.mojo's
@@ -76,11 +66,11 @@ struct SpectralBuffers(Movable):
 
     @always_inline
     def unsafe_ptrs(mut self) -> Tuple[
-        Pointer[Float32, MutUntrackedOrigin], Int,
-        Pointer[Float32, MutUntrackedOrigin],
-        Pointer[Float32, MutUntrackedOrigin],
-        Pointer[Float32, MutUntrackedOrigin],
-        Pointer[Float32, MutUntrackedOrigin],
+        Ptr[Float32], Int,
+        Ptr[Float32],
+        Ptr[Float32],
+        Ptr[Float32],
+        Ptr[Float32],
     ]:
         """(coeffs, res, cie_x, cie_y, cie_z, d65) -- the individual-pointer
         shape rgb_illuminant_to_spectral_sample/spectral_sample_to_rgb/etc.
@@ -98,11 +88,11 @@ struct SpectralBuffers(Movable):
     @staticmethod
     def upload(
         ctx: DeviceContext,
-        spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-        spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-        spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-        spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-        spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+        spectral_coeffs: Ptr[Float32], spectral_res: Int,
+        spectral_cie_x: Ptr[Float32],
+        spectral_cie_y: Ptr[Float32],
+        spectral_cie_z: Ptr[Float32],
+        spectral_d65: Ptr[Float32],
     ) raises -> Self:
         # Upload the spectral (Jakob-Hanika) coefficient table + CIE
         # X/Y/Z/D65 tables, if a real one was loaded (spectral.res > 0)
@@ -132,11 +122,11 @@ struct BvhBuffers(Movable):
     var prim_ids_buf: DeviceBuffer[DType.uint8]
 
     @always_inline
-    def nodes_ptr(mut self) -> Pointer[BVH2Node, MutUntrackedOrigin]:
+    def nodes_ptr(mut self) -> Ptr[BVH2Node]:
         return typed_ptr[BVH2Node](self.nodes_buf)
 
     @always_inline
-    def prim_ids_ptr(mut self) -> Pointer[PrimId, MutUntrackedOrigin]:
+    def prim_ids_ptr(mut self) -> Ptr[PrimId]:
         return typed_ptr[PrimId](self.prim_ids_buf)
 
     @staticmethod
@@ -173,12 +163,12 @@ struct BlasBuffers(Movable):
     var n_blas: Int
 
     @always_inline
-    def nodes_arr(mut self) -> Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin]:
-        return typed_ptr[Pointer[BVH2Node, MutUntrackedOrigin]](self.nodes_ptrs_buf)
+    def nodes_arr(mut self) -> Ptr[Ptr[BVH2Node]]:
+        return typed_ptr[Ptr[BVH2Node]](self.nodes_ptrs_buf)
 
     @always_inline
-    def primids_arr(mut self) -> Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin]:
-        return typed_ptr[Pointer[PrimId, MutUntrackedOrigin]](self.primids_ptrs_buf)
+    def primids_arr(mut self) -> Ptr[Ptr[PrimId]]:
+        return typed_ptr[Ptr[PrimId]](self.primids_ptrs_buf)
 
     @staticmethod
     def upload(ctx: DeviceContext, ref s: ParsedScene_Mojo) raises -> Self:
@@ -191,17 +181,17 @@ struct BlasBuffers(Movable):
         var n_blas_int = Int(s.blas_total)
         var blas_nodes_bufs = List[DeviceBuffer[DType.uint8]]()
         var blas_primids_bufs = List[DeviceBuffer[DType.uint8]]()
-        var blas_nodes_ptrs_host = unsafe_alloc[Pointer[UInt8, MutUntrackedOrigin]](max(n_blas_int, 1))
-        var blas_primids_ptrs_host = unsafe_alloc[Pointer[UInt8, MutUntrackedOrigin]](max(n_blas_int, 1))
+        var blas_nodes_ptrs_host = unsafe_alloc[Ptr[UInt8]](max(n_blas_int, 1))
+        var blas_primids_ptrs_host = unsafe_alloc[Ptr[UInt8]](max(n_blas_int, 1))
         for bi in range(n_blas_int):
             blas_nodes_ptrs_host[unsafe_offset=bi] = _gpu_upload_owned[BVH2Node](
                 ctx, blas_nodes_bufs, s.blas_nodes_arr[unsafe_offset=bi], Int(s.blas_node_counts[unsafe_offset=bi])).unsafe_bitcast[UInt8]()
             blas_primids_ptrs_host[unsafe_offset=bi] = _gpu_upload_owned[PrimId](
                 ctx, blas_primids_bufs, s.blas_primids_arr[unsafe_offset=bi], Int(s.blas_primid_counts[unsafe_offset=bi])).unsafe_bitcast[UInt8]()
 
-        var blas_nodes_ptrs_buf = _gpu_upload_array[Pointer[UInt8, MutUntrackedOrigin]](
+        var blas_nodes_ptrs_buf = _gpu_upload_array[Ptr[UInt8]](
             ctx, blas_nodes_ptrs_host, n_blas_int)
-        var blas_primids_ptrs_buf = _gpu_upload_array[Pointer[UInt8, MutUntrackedOrigin]](
+        var blas_primids_ptrs_buf = _gpu_upload_array[Ptr[UInt8]](
             ctx, blas_primids_ptrs_host, n_blas_int)
         ctx.synchronize()   # the host pointer arrays are freed next
         blas_nodes_ptrs_host.unsafe_free(); blas_primids_ptrs_host.unsafe_free()
@@ -237,8 +227,8 @@ struct WalkBvhBuffers(Movable):
             groups[Int(of_mesh[unsafe_offset=mi])].append(p)
         var nodes_bufs = List[DeviceBuffer[DType.uint8]]()
         var prims_bufs = List[DeviceBuffer[DType.uint8]]()
-        var nodes_ptrs = unsafe_alloc[Pointer[UInt8, MutUntrackedOrigin]](max(len(groups), 1))
-        var prims_ptrs = unsafe_alloc[Pointer[UInt8, MutUntrackedOrigin]](max(len(groups), 1))
+        var nodes_ptrs = unsafe_alloc[Ptr[UInt8]](max(len(groups), 1))
+        var prims_ptrs = unsafe_alloc[Ptr[UInt8]](max(len(groups), 1))
         for gi in range(len(groups)):
             var n = len(groups[gi])
             var bounds = unsafe_alloc[Float32](n * 6)
@@ -261,8 +251,8 @@ struct WalkBvhBuffers(Movable):
             prims_ptrs[unsafe_offset=gi] = _gpu_upload_owned[PrimId](ctx, prims_bufs, prims, n).unsafe_bitcast[UInt8]()
             ctx.synchronize()
             bounds.unsafe_free(); nodes.unsafe_free(); order.unsafe_free(); prims.unsafe_free()
-        var nodes_ptrs_buf = _gpu_upload_array[Pointer[UInt8, MutUntrackedOrigin]](ctx, nodes_ptrs, len(groups))
-        var prims_ptrs_buf = _gpu_upload_array[Pointer[UInt8, MutUntrackedOrigin]](ctx, prims_ptrs, len(groups))
+        var nodes_ptrs_buf = _gpu_upload_array[Ptr[UInt8]](ctx, nodes_ptrs, len(groups))
+        var prims_ptrs_buf = _gpu_upload_array[Ptr[UInt8]](ctx, prims_ptrs, len(groups))
         var of_mesh_buf = _gpu_upload_array[Int32](ctx, of_mesh, n_mesh)
         ctx.synchronize()
         nodes_ptrs.unsafe_free(); prims_ptrs.unsafe_free(); of_mesh.unsafe_free()
@@ -314,7 +304,7 @@ struct MeshBuffers(Movable):
         return moved
 
     @always_inline
-    def meshes_ptr(mut self) -> Pointer[TriangleMesh, MutUntrackedOrigin]:
+    def meshes_ptr(mut self) -> Ptr[TriangleMesh]:
         return typed_ptr[TriangleMesh](self.meshes_buf)
 
     @staticmethod
@@ -330,16 +320,16 @@ struct MeshBuffers(Movable):
         var alpha_bufs = List[DeviceBuffer[DType.uint8]]()
         var host_bufs = List[HostBuffer[DType.uint8]]()
         var alpha_host_keys = List[Int]()
-        var alpha_dev_ptrs = List[Pointer[UInt8, MutUntrackedOrigin]]()
+        var alpha_dev_ptrs = List[Ptr[UInt8]]()
 
         var mesh_structs_host = unsafe_alloc[TriangleMesh](max(Int(s.mesh_count), 1))
         # Displacement: height maps shared between meshes on the host, keyed like the alpha masks
         var disp_host_keys = List[Int]()
         var disp_dev = List[Rmip]()
-        var disp_temps = List[Pointer[DisplacedMesh, MutUntrackedOrigin]]()
+        var disp_temps = List[Ptr[DisplacedMesh]]()
         var subdiv_keys = List[Int]()
-        var subdiv_dev = List[Pointer[SubdivSurface, MutUntrackedOrigin]]()
-        var disp_temps_sub = List[Pointer[SubdivSurface, MutUntrackedOrigin]]()
+        var subdiv_dev = List[Ptr[SubdivSurface]]()
+        var disp_temps_sub = List[Ptr[SubdivSurface]]()
         var has_alpha = False
         var keep = _meshes_on_device(s, host_kb)
 
@@ -366,17 +356,17 @@ struct MeshBuffers(Movable):
                                                    1 if is_quads else Int(s.mesh_n_tris[unsafe_offset=i]) * 3, kb)
             var uv_n = Int(s.mesh_uv_n_verts[unsafe_offset=i])
             # No UVs: no pointer, so mesh_has_uvs holds on the GPU (a dummy buffer was read out of bounds).
-            var uv_dptr = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
+            var uv_dptr = Ptr[Float32].unsafe_dangling()
             if uv_n > 0:
                 uv_dptr = _gpu_place[Float32](ctx, uv_bufs, host_bufs, host_mesh.uvs, uv_n * 2, kb)
             var nrm_n = Int(s.mesh_nrm_n_verts[unsafe_offset=i])
-            var nrm_dptr = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=1)   # "no normals"
+            var nrm_dptr = Ptr[Float32](unsafe_from_address=1)   # "no normals"
             if nrm_n > 0:
                 nrm_dptr = _gpu_place[Float32](ctx, nrm_bufs, host_bufs, host_mesh.normals, nrm_n, kb)   # one encoded word a vertex
             else:
                 _ = _gpu_zeros_owned[Float32](ctx, nrm_bufs, 1)
 
-            var alpha_dptr = Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling()
+            var alpha_dptr = Ptr[UInt8].unsafe_dangling()
             if host_mesh.alpha_w > Int32(0):
                 var key = Int(host_mesh.alpha)
                 var found = -1
@@ -399,7 +389,7 @@ struct MeshBuffers(Movable):
                 mesh_structs_host[unsafe_offset=i].materials = _gpu_place[Int32](
                     ctx, face_bufs, host_bufs, host_mesh.materials, n_per_face, kb)
             if _is_real_ptr(host_mesh.disp):
-                var dm = host_mesh.disp[unsafe_offset=0]
+                var dm = host_mesh.disp[]
                 var key = Int(dm.rm.h)
                 var found = -1
                 for di in range(len(disp_host_keys)):
@@ -413,7 +403,7 @@ struct MeshBuffers(Movable):
                     r.tab = _gpu_upload_owned[Float32](ctx, alpha_bufs, dm.rm.tab, 2 * Int(r.rx) * Int(r.ry) * Int(r.lx) * Int(r.ly))
                     disp_dev.append(r)
                 var tmp = unsafe_alloc[DisplacedMesh](1)
-                tmp[unsafe_offset=0] = DisplacedMesh(
+                tmp[] = DisplacedMesh(
                     _gpu_upload_owned[DisplacedTri](ctx, alpha_bufs, dm.tris, Int(s.mesh_n_tris[unsafe_offset=i])), disp_dev[found])
                 disp_temps.append(tmp)
                 mesh_structs_host[unsafe_offset=i].disp = _gpu_upload_owned[DisplacedMesh](ctx, alpha_bufs, tmp, 1)
@@ -421,7 +411,7 @@ struct MeshBuffers(Movable):
                 mesh_structs_host[unsafe_offset=i].patches = _gpu_upload_owned[BezierPatch](
                     ctx, alpha_bufs, host_mesh.patches, Int(s.mesh_n_tris[unsafe_offset=i]))
             if _is_real_ptr(host_mesh.subdiv):   # its arrays once per Ptex, however many meshes share it
-                var hs = host_mesh.subdiv[unsafe_offset=0]
+                var hs = host_mesh.subdiv[]
                 var key = Int(hs.d.chain)
                 var found = -1
                 for si in range(len(subdiv_keys)):
@@ -431,7 +421,7 @@ struct MeshBuffers(Movable):
                     found = len(subdiv_keys)
                     subdiv_keys.append(key)
                     var tmp = unsafe_alloc[SubdivSurface](1)
-                    tmp[unsafe_offset=0] = upload_subdiv(ctx, alpha_bufs, hs)
+                    tmp[] = upload_subdiv(ctx, alpha_bufs, hs)
                     disp_temps_sub.append(tmp)
                     subdiv_dev.append(_gpu_upload_owned[SubdivSurface](ctx, alpha_bufs, tmp, 1))
                 mesh_structs_host[unsafe_offset=i].subdiv = subdiv_dev[found]
@@ -464,7 +454,7 @@ struct TextureBuffers(Movable):
     var acct0: Int
 
     @always_inline
-    def textures_ptr(mut self) -> Pointer[GpuTexture, MutUntrackedOrigin]:
+    def textures_ptr(mut self) -> Ptr[GpuTexture]:
         return typed_ptr[GpuTexture](self.textures_buf)
 
     @staticmethod
@@ -479,7 +469,7 @@ struct TextureBuffers(Movable):
         var gpu_textures_host = unsafe_alloc[GpuTexture](max(n_textures_int, 1))
         var lut_buf = ctx.enqueue_create_buffer[DType.float32](768)
         ctx.enqueue_copy(lut_buf, decoded.lut)
-        var lut_dev = lut_buf.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
+        var lut_dev = untracked(lut_buf.unsafe_ptr())
 
         var pool_bytes = Int(external_call["ptex_pool_size", Int64]())
         var tiled = external_call["ptex_tiled_on", Int32]() != Int32(0)
@@ -488,7 +478,7 @@ struct TextureBuffers(Movable):
         if tiled:
             pool_bytes = TILE_REQS + TILE_REQ_MAX * 8 + 256   # sized when paging starts (gpu_tiles_size_pool)
         var ptex_pool_buf = dev_buf(ctx, max(pool_bytes, 1))
-        var pool_dev = ptex_pool_buf.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
+        var pool_dev = untracked(ptex_pool_buf.unsafe_ptr())
         var ptex_cache = PtexCache(0 if tiled else pool_bytes)
         var tile_cache = TileCache(pool_bytes if tiled else 0)
         if tiled:   # the header, and no slot used yet
@@ -517,11 +507,11 @@ struct TextureBuffers(Movable):
                 continue
             var ht = host_tex[unsafe_offset=ti]
             if ht.n_bytes == 0 or env_only[ti]:
-                gpu_textures_host[unsafe_offset=ti] = GpuTexture(Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(),
-                    Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(), pool_dev,
+                gpu_textures_host[unsafe_offset=ti] = GpuTexture(Ptr[UInt8].unsafe_dangling(),
+                    Ptr[Float32].unsafe_dangling(), pool_dev,
                     Int32(0), Int32(0), Int32(0), Int32(0), Int32(GpuTexture.FORMAT_F32), GpuTexture.UV_IDENTITY)
                 continue
-            var lut = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
+            var lut = Ptr[Float32].unsafe_dangling()
             if Int(ht.format) == GpuTexture.FORMAT_U8 or Int(ht.format) == GpuTexture.FORMAT_PTEX:
                 lut = lut_dev.unsafe_offset(Int(ht.lut_off))
             var height = ht.height   # a paged Ptex: its index in the cache, which the request queue names
@@ -581,26 +571,26 @@ struct LightBuffers(Movable):
     var n_infinite_lights: Int
 
     @always_inline
-    def area_lights_ptr(mut self) -> Pointer[AreaLight, MutUntrackedOrigin]:
+    def area_lights_ptr(mut self) -> Ptr[AreaLight]:
         return typed_ptr[AreaLight](self.area_lights_buf)
 
     @always_inline
-    def distant_lights_ptr(mut self) -> Pointer[DistantLight, MutUntrackedOrigin]:
+    def distant_lights_ptr(mut self) -> Ptr[DistantLight]:
         return typed_ptr[DistantLight](self.distant_lights_buf)
 
     @always_inline
-    def point_lights_ptr(mut self) -> Pointer[PointLight, MutUntrackedOrigin]:
+    def point_lights_ptr(mut self) -> Ptr[PointLight]:
         return typed_ptr[PointLight](self.point_lights_buf)
 
     @always_inline
-    def light_sampler_ptr(mut self) -> Pointer[Float32, MutUntrackedOrigin]:
+    def light_sampler_ptr(mut self) -> Ptr[Float32]:
         return typed_ptr[Float32](self.light_sampler_buf)
 
-    def light_pick_ptr(mut self) -> Pointer[Float32, MutUntrackedOrigin]:
+    def light_pick_ptr(mut self) -> Ptr[Float32]:
         return typed_ptr[Float32](self.light_pick_buf)
 
     @always_inline
-    def infinite_lights_ptr(mut self) -> Pointer[InfiniteLight, MutUntrackedOrigin]:
+    def infinite_lights_ptr(mut self) -> Ptr[InfiniteLight]:
         return typed_ptr[InfiniteLight](self.infinite_lights_buf)
 
     @staticmethod
@@ -615,7 +605,7 @@ struct LightBuffers(Movable):
             if al_i.kind == Int8(0) and _is_real_ptr(al_i.tri_cdf) and al_i.n_tris > Int32(0):
                 al_i.tri_cdf = _gpu_upload_owned[Float32](ctx, al_cdf_bufs, al_i.tri_cdf, Int(al_i.n_tris))
             else:
-                al_i.tri_cdf = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
+                al_i.tri_cdf = Ptr[Float32].unsafe_dangling()
             al_host[unsafe_offset=ali] = al_i
         var al_buf = _gpu_upload_array[AreaLight](ctx, al_host, Int(s.area_light_count))
         ctx.synchronize()   # al_host is freed next
@@ -720,29 +710,29 @@ struct CurveBuffers(Movable):
     var compact_counter_buf: DeviceBuffer[DType.uint8] # 1 × Int32
 
     @always_inline
-    def curves_ptr(mut self) -> Pointer[Curve, MutUntrackedOrigin]:
+    def curves_ptr(mut self) -> Ptr[Curve]:
         """The device curves, as curves.curve_at reads them (CurveSegs: bit 0 set)."""
         var p = typed_ptr[Curve](self.curves_buf)
-        return Pointer[Curve, MutUntrackedOrigin](unsafe_from_address=Int(p) + 1) if self.segs else p
+        return Ptr[Curve](unsafe_from_address=Int(p) + 1) if self.segs else p
 
     @always_inline
-    def cand_prim_ptr(mut self) -> Pointer[Int32, MutUntrackedOrigin]:
+    def cand_prim_ptr(mut self) -> Ptr[Int32]:
         return typed_ptr[Int32](self.cand_prim_buf)
 
     @always_inline
-    def cand_count_ptr(mut self) -> Pointer[Int32, MutUntrackedOrigin]:
+    def cand_count_ptr(mut self) -> Ptr[Int32]:
         return typed_ptr[Int32](self.cand_count_buf)
 
     @always_inline
-    def cand_offset_ptr(mut self) -> Pointer[Int32, MutUntrackedOrigin]:
+    def cand_offset_ptr(mut self) -> Ptr[Int32]:
         return typed_ptr[Int32](self.cand_offset_buf)
 
     @always_inline
-    def compact_path_ptr(mut self) -> Pointer[Int32, MutUntrackedOrigin]:
+    def compact_path_ptr(mut self) -> Ptr[Int32]:
         return typed_ptr[Int32](self.compact_path_buf)
 
     @always_inline
-    def compact_counter_ptr(mut self) -> Pointer[Int32, MutUntrackedOrigin]:
+    def compact_counter_ptr(mut self) -> Ptr[Int32]:
         return typed_ptr[Int32](self.compact_counter_buf)
 
     @staticmethod
@@ -797,7 +787,7 @@ struct CurveBuffers(Movable):
         self.cand_count_buf  = dev_buf(ctx, n_curve_paths * 4)
         self.cand_offset_buf = dev_buf(ctx, n_curve_paths * 4)
         ctx.enqueue_function[init_curve_cand_offset_gpu](
-            self.cand_offset_buf.unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(self.cand_offset_buf.unsafe_ptr().unsafe_bitcast[Int32]()),
             Int64(n_curve_paths),
             grid_dim=ceildiv(n_curve_paths, 256), block_dim=256,
         )
@@ -963,7 +953,7 @@ struct GpuSceneHandle(Movable):
     var materials_buf: DeviceBuffer[DType.uint8]
     var material_count: Int
     var has_glass_material: Bool
-    var bench: Pointer[Int, MutUntrackedOrigin]      # closest rays, shadow rays, trace ns, mode (1 frame sync, 2 trace timing)
+    var bench: Ptr[Int]      # closest rays, shadow rays, trace ns, mode (1 frame sync, 2 trace timing)
     # one parked glass-chain emitter hit per path (SuppressTask), resolved by resolve_suppress_gpu; 32 bytes when unused
     var suppress_buf: DeviceBuffer[DType.uint8]
     # glossy SMS roots parked by the conductor kernel for resolve_gsms_gpu (glossy_sms.gsms_park); gsms_cap of them
@@ -1087,7 +1077,7 @@ struct GpuSceneHandle(Movable):
             meshes=self.meshes.meshes_ptr(), meshCount=Int64(self.meshes.mesh_count),
             materials=typed_ptr[Material](self.materials_buf), materialCount=Int64(self.material_count),
             areaLights=self.lights.area_lights_ptr(), areaLightCount=Int64(self.lights.n_area_lights),
-            textures=Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
+            textures=Ptr[Ptr[UInt8]].unsafe_dangling(),
             textureCount=Int64(0),
             distantLights=self.lights.distant_lights_ptr(), distantLightCount=Int64(self.lights.n_distant_lights),
             pointLights=self.lights.point_lights_ptr(), pointLightCount=Int64(self.lights.n_point_lights),
@@ -1100,12 +1090,12 @@ struct GpuSceneHandle(Movable):
             nvdbGrids=typed_ptr[NvdbGrid](self.media.nvdb_grids_buf), nvdbGridCount=Int64(self.media.n_nvdb_grids),
             lightSampler=LightSampler(cdf=self.lights.light_sampler_ptr(), n=Int32(self.lights.n_light_sampler), tree=typed_ptr[UInt32](self.lights.light_tree_buf)),
             blasNodesArr=self.blas.nodes_arr(), blasPrimIdsArr=self.blas.primids_arr(), blasCount=Int64(self.blas.n_blas),
-            instances=Pointer[Instance, MutUntrackedOrigin](unsafe_from_address=self.instances_ext) if self.instances_ext != 0 else typed_ptr[Instance](self.instances_buf), instanceCount=Int64(self.n_instances),
+            instances=Ptr[Instance](unsafe_from_address=self.instances_ext) if self.instances_ext != 0 else typed_ptr[Instance](self.instances_buf), instanceCount=Int64(self.n_instances),
             measuredBrdfs=typed_ptr[MeasuredBRDF](self.measured.brdfs_buf), measuredBrdfCount=Int64(self.measured.n_brdfs),
             spectral=SpectralHandle(sc, sres, sx, sy, sz, sd65),
             gpuTextures=self.textures.textures_ptr(), gpuTextureCount=Int64(self.textures.n_textures),
-            normalSlopeMaps=Pointer[NormalSlopeMap, MutUntrackedOrigin].unsafe_dangling(),
-            vcmKeepCounts=Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+            normalSlopeMaps=Ptr[NormalSlopeMap].unsafe_dangling(),
+            vcmKeepCounts=Ptr[Int32].unsafe_dangling(),
             vcmKeepInvCell=Float32(0), vcmKeepScale=Float32(1), vcmMaxDepth=Int32(9),
             vcmCamX=Float32(0), vcmCamY=Float32(0), vcmCamZ=Float32(0),
             vcmFootprint=Float32(0), vcmMergeR=Float32(0),
@@ -1113,8 +1103,8 @@ struct GpuSceneHandle(Movable):
             camFp=self.cam_fp,
             sphereLightCount=Int64(self.n_sphere_lights),
             lightPickCdf=self.lights.light_pick_ptr(),
-            vcmStatIn=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-            vcmStatOut=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+            vcmStatIn=Ptr[Float32].unsafe_dangling(),
+            vcmStatOut=Ptr[Float32].unsafe_dangling(),
             vcmLambda=Float32(0),
             vcmShrink=Float32(1),
             vcmBucketCap=Int32(0),
@@ -1125,11 +1115,11 @@ struct GpuSceneHandle(Movable):
             cycles=self.cycles,
             curveRoot=self.curve_root,
             curveBvh=self.curve_bvh,
-            walkNodesArr=typed_ptr[Pointer[BVH2Node, MutUntrackedOrigin]](self.walk_bvh.nodes_ptrs_buf),
-            walkPrimsArr=typed_ptr[Pointer[PrimId, MutUntrackedOrigin]](self.walk_bvh.prims_ptrs_buf),
-            walkBvhOfMesh=typed_ptr[Int32](self.walk_bvh.of_mesh_buf) if self.walk_bvh.n > 0 else Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+            walkNodesArr=typed_ptr[Ptr[BVH2Node]](self.walk_bvh.nodes_ptrs_buf),
+            walkPrimsArr=typed_ptr[Ptr[PrimId]](self.walk_bvh.prims_ptrs_buf),
+            walkBvhOfMesh=typed_ptr[Int32](self.walk_bvh.of_mesh_buf) if self.walk_bvh.n > 0 else Ptr[Int32].unsafe_dangling(),
             bvh4=BVH4.none(),
-            sharedCtx=self.shade_ctx_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            sharedCtx=untracked(self.shade_ctx_buf.unsafe_ptr()),
             motion=MotionTable(typed_ptr[Int32](self.motion_index_buf), typed_ptr[Int32](self.motion_sphere_buf),
                                typed_ptr[Int32](self.motion_point_buf), typed_ptr[Int32](self.motion_distant_buf),
                                typed_ptr[InstanceMotion](self.motion_buf),
@@ -1141,7 +1131,7 @@ struct GpuSceneHandle(Movable):
 def gpu_available() -> Bool:
     return has_accelerator()
 
-def _bench_counters() -> Pointer[Int, MutUntrackedOrigin]:
+def _bench_counters() -> Ptr[Int]:
     var b = unsafe_alloc[Int](32)       # 16: shade preamble, 17 + kind: that material's shade kernels
     for i in range(32):
         b[unsafe_offset=i] = 0
@@ -1165,7 +1155,7 @@ def _gpu_free_log(tag: String):
 # next ctx.synchronize().
 def _gpu_upload_array[T: AnyType](
     ctx: DeviceContext,
-    src: Pointer[T, MutUntrackedOrigin],
+    src: Ptr[T],
     count: Int,
 ) raises -> DeviceBuffer[DType.uint8]:
     var nbytes = max(count, 1) * size_of[T]()
@@ -1181,9 +1171,9 @@ def _gpu_upload_array[T: AnyType](
 def _gpu_upload_owned[T: AnyType](
     ctx: DeviceContext,
     mut bufs: List[DeviceBuffer[DType.uint8]],
-    src: Pointer[T, MutUntrackedOrigin],
+    src: Ptr[T],
     count: Int,
-) raises -> Pointer[T, MutUntrackedOrigin]:
+) raises -> Ptr[T]:
     var buf = _gpu_upload_array[T](ctx, src, count)
     var dptr = typed_ptr[T](buf)
     bufs.append(buf^)
@@ -1195,17 +1185,17 @@ def _gpu_place[T: AnyType](
     ctx: DeviceContext,
     mut bufs: List[DeviceBuffer[DType.uint8]],
     mut host_bufs: List[HostBuffer[DType.uint8]],
-    src: Pointer[T, MutUntrackedOrigin],
+    src: Ptr[T],
     count: Int,
     host_kb: Int,
-) raises -> Pointer[T, MutUntrackedOrigin]:
+) raises -> Ptr[T]:
     if host_kb > 0 and count * size_of[T]() >= host_kb * 1024:
         if xert_alignment() == 0 and Int(rtcore_host_register(UInt64(Int(src)), UInt64(count * size_of[T]()))) == 1:
             return src
         # No registering malloc'd memory (Level Zero): a copy in a host allocation, which kernels reach as well.
         var hb = ctx.enqueue_create_host_buffer[DType.uint8](count * size_of[T]())
         ctx.synchronize()
-        var dst = Pointer[T, MutUntrackedOrigin](unsafe_from_address=Int(hb.unsafe_ptr()))
+        var dst = Ptr[T](unsafe_from_address=Int(hb.unsafe_ptr()))
         unsafe_memcpy(dest=dst, src=src, count=count)
         host_bufs.append(hb^)
         return dst
@@ -1284,7 +1274,7 @@ struct XertPieces(Movable):
             var tris = 0
             for i in range(m0, m1):
                 tris += Int(s.mesh_n_tris[unsafe_offset=i])
-            var rec = s.blas_primids_arr[unsafe_offset=t][unsafe_offset=0]
+            var rec = s.blas_primids_arr[unsafe_offset=t][]
             var curves = Int(s.blas_primid_counts[unsafe_offset=t]) > 0 and rec.type == PrimKind.merged_blas and rec.id2 > Int64(0)
             var disp = False
             for i in range(m0, m1):
@@ -1529,7 +1519,7 @@ def _gpu_zeros_owned[T: AnyType](
     ctx: DeviceContext,
     mut bufs: List[DeviceBuffer[DType.uint8]],
     count: Int,
-) raises -> Pointer[T, MutUntrackedOrigin]:
+) raises -> Ptr[T]:
     var buf = dev_buf(ctx, max(count, 1) * size_of[T]())
     ctx.enqueue_memset(buf, UInt8(0))
     var dptr = typed_ptr[T](buf)
@@ -1566,26 +1556,26 @@ def _report_gpu_memory(ctx: DeviceContext, ref s: ParsedScene_Mojo) raises:
 
 
 def gpu_upload_scene(
-    psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin],
-    sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
+    psc: Ptr[ParsedScene_Mojo],
+    sobol_matrices: Ptr[UInt32],
     n_pixels: Int,
     # Decomposed rather than one by-value SpectralHandle: passing it by value
     # here once read spectral_res back as 0 and coeffs as a garbage address.
     # Never reproduced since (modular#6759 was closed unreproducible), but the
     # decomposed form costs nothing.
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+    spectral_coeffs: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
     spectral_res: Int = 0,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+    spectral_cie_x: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
+    spectral_cie_y: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
+    spectral_cie_z: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
+    spectral_d65: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
     ctx_in: Optional[DeviceContext[]] = None,   # a context created ahead of the scene parse
     restir_di: Bool = True,    # False: no per-pixel ReSTIR reservoirs (a pixel's worth is kept so the buffers exist)
     restir_vol: Bool = True,
     instances_external: Bool = False,   # the instances will be the RT-core TLAS records (see pipeline._share_instances)
     verbose: Bool = True,
     batch: Int = WAVEFRONT_BATCH,
-) -> Pointer[GpuSceneHandle, MutUntrackedOrigin]:
+) -> Ptr[GpuSceneHandle]:
     comptime if has_accelerator():
         try:
             var ctx = ctx_in.value().copy() if ctx_in else DeviceContext()
@@ -1618,7 +1608,7 @@ def gpu_upload_scene(
                 var hb = ctx.enqueue_create_host_buffer[DType.uint8](n_inst * size_of[Instance]())
                 ctx.synchronize()
                 instances_ext = Int(hb.unsafe_ptr())
-                unsafe_memcpy(dest=Pointer[Instance, MutUntrackedOrigin](unsafe_from_address=instances_ext), src=s.instances, count=n_inst)
+                unsafe_memcpy(dest=Ptr[Instance](unsafe_from_address=instances_ext), src=s.instances, count=n_inst)
                 meshes.host_bufs.append(hb^)
                 print("GPU: instance records in host memory,", n_inst * size_of[Instance]() // 1048576, "MiB")
             ctx.synchronize()
@@ -1801,9 +1791,9 @@ def gpu_upload_scene(
                 print("GPU: no supported GPU driver found (requires NVIDIA or AMD)")
             else:
                 print("GPU: Failed to upload scene: " + msg)
-            return Pointer[GpuSceneHandle, MutUntrackedOrigin].unsafe_dangling()
+            return Ptr[GpuSceneHandle].unsafe_dangling()
     else:
-        return Pointer[GpuSceneHandle, MutUntrackedOrigin].unsafe_dangling()
+        return Ptr[GpuSceneHandle].unsafe_dangling()
 
 
 
@@ -1811,7 +1801,7 @@ def _gpu_placeholder(ctx: DeviceContext) raises -> DeviceBuffer[DType.uint8]:
     return dev_buf(ctx, 32)
 
 # The buffers sized by the pixel count, (re)allocated for n_pixels; the film and the denoiser's history start at zero.
-def gpu_alloc_pixel_buffers(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], n_pixels: Int,
+def gpu_alloc_pixel_buffers(handle: Ptr[GpuSceneHandle], n_pixels: Int,
                             restir_di: Bool = True, restir_vol: Bool = True, batch: Int = WAVEFRONT_BATCH) raises:
     var ctx = handle[].ctx.copy()
     ref h = handle[]
@@ -1879,7 +1869,7 @@ def gpu_alloc_pixel_buffers(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin],
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
-def init_curve_cand_offset_gpu(offset_buf: Pointer[Int32, MutUntrackedOrigin], n_dp: Int64):
+def init_curve_cand_offset_gpu(offset_buf: Ptr[Int32], n_dp: Int64):
     var n = Int(n_dp)
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
     if tid >= n:
@@ -1887,7 +1877,7 @@ def init_curve_cand_offset_gpu(offset_buf: Pointer[Int32, MutUntrackedOrigin], n
     offset_buf[unsafe_offset=tid] = Int32(tid * CURVE_DEFER_K)
 
 # ── Ptex demand paging (ptex_cache.mojo) ──
-def _ptex_upload_tables(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], scratch: Pointer[UInt8, MutUntrackedOrigin]) raises:
+def _ptex_upload_tables(handle: Ptr[GpuSceneHandle], scratch: Ptr[UInt8]) raises:
     """Every changed face table to the device, from its slice of `scratch` (_ptex_scratch), with one wait."""
     var at = 0
     for k in range(len(handle[].textures.ptex_bufs)):
@@ -1899,13 +1889,13 @@ def _ptex_upload_tables(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], scr
     handle[].ctx.synchronize()
     handle[].textures.ptex_cache.patches.clear()   # whole tables went up
 
-def _ptex_scratch(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) -> Pointer[UInt8, MutUntrackedOrigin]:
+def _ptex_scratch(handle: Ptr[GpuSceneHandle]) -> Ptr[UInt8]:
     """Room for all face tables side by side."""
     var total = 8
     for k in range(len(handle[].textures.ptex_bufs)): total += handle[].textures.ptex_cache.n_faces[k] * 8
-    return unsafe_alloc[UInt8](total).unsafe_origin_cast[MutUntrackedOrigin]()
+    return untracked(unsafe_alloc[UInt8](total))
 
-def _ptex_feed_all(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], scratch: Pointer[UInt8, MutUntrackedOrigin]) raises:
+def _ptex_feed_all(handle: Ptr[GpuSceneHandle], scratch: Ptr[UInt8]) raises:
     """Read every face table back with one wait and hand each to the cache."""
     handle[].ctx.synchronize()
     var at = 0
@@ -1922,8 +1912,8 @@ def _ptex_feed_all(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], scratch:
 
 # ── Tiled paging (tile_cache.mojo) ──
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
-def tile_copy_gpu(pool: Pointer[UInt8, MutUntrackedOrigin], staging: Pointer[UInt8, MutUntrackedOrigin],
-                  slots: Pointer[UInt32, MutUntrackedOrigin], slots_off: Int64, n_dp: Int64):
+def tile_copy_gpu(pool: Ptr[UInt8], staging: Ptr[UInt8],
+                  slots: Ptr[UInt32], slots_off: Int64, n_dp: Int64):
     """Tile i of `staging` into its slot, a word a thread."""
     comptime W = PTEX_SLOT_BYTES // 4
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
@@ -1934,15 +1924,15 @@ def tile_copy_gpu(pool: Pointer[UInt8, MutUntrackedOrigin], staging: Pointer[UIn
     dst[unsafe_offset=w] = staging.unsafe_offset(t * PTEX_SLOT_BYTES).unsafe_bitcast[UInt32]()[unsafe_offset=w]
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
-def tile_patch_gpu(tables: Pointer[UInt64, MutUntrackedOrigin], patches: Pointer[UInt32, MutUntrackedOrigin], n_dp: Int64):
+def tile_patch_gpu(tables: Ptr[UInt64], patches: Ptr[UInt32], n_dp: Int64):
     """Page entries: (file, entry byte offset in its blob, value) triples."""
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
     if i >= Int(n_dp):
         return
-    var blob = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(tables[unsafe_offset=Int(patches[unsafe_offset=3 * i])]))
-    blob.unsafe_offset(Int(patches[unsafe_offset=3 * i + 1])).unsafe_bitcast[UInt32]()[unsafe_offset=0] = patches[unsafe_offset=3 * i + 2]
+    var blob = Ptr[UInt8](unsafe_from_address=Int(tables[unsafe_offset=Int(patches[unsafe_offset=3 * i])]))
+    blob.unsafe_offset(Int(patches[unsafe_offset=3 * i + 1])).unsafe_bitcast[UInt32]()[] = patches[unsafe_offset=3 * i + 2]
 
-def _tiles_patch(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises:
+def _tiles_patch(handle: Ptr[GpuSceneHandle]) raises:
     """The cache's page entry patches to the device, in chunks: a large copy from plain host memory faulted on the B580."""
     comptime CHUNK = 65536
     ref tc = handle[].textures.tile_cache
@@ -1955,19 +1945,19 @@ def _tiles_patch(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises:
         var m = min(n - at, CHUNK)
         handle[].ctx.enqueue_copy(buf.create_sub_buffer[DType.uint32](0, m * 3), tc.patches.unsafe_ptr().unsafe_offset(at * 3))
         handle[].ctx.enqueue_function[tile_patch_gpu](
-            handle[].textures.ptex_tables_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), Int64(m),
+            untracked(handle[].textures.ptex_tables_buf.unsafe_ptr()),
+            untracked(buf.unsafe_ptr()), Int64(m),
             grid_dim=ceildiv(m, 256), block_dim=256)
         handle[].ctx.synchronize()
         at += m
     tc.patches.clear()
 
-def _tiles_sweep(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises -> Int:
+def _tiles_sweep(handle: Ptr[GpuSceneHandle]) raises -> Int:
     """Free the slots no lookup used since the last sweep, then start the used bytes over."""
     ref tc = handle[].textures.tile_cache
     if tc.n_slots == 0:
         return 0
-    var used = unsafe_alloc[UInt8](tc.n_slots).unsafe_origin_cast[MutUntrackedOrigin]()
+    var used = untracked(unsafe_alloc[UInt8](tc.n_slots))
     var sub = handle[].textures.ptex_pool_buf.create_sub_buffer[DType.uint8](tc.used_off, tc.n_slots)
     handle[].ctx.synchronize()
     handle[].ctx.enqueue_copy(used, sub)
@@ -1979,12 +1969,12 @@ def _tiles_sweep(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises -> 
     return freed
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
-def tile_set_pool_gpu(textures: Pointer[GpuTexture, MutUntrackedOrigin], pool: Pointer[UInt8, MutUntrackedOrigin], n_dp: Int64):
+def tile_set_pool_gpu(textures: Ptr[GpuTexture], pool: Ptr[UInt8], n_dp: Int64):
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
     if i < Int(n_dp):
         textures[unsafe_offset=i].pool = pool
 
-def gpu_tiles_size_pool(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises:
+def gpu_tiles_size_pool(handle: Ptr[GpuSceneHandle]) raises:
     """Size the tile pool from what is left on the device once everything else is up: the free bytes at
     texture upload, less what Gonzales asked for since and a margin for staging; GONZALES_PTEX_POOL_MB caps it."""
     ref tb = handle[].textures
@@ -2000,7 +1990,7 @@ def gpu_tiles_size_pool(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) rai
     handle[].ctx.enqueue_copy(buf.create_sub_buffer[DType.uint8](0, len(hdr)), hdr.unsafe_ptr())
     if tb.tile_cache.n_slots > 0:
         handle[].ctx.enqueue_memset(buf.create_sub_buffer[DType.uint8](tb.tile_cache.used_off, tb.tile_cache.n_slots), UInt8(0))
-    var p = buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+    var p = untracked(buf.unsafe_ptr())
     if tb.n_textures > 0:
         handle[].ctx.enqueue_function[tile_set_pool_gpu](tb.textures_ptr(), p, Int64(tb.n_textures),
                                                          grid_dim=ceildiv(tb.n_textures, 256), block_dim=256)
@@ -2008,17 +1998,17 @@ def gpu_tiles_size_pool(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) rai
     tb.ptex_pool_buf = buf^
     print("Ptex tiles: pool", pool_bytes >> 20, "MB,", tb.tile_cache.n_slots, "slots (" + String(left >> 20) + " MB left on the device)")
 
-def gpu_tiles_begin(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises -> Int:
+def gpu_tiles_begin(handle: Ptr[GpuSceneHandle]) raises -> Int:
     """Read the pages the last samples asked for, sweep if free slots run short, start loading.
     Returns the number of tiles being loaded."""
     ref tc = handle[].textures.tile_cache
-    var hdr = unsafe_alloc[UInt32](1).unsafe_origin_cast[MutUntrackedOrigin]()
+    var hdr = untracked(unsafe_alloc[UInt32](1))
     var hsub = handle[].textures.ptex_pool_buf.create_sub_buffer[DType.uint8](TILE_REQ_COUNT, 4)
     handle[].ctx.synchronize()
     handle[].ctx.enqueue_copy(hdr.unsafe_bitcast[UInt8](), hsub)
     handle[].ctx.synchronize()
-    var n = min(Int(hdr[unsafe_offset=0]), tc.req_cap)
-    hdr[unsafe_offset=0] = UInt32(0)
+    var n = min(Int(hdr[]), tc.req_cap)
+    hdr[] = UInt32(0)
     handle[].ctx.enqueue_copy(hsub, hdr.unsafe_bitcast[UInt8]())
     handle[].ctx.synchronize()
     hdr.unsafe_free()
@@ -2026,7 +2016,7 @@ def gpu_tiles_begin(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises 
         tc.loading = True   # an empty load, so finish() pairs up
         tc.loads.clear()
         return 0
-    var reqs = unsafe_alloc[UInt32](max(n, 1) * 2).unsafe_origin_cast[MutUntrackedOrigin]()
+    var reqs = untracked(unsafe_alloc[UInt32](max(n, 1) * 2))
     if n > 0:
         var rsub = handle[].textures.ptex_pool_buf.create_sub_buffer[DType.uint8](TILE_REQS, n * 8)
         handle[].ctx.enqueue_copy(reqs.unsafe_bitcast[UInt8](), rsub)
@@ -2036,7 +2026,7 @@ def gpu_tiles_begin(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises 
     var placed = tc.begin(reqs, n)
     reqs.unsafe_free()
     if env_on["GONZALES_GPU_LOG"]():
-        var flag = unsafe_alloc[UInt8](4).unsafe_origin_cast[MutUntrackedOrigin]()
+        var flag = untracked(unsafe_alloc[UInt8](4))
         handle[].ctx.enqueue_copy(flag, handle[].textures.ptex_pool_buf.create_sub_buffer[DType.uint8](0, 4))
         handle[].ctx.synchronize()
         if flag[unsafe_offset=3] != UInt8(0):
@@ -2046,7 +2036,7 @@ def gpu_tiles_begin(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises 
     _tiles_patch(handle)   # the pages that found no room
     return placed
 
-def gpu_tiles_finish(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises -> Int:
+def gpu_tiles_finish(handle: Ptr[GpuSceneHandle]) raises -> Int:
     """Wait for the load in flight, copy its tiles into their slots and set their page entries."""
     ref tc = handle[].textures.tile_cache
     var n = tc.finish()
@@ -2065,31 +2055,31 @@ def gpu_tiles_finish(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises
                                       tc.staging.unsafe_offset(at * PTEX_SLOT_BYTES))
             handle[].ctx.enqueue_copy(sbuf.create_sub_buffer[DType.uint32](0, m), slots.unsafe_ptr().unsafe_offset(at))
             handle[].ctx.enqueue_function[tile_copy_gpu](
-                handle[].textures.ptex_pool_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-                handle[].textures.tile_staging_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-                sbuf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), Int64(tc.slots_off), Int64(m),
+                untracked(handle[].textures.ptex_pool_buf.unsafe_ptr()),
+                untracked(handle[].textures.tile_staging_buf.unsafe_ptr()),
+                untracked(sbuf.unsafe_ptr()), Int64(tc.slots_off), Int64(m),
                 grid_dim=ceildiv(m * W, 256), block_dim=256)
             handle[].ctx.synchronize()
             at += m
     _tiles_patch(handle)
     return n
 
-def gpu_ptex_loading(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) -> Bool:
+def gpu_ptex_loading(handle: Ptr[GpuSceneHandle]) -> Bool:
     if handle[].textures.tiled:
         return handle[].textures.tile_cache.loading
     return handle[].textures.ptex_cache.loading
 
-def gpu_ptex_ready(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) -> Bool:
+def gpu_ptex_ready(handle: Ptr[GpuSceneHandle]) -> Bool:
     if handle[].textures.tiled:
         return handle[].textures.tile_cache.ready() or len(handle[].textures.tile_cache.loads) == 0
     return handle[].textures.ptex_cache.ready()
 
-def gpu_ptex_denied(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) -> Int:
+def gpu_ptex_denied(handle: Ptr[GpuSceneHandle]) -> Int:
     if handle[].textures.tiled:
         return handle[].textures.tile_cache.denied
     return handle[].textures.ptex_cache.denied
 
-def gpu_ptex_begin(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises -> Int:
+def gpu_ptex_begin(handle: Ptr[GpuSceneHandle]) raises -> Int:
     """Read back what the last samples asked for and start loading it in the background.
     Returns the number of faces being loaded."""
     if handle[].textures.tiled:
@@ -2102,7 +2092,7 @@ def gpu_ptex_begin(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises -
     scratch.unsafe_free()
     return n
 
-def gpu_ptex_finish(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], may_evict: Bool = False) raises -> Int:
+def gpu_ptex_finish(handle: Ptr[GpuSceneHandle], may_evict: Bool = False) raises -> Int:
     """Wait for the load in flight and put it on the device. Returns the number of faces loaded."""
     if handle[].textures.tiled:
         return gpu_tiles_finish(handle)
@@ -2117,16 +2107,16 @@ def gpu_ptex_finish(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], may_evi
     scratch.unsafe_free()
     return n
 
-def gpu_ptex_withhold(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], on: Bool) raises:
+def gpu_ptex_withhold(handle: Ptr[GpuSceneHandle], on: Bool) raises:
     """Switch the withholding of samples that meet a face not loaded yet (texel 0 of the pool)."""
-    handle[].textures.ptex_cache.pool[unsafe_offset=0] = UInt8(1) if on else UInt8(0)
+    handle[].textures.ptex_cache.pool[] = UInt8(1) if on else UInt8(0)
     handle[].ctx.synchronize()
     var psub = handle[].textures.ptex_pool_buf.create_sub_buffer[DType.uint8](0, 3)
     handle[].ctx.enqueue_copy(psub, handle[].textures.ptex_cache.pool)
     handle[].ctx.synchronize()
 
-def gpu_ptex_withheld(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], n_pixels: Int, batch: Int,
-                      scratch: Pointer[UInt8, MutUntrackedOrigin], si_start: Int, si_of: Pointer[Int32, MutUntrackedOrigin],
+def gpu_ptex_withheld(handle: Ptr[GpuSceneHandle], n_pixels: Int, batch: Int,
+                      scratch: Ptr[UInt8], si_start: Int, si_of: Ptr[Int32],
                       mut px_out: List[Int32], mut si_out: List[Int32]) raises:
     """Append the (pixel, sample) pairs the last pass withheld. A slot's sample is si_start + its row,
     or si_of[slot] when si_start < 0 (a pass that rendered withheld samples again)."""
@@ -2146,16 +2136,16 @@ def gpu_ptex_withheld(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], n_pix
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
-def ptex_patch_gpu(tables: Pointer[UInt64, MutUntrackedOrigin], patches: Pointer[UInt32, MutUntrackedOrigin], n_dp: Int64):
+def ptex_patch_gpu(tables: Ptr[UInt64], patches: Ptr[UInt32], n_dp: Int64):
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
     if i >= Int(n_dp):
         return
-    var t = Pointer[UInt32, MutUntrackedOrigin](unsafe_from_address=Int(tables[unsafe_offset=Int(patches[unsafe_offset=4 * i])]))
+    var t = Ptr[UInt32](unsafe_from_address=Int(tables[unsafe_offset=Int(patches[unsafe_offset=4 * i])]))
     var f = Int(patches[unsafe_offset=4 * i + 1])
     t[unsafe_offset=2 * f] = patches[unsafe_offset=4 * i + 2]
     t[unsafe_offset=2 * f + 1] = patches[unsafe_offset=4 * i + 3]
 
-def _ptex_upload_patches(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises:
+def _ptex_upload_patches(handle: Ptr[GpuSceneHandle]) raises:
     var p = handle[].textures.ptex_cache.take_patches()
     var n = len(p) // 4
     if n == 0:
@@ -2163,12 +2153,12 @@ def _ptex_upload_patches(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) ra
     var buf = handle[].ctx.enqueue_create_buffer[DType.uint32](n * 4)
     handle[].ctx.enqueue_copy(buf, p.unsafe_ptr())
     handle[].ctx.enqueue_function[ptex_patch_gpu](
-        handle[].textures.ptex_tables_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-        buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), Int64(n),
+        untracked(handle[].textures.ptex_tables_buf.unsafe_ptr()),
+        untracked(buf.unsafe_ptr()), Int64(n),
         grid_dim=ceildiv(n, 256), block_dim=256)
     handle[].ctx.synchronize()
 
-def _ptex_put_header(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises:
+def _ptex_put_header(handle: Ptr[GpuSceneHandle]) raises:
     """The host's pool header bytes 0-7 to the device: the switches, and an empty request queue."""
     var h = handle[].textures.ptex_cache.pool
     for i in range(4, 8): h[unsafe_offset=i] = UInt8(0)
@@ -2177,17 +2167,17 @@ def _ptex_put_header(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises
     handle[].ctx.enqueue_copy(psub, h)
     handle[].ctx.synchronize()
 
-def gpu_ptex_stream_start(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises:
+def gpu_ptex_stream_start(handle: Ptr[GpuSceneHandle]) raises:
     """The viewer's mode: no withholding, lookups that need a finer face queue it (shading._ptex_ask)."""
-    handle[].textures.ptex_cache.pool[unsafe_offset=0] = UInt8(0)
+    handle[].textures.ptex_cache.pool[] = UInt8(0)
     handle[].textures.ptex_cache.pool[unsafe_offset=1] = UInt8(1)
     _ptex_put_header(handle)
 
-def gpu_ptex_poll(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises -> Int:
+def gpu_ptex_poll(handle: Ptr[GpuSceneHandle]) raises -> Int:
     """Drain the request queue, start loading it and put the settled entries on the device. Returns the
     number of requests drained; the caller must not have a load in flight."""
     handle[].ctx.synchronize()
-    var hdr = unsafe_alloc[UInt32](2).unsafe_origin_cast[MutUntrackedOrigin]()
+    var hdr = untracked(unsafe_alloc[UInt32](2))
     var hsub = handle[].textures.ptex_pool_buf.create_sub_buffer[DType.uint8](0, 8)
     handle[].ctx.enqueue_copy(hdr.unsafe_bitcast[UInt8](), hsub)
     handle[].ctx.synchronize()
@@ -2195,7 +2185,7 @@ def gpu_ptex_poll(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises ->
     hdr.unsafe_free()
     if n == 0:
         return 0
-    var q = unsafe_alloc[UInt32](n * 2).unsafe_origin_cast[MutUntrackedOrigin]()
+    var q = untracked(unsafe_alloc[UInt32](n * 2))
     var qsub = handle[].textures.ptex_pool_buf.create_sub_buffer[DType.uint8](8, n * 8)
     handle[].ctx.enqueue_copy(q.unsafe_bitcast[UInt8](), qsub)
     handle[].ctx.synchronize()
@@ -2206,7 +2196,7 @@ def gpu_ptex_poll(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises ->
     _ptex_upload_patches(handle)
     return n
 
-def gpu_ptex_stream_finish(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises -> Int:
+def gpu_ptex_stream_finish(handle: Ptr[GpuSceneHandle]) raises -> Int:
     """Put a finished load on the device: its texels and the changed entries."""
     var (n, lo, hi) = handle[].textures.ptex_cache.finish(False)
     handle[].ctx.synchronize()
@@ -2217,7 +2207,7 @@ def gpu_ptex_stream_finish(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) 
     _ptex_upload_patches(handle)
     return n
 
-def gpu_ptex_make_room(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises:
+def gpu_ptex_make_room(handle: Ptr[GpuSceneHandle]) raises:
     """Full table read-back for the used bits (and what is asked for), evict and compact, upload all of it."""
     var scratch = _ptex_scratch(handle)
     _ptex_feed_all(handle, scratch)
@@ -2231,19 +2221,19 @@ def gpu_ptex_make_room(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) rais
     _ptex_put_header(handle)
     scratch.unsafe_free()
 
-def gpu_ptex_redo_upload(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], n: Int, si_of: Pointer[Int32, MutUntrackedOrigin]) raises:
+def gpu_ptex_redo_upload(handle: Ptr[GpuSceneHandle], n: Int, si_of: Ptr[Int32]) raises:
     """Set the samples the next ptex_mode 2 pass renders: si_of[slot], < 0 for none."""
     var sub = handle[].ptex_redo_si_buf.create_sub_buffer[DType.uint8](0, n * 4)
     handle[].ctx.enqueue_copy(sub, si_of.unsafe_bitcast[UInt8]())
     handle[].ctx.synchronize()
 
-def gpu_free_scene(handlePtr: Pointer[GpuSceneHandle, MutUntrackedOrigin]):
+def gpu_free_scene(handlePtr: Ptr[GpuSceneHandle]):
     if Int(handlePtr) == 0:
         return
     handlePtr.unsafe_deinit_pointee()
     handlePtr.unsafe_bitcast[GpuSceneHandle]().unsafe_free()
 
 
-def gpu_set_curve_bvh_dev(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], var d: CurveBvhDev):
+def gpu_set_curve_bvh_dev(handle: Ptr[GpuSceneHandle], var d: CurveBvhDev):
     handle[].curve_bvh = d.bvh
     swap(handle[].curve_bvh_bufs, d.bufs)

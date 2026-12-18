@@ -2,6 +2,7 @@
 # both halves' boxes are tested and the nearer one is entered first. A pending bit per level replaces the stack;
 # backtracking crops the original patch to the sibling's square. A piece flat enough is hit as its two corner triangles.
 # Patches come from Catmull-Clark meshes (src/oiio/osd.cc).
+from gonzales.core.ptr import Ptr
 from std.bit import count_leading_zeros
 from std.math import max, min
 from gonzales.core.geometry import Vec3f, Point2f, Vec2f, Bounds2f, cross, dot
@@ -231,6 +232,6 @@ def patch_normal(patch: BezierPatch, uv: Point2f) -> Vec3f:
     return cross(e[1], e[2])
 
 
-def patch_hit_normal(patches: Pointer[BezierPatch, MutUntrackedOrigin], base_vidx: Int, uv: Point2f) -> Vec3f:
+def patch_hit_normal(patches: Ptr[BezierPatch], base_vidx: Int, uv: Point2f) -> Vec3f:
     """The patch normal at a stand-in triangle's hit; geometric and shading normal alike."""
     return patch_normal(patches[unsafe_offset=base_vidx // 3], uv)

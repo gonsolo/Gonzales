@@ -6,6 +6,7 @@ before the split: geometry.mojo had zero real cross-cluster dependencies
 except one (PathState holding a Ray), so this and its five siblings
 (primitives.mojo, materials.mojo, lights.mojo, media.mojo, render_state.mojo)
 extract cleanly with no cycles."""
+from gonzales.core.ptr import Ptr
 from std.math import sqrt, min, max, abs
 from gonzales.core.geometry import Point3f, Vec3f, cross, dot
 
@@ -42,21 +43,21 @@ struct Curve(TrivialRegisterPassable):
 # slanted pieces are mostly empty in world axes. Nodes are BVH2Nodes (eight floats each), typed here as floats.
 @fieldwise_init
 struct CurveBvh(TrivialRegisterPassable):
-    var top: Pointer[UInt32, MutUntrackedOrigin]         # BVH over the clusters' world boxes on grid; leaves index top_cl
-    var top_cl: Pointer[Int32, MutUntrackedOrigin]       # -> cluster
-    var frames: Pointer[Float32, MutUntrackedOrigin]     # per cluster, 16 floats: rows x, y, z of its rotation, then the
+    var top: Ptr[UInt32]         # BVH over the clusters' world boxes on grid; leaves index top_cl
+    var top_cl: Ptr[Int32]       # -> cluster
+    var frames: Ptr[Float32]     # per cluster, 16 floats: rows x, y, z of its rotation, then the
                                                          # origin and step of its node boxes' 16-bit grid
-    var roots: Pointer[Int32, MutUntrackedOrigin]        # per cluster: its first leaf slot s; its nodes start at 2 s
-    var nodes: Pointer[UInt32, MutUntrackedOrigin]       # every cluster's BVH in its frame, 16 B nodes (curve_bvh._qnode)
-    var refs: Pointer[Int32, MutUntrackedOrigin]         # per leaf slot: curve, PrimId.id2, material (curve_bvh_prim)
+    var roots: Ptr[Int32]        # per cluster: its first leaf slot s; its nodes start at 2 s
+    var nodes: Ptr[UInt32]       # every cluster's BVH in its frame, 16 B nodes (curve_bvh._qnode)
+    var refs: Ptr[Int32]         # per leaf slot: curve, PrimId.id2, material (curve_bvh_prim)
     var n_clusters: Int32                                 # 0: none
     var grid: SIMD[DType.float32, 8]                      # the top level's grid: origin x y z, step x y z
 
     @staticmethod
     def none() -> Self:
-        return Self(Pointer[UInt32, MutUntrackedOrigin].unsafe_dangling(), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-                    Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-                    Pointer[UInt32, MutUntrackedOrigin].unsafe_dangling(), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Int32(0),
+        return Self(Ptr[UInt32].unsafe_dangling(), Ptr[Int32].unsafe_dangling(),
+                    Ptr[Float32].unsafe_dangling(), Ptr[Int32].unsafe_dangling(),
+                    Ptr[UInt32].unsafe_dangling(), Ptr[Int32].unsafe_dangling(), Int32(0),
                     SIMD[DType.float32, 8](1))
 
 # A one-piece curve kept as its piece: both ends, widths, material and flat flag, 40 bytes instead of 68. A device
@@ -72,12 +73,12 @@ struct CurveSeg(TrivialRegisterPassable):
 
 
 @always_inline
-def curve_at(curves: Pointer[Curve, MutUntrackedOrigin], i: Int) -> Curve:
+def curve_at(curves: Ptr[Curve], i: Int) -> Curve:
     """Curve i of an array of Curves, or of CurveSegs (bit 0 of the address set): a segment comes back as the uniform
     B-spline whose one piece it is (control points 2 p0 - p1, p0, p1, 2 p1 - p0)."""
     if Int(curves) & 1 == 0:
         return curves[unsafe_offset=i]
-    var s = Pointer[CurveSeg, MutUntrackedOrigin](unsafe_from_address=Int(curves) - 1)[unsafe_offset=i]
+    var s = Ptr[CurveSeg](unsafe_from_address=Int(curves) - 1)[unsafe_offset=i]
     var a = s.p0; var b = s.p1
     return Curve(Point3f(2 * a.x - b.x, 2 * a.y - b.y, 2 * a.z - b.z), a, b, Point3f(2 * b.x - a.x, 2 * b.y - a.y, 2 * b.z - a.z),
                  s.width0, s.width1, s.materialIndex, Int32(1), s.flat)

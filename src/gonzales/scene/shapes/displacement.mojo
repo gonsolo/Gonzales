@@ -5,6 +5,7 @@ as pbrt-v4 displaces a plymesh. Nothing is tessellated: a ray that enters the tr
 projected into texture space, where a rectangular min-max pyramid bounds h over any axis-aligned rectangle;
 the projected ray is split until it spans a few texels, whose micro-triangles are then intersected.
 Texture coordinates are texel units, sample (i, j) at integer (i, j), the map repeating."""
+from gonzales.core.ptr import Ptr
 from std.math import sqrt, min, max, abs, floor, ceil
 from std.memory.alloc import unsafe_alloc
 from std.ffi import external_call
@@ -18,8 +19,8 @@ comptime STACK = 32
 
 @fieldwise_init
 struct Rmip(TrivialRegisterPassable):
-    var h: Pointer[Float32, MutUntrackedOrigin]     # w x hh height samples, row-major
-    var tab: Pointer[Float32, MutUntrackedOrigin]   # (min, max) per (q, p, y, x) block window
+    var h: Ptr[Float32]     # w x hh height samples, row-major
+    var tab: Ptr[Float32]   # (min, max) per (q, p, y, x) block window
     var w: Int32
     var hh: Int32
     var b: Int32    # samples per block side
@@ -81,7 +82,7 @@ def _log2(n: Int) -> Int:
     return p
 
 
-def rmip_build(h: Pointer[Float32, MutUntrackedOrigin], w: Int, hh: Int) -> Rmip:
+def rmip_build(h: Ptr[Float32], w: Int, hh: Int) -> Rmip:
     """The RMIP of a w x hh height map, its blocks grown until it holds no more entries than the map has samples."""
     var b = 1
     while True:
@@ -125,22 +126,22 @@ def load_height_map(filename: String, scale: Float32, bias: Float32) -> Rmip:
     var cs = unsafe_alloc[UInt8](n + 1)
     for k in range(n): cs[unsafe_offset=k] = filename.unsafe_ptr()[unsafe_offset=k]
     cs[unsafe_offset=n] = UInt8(0)
-    var data = unsafe_alloc[Pointer[Float32, MutUntrackedOrigin]](1)
+    var data = unsafe_alloc[Ptr[Float32]](1)
     var wh = unsafe_alloc[Int32](2)
-    var ok = external_call["load_texture_rgb", Int32, Pointer[UInt8, MutUntrackedOrigin],
-        Pointer[Pointer[Float32, MutUntrackedOrigin], MutUntrackedOrigin], Pointer[Int32, MutUntrackedOrigin],
-        Pointer[Int32, MutUntrackedOrigin], Int32](cs, data, wh, wh.unsafe_offset(1), Int32(0))
+    var ok = external_call["load_texture_rgb", Int32, Ptr[UInt8],
+        Ptr[Ptr[Float32]], Ptr[Int32],
+        Ptr[Int32], Int32](cs, data, wh, wh.unsafe_offset(1), Int32(0))
     cs.unsafe_free()
-    var w = Int(wh[unsafe_offset=0]); var hh = Int(wh[unsafe_offset=1])
-    var rgb = data[unsafe_offset=0]
+    var w = Int(wh[]); var hh = Int(wh[unsafe_offset=1])
+    var rgb = data[]
     data.unsafe_free(); wh.unsafe_free()
     if ok == Int32(0) or w <= 0 or hh <= 0:
-        return Rmip(Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(), Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+        return Rmip(Ptr[Float32].unsafe_dangling(), Ptr[Float32].unsafe_dangling(),
                     0, 0, 1, 0, 0, 0, 0)
     var h = unsafe_alloc[Float32](w * hh)
     for k in range(w * hh):
         h[unsafe_offset=k] = bias + scale * rgb[unsafe_offset=3 * k]
-    _ = external_call["free_texture_rgb", Int32, Pointer[Float32, MutUntrackedOrigin]](rgb)
+    _ = external_call["free_texture_rgb", Int32, Ptr[Float32]](rgb)
     return rmip_build(h, w, hh)
 
 
@@ -149,7 +150,7 @@ def load_height_map(filename: String, scale: Float32, bias: Float32) -> Rmip:
 @fieldwise_init
 struct DisplacedMesh(TrivialRegisterPassable):
     """A mesh's displaced triangles, one per triangle in order, and its height map."""
-    var tris: Pointer[DisplacedTri, MutUntrackedOrigin]
+    var tris: Ptr[DisplacedTri]
     var rm: Rmip
 
 
@@ -659,10 +660,10 @@ def displaced_normal(tri: DisplacedTri, rm: Rmip, uv: Point2f) -> Vec3f:
 
 
 @always_inline
-def displaced_hit_normal(disp: Pointer[DisplacedMesh, MutUntrackedOrigin], base_vidx: Int, b1: Float32, b2: Float32) -> Vec3f:
+def displaced_hit_normal(disp: Ptr[DisplacedMesh], base_vidx: Int, b1: Float32, b2: Float32) -> Vec3f:
     """The smooth normal of a displaced triangle's hit at base barycentrics (b1, b2), on its winding's side;
     zero for a triangle that stayed plain. It serves as geometric and shading normal alike."""
-    var dm = disp[unsafe_offset=0]
+    var dm = disp[]
     var tri = dm.tris[unsafe_offset=base_vidx // 3]
     if not tri.ok():
         return Vec3f(0)
@@ -675,7 +676,7 @@ def displaced_hit_normal(disp: Pointer[DisplacedMesh, MutUntrackedOrigin], base_
 
 
 @no_inline   # one copy per kernel, not one per traversal loop
-def displaced_hit(dm: Pointer[DisplacedMesh, MutUntrackedOrigin], tri: Int, o: Vec3f, d: Vec3f, tmax: Float32, tmin: Float32 = 0) -> SIMD[DType.float32, 4]:
+def displaced_hit(dm: Ptr[DisplacedMesh], tri: Int, o: Vec3f, d: Vec3f, tmax: Float32, tmin: Float32 = 0) -> SIMD[DType.float32, 4]:
     """Triangle tri of dm as (hit, t, b1, b2); hit is 1 or 0."""
-    var h = intersect_displaced(dm[unsafe_offset=0].tris[unsafe_offset=tri], dm[unsafe_offset=0].rm, o, d, tmax, tmin)
+    var h = intersect_displaced(dm[].tris[unsafe_offset=tri], dm[].rm, o, d, tmax, tmin)
     return SIMD[DType.float32, 4](Float32(1) if h.hit else Float32(0), h.t, h.b1, h.b2)

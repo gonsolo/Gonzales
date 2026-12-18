@@ -1,5 +1,6 @@
 # Prototype: Moana's lava rock (Catmull-Clark cage + Ptex displacement) ray cast without tessellation, against a
 # tessellated reference. Writes PPM images and prints timings, traversal steps, cracks and memory.
+from gonzales.core.ptr import Ptr, untracked
 from std.ffi import external_call
 from std.math import pow, max, min, sqrt, abs, tan, acos, sin, cos
 from std.memory.alloc import unsafe_alloc
@@ -113,7 +114,7 @@ def _box_t(lo: Vec3f, hi: Vec3f, org: Vec3f, inv: Vec3f, t_max: Float32) -> Tupl
 comptime TOP_STACK = 32   # the sub-square BVH is about 20 levels deep; every entry costs a register
 
 
-def trace_patches[M: Int = -1](d: DispSurface, nodes: Pointer[BNode, MutUntrackedOrigin], order: Pointer[Int32, MutUntrackedOrigin], org: Vec3f, dir: Vec3f,
+def trace_patches[M: Int = -1](d: DispSurface, nodes: Ptr[BNode], order: Ptr[Int32], org: Vec3f, dir: Vec3f,
                   boxes_only: Bool = False) -> Hit:
     """Front to back over the sub-square BVH; the hit names the patch."""
     var inv = Vec3f(Float32(1) / dir.x, Float32(1) / dir.y, Float32(1) / dir.z)
@@ -154,7 +155,7 @@ def _sub_bvh(d: DispSurface, np: Int, mut nodes: List[BNode], mut order: List[In
     """The BVH over every patch's sub-squares for the surface's height scale (boxes in parallel)."""
     var n = prim_total(d)
     var lo = List[Vec3f](length=n, fill=Vec3f(0, 0, 0)); var hi = List[Vec3f](length=n, fill=Vec3f(0, 0, 0))
-    var lo_p = lo.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](); var hi_p = hi.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
+    var lo_p = untracked(lo.unsafe_ptr()); var hi_p = untracked(hi.unsafe_ptr())
     def boxes(c: Int) {imm}:
         for k in range(c * 4096, min(n, c * 4096 + 4096)):
             var b = sub_box(d, k)
@@ -198,8 +199,8 @@ def _pix(i: Int, W: Int, tile: Int32) -> Tuple[Int, Int]:
     return ((t % tw) * 4 + k % 4, (t // tw) * 4 + k // 4)
 
 
-def render_gpu[M: Int](d: DispSurface, nodes: Pointer[BNode, MutUntrackedOrigin], order: Pointer[Int32, MutUntrackedOrigin],
-               img: Pointer[Float32, MutUntrackedOrigin], steps: Pointer[Int32, MutUntrackedOrigin], cam: GCam):
+def render_gpu[M: Int](d: DispSurface, nodes: Ptr[BNode], order: Ptr[Int32],
+               img: Ptr[Float32], steps: Ptr[Int32], cam: GCam):
     """One pixel a thread: the same traversal and shading as the CPU rows."""
     var i = global_idx.x
     var W = Int(cam.w); var H = Int(cam.h)
@@ -225,8 +226,8 @@ def render_gpu[M: Int](d: DispSurface, nodes: Pointer[BNode, MutUntrackedOrigin]
     img[unsafe_offset=y * W + x] = shade
 
 
-def _render(ctx: DeviceContext, dd: DispSurface, nd: Pointer[BNode, MutUntrackedOrigin], od: Pointer[Int32, MutUntrackedOrigin],
-            img: Pointer[Float32, MutUntrackedOrigin], st: Pointer[Int32, MutUntrackedOrigin], gc: GCam, n: Int) raises:
+def _render(ctx: DeviceContext, dd: DispSurface, nd: Ptr[BNode], od: Ptr[Int32],
+            img: Ptr[Float32], st: Ptr[Int32], gc: GCam, n: Int) raises:
     if dd.leaf_mode >= 5:
         ctx.enqueue_function[render_gpu[5]](dd, nd, od, img, st, gc, grid_dim=ceildiv(n, 64), block_dim=64)
     else:
@@ -238,18 +239,18 @@ def _is_real(p: ViewerHandle) -> Bool:
     return Int(p) > 16
 
 
-def _up[T: AnyType](ctx: DeviceContext, mut bufs: List[DeviceBuffer[DType.uint8]], src: Pointer[T, MutUntrackedOrigin], n: Int) raises -> Pointer[T, MutUntrackedOrigin]:
+def _up[T: AnyType](ctx: DeviceContext, mut bufs: List[DeviceBuffer[DType.uint8]], src: Ptr[T], n: Int) raises -> Ptr[T]:
     """n elements to the device, kept alive in bufs; the device pointer."""
     var buf = ctx.enqueue_create_buffer[DType.uint8](max(n, 1) * size_of[T]())
     if n > 0:
         ctx.enqueue_copy(buf, src.unsafe_bitcast[UInt8]())
-    var p = buf.unsafe_ptr().unsafe_bitcast[T]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+    var p = untracked(buf.unsafe_ptr().unsafe_bitcast[T]())
     bufs.append(buf^)
     return p
 
 
-def trace_tris(pts: Pointer[Vec3f, MutUntrackedOrigin], tri: Pointer[Int32, MutUntrackedOrigin], nodes: Pointer[BNode, MutUntrackedOrigin],
-               order: Pointer[Int32, MutUntrackedOrigin], org: Vec3f, dir: Vec3f) -> Hit:
+def trace_tris(pts: Ptr[Vec3f], tri: Ptr[Int32], nodes: Ptr[BNode],
+               order: Ptr[Int32], org: Vec3f, dir: Vec3f) -> Hit:
     var inv = Vec3f(Float32(1) / dir.x, Float32(1) / dir.y, Float32(1) / dir.z)
     var h = Hit(Float32(1e30), -1, Float32(0), Float32(0), 0, Float32(0))
     var stack = Array[Int32, 512](fill=Int32(0))
@@ -342,9 +343,9 @@ def _rq_trace[M: Int, R: Bool = False, PD: Bool = False, XU: Bool = False](accel
     return h
 
 
-def render_hw[M: Int, R: Bool = False, PD: Bool = False, XU: Bool = False](accel: MutPointer[UInt8, MutAnyOrigin], d: DispSurface, tri_base: Pointer[Int32, MutUntrackedOrigin],
-              grid_n: Pointer[Int32, MutUntrackedOrigin], ext: Pointer[Float32, MutUntrackedOrigin], np: Int32, procedural: Int32,
-              img: Pointer[Float32, MutUntrackedOrigin], steps: Pointer[Int32, MutUntrackedOrigin], cam: GCam, rm: Rmip, march: Float32):
+def render_hw[M: Int, R: Bool = False, PD: Bool = False, XU: Bool = False](accel: MutPointer[UInt8, MutAnyOrigin], d: DispSurface, tri_base: Ptr[Int32],
+              grid_n: Ptr[Int32], ext: Ptr[Float32], np: Int32, procedural: Int32,
+              img: Ptr[Float32], steps: Ptr[Int32], cam: GCam, rm: Rmip, march: Float32):
     """render_gpu through the hardware: a hit triangle maps back to its patch and (s, t), shaded as ours."""
     var i = global_idx.x
     var W = Int(cam.w); var H = Int(cam.h)
@@ -387,10 +388,10 @@ def render_hw[M: Int, R: Bool = False, PD: Bool = False, XU: Bool = False](accel
     img[unsafe_offset=y * W + x] = shade
 
 
-def _put_bytes(mut out: List[UInt8], p: Pointer[UInt8, MutUntrackedOrigin], n: Int):
+def _put_bytes(mut out: List[UInt8], p: Ptr[UInt8], n: Int):
     var o = len(out)
     out.resize(o + n, UInt8(0))
-    unsafe_memcpy(dest=out.unsafe_ptr().unsafe_offset(o).unsafe_origin_cast[MutUntrackedOrigin](), src=p, count=n)
+    unsafe_memcpy(dest=untracked(out.unsafe_ptr().unsafe_offset(o)), src=p, count=n)
 
 
 def _put_i32(mut out: List[UInt8], v: Int):
@@ -405,7 +406,7 @@ def _put_f32(mut out: List[UInt8], v: Float32):
         out.append(b[k])
 
 
-def _dump_surface(path: String, d: DispSurface, np: Int, nf: Int, npyr: Int, nchain: Int, nprim: Int, boxes: Pointer[Float32, MutUntrackedOrigin],
+def _dump_surface(path: String, d: DispSurface, np: Int, nf: Int, npyr: Int, nchain: Int, nprim: Int, boxes: Ptr[Float32],
                   gc: GCam) raises:
     """The march's inputs for Tools/optix_disp: the surface's arrays, the sub-square boxes and the camera."""
     var ncw = Int(d.lv[].corner[LEVELS])
@@ -443,7 +444,7 @@ def _hw_render(ctx: DeviceContext, mut bufs: List[DeviceBuffer[DType.uint8]], d:
         var bp = d.patches[unsafe_offset=p]
         ext[unsafe_offset=p] = max(max(bp.x.reduce_max() - bp.x.reduce_min(), bp.y.reduce_max() - bp.y.reduce_min()), bp.z.reduce_max() - bp.z.reduce_min()) * _env_f("FOOTPRINT", Float32(1))   # shade at the display pixel whatever the leaves' footprint
     var size = Int64(0); var bounds = unsafe_alloc[Float32](6)
-    var rtas: Pointer[UInt8, MutUntrackedOrigin]
+    var rtas: Ptr[UInt8]
     var use_pdm = procedural and getenv("PDM") == "1"
     var use_xu = procedural and getenv("XU") == "1"
     var use_rmip = procedural and (getenv("RMIP") == "1" or use_pdm or use_xu)
@@ -451,7 +452,7 @@ def _hw_render(ctx: DeviceContext, mut bufs: List[DeviceBuffer[DType.uint8]], d:
     var nfa = 0
     for p in range(np):
         nfa = max(nfa, Int(d.face[unsafe_offset=p]) + 1)
-    var rm_h = Rmip(Pointer[UInt32, MutUntrackedOrigin].unsafe_dangling(), Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling())
+    var rm_h = Rmip(Ptr[UInt32].unsafe_dangling(), Ptr[UInt8].unsafe_dangling())
     var rm_d = rm_h; var rm_bytes = 0
     if use_rmip:
         var tr = perf_counter_ns()
@@ -518,13 +519,13 @@ def _hw_render(ctx: DeviceContext, mut bufs: List[DeviceBuffer[DType.uint8]], d:
                     ib[unsafe_offset=k] = a; ib[unsafe_offset=k + 1] = a + 1; ib[unsafe_offset=k + 2] = a + UInt32(n + 2)
                     ib[unsafe_offset=k + 3] = a; ib[unsafe_offset=k + 4] = a + UInt32(n + 2); ib[unsafe_offset=k + 5] = a + UInt32(n + 1)
         parallelize(fill, np)
-        var vp = unsafe_alloc[Pointer[Float32, MutUntrackedOrigin]](1); vp[unsafe_offset=0] = vb
-        var ip = unsafe_alloc[Pointer[UInt32, MutUntrackedOrigin]](1); ip[unsafe_offset=0] = ib
-        var nvp = unsafe_alloc[Int64](1); nvp[unsafe_offset=0] = Int64(nv)
-        var ntp = unsafe_alloc[Int64](1); ntp[unsafe_offset=0] = Int64(nt)
+        var vp = unsafe_alloc[Ptr[Float32]](1); vp[] = vb
+        var ip = unsafe_alloc[Ptr[UInt32]](1); ip[] = ib
+        var nvp = unsafe_alloc[Int64](1); nvp[] = Int64(nv)
+        var ntp = unsafe_alloc[Int64](1); ntp[] = Int64(nt)
         t0 = perf_counter_ns()
-        rtas = xert_build_blas_geoms(1, vp, nvp, ip, ntp, 0, Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-                                     Pointer(to=size).unsafe_origin_cast[MutUntrackedOrigin](), bounds)
+        rtas = xert_build_blas_geoms(1, vp, nvp, ip, ntp, 0, Ptr[Float32].unsafe_dangling(),
+                                     untracked(Pointer(to=size)), bounds)
         t1 = perf_counter_ns()
         vb.unsafe_free(); ib.unsafe_free(); vp.unsafe_free(); ip.unsafe_free(); nvp.unsafe_free(); ntp.unsafe_free(); vo.unsafe_free()
     else:
@@ -539,10 +540,10 @@ def _hw_render(ctx: DeviceContext, mut bufs: List[DeviceBuffer[DType.uint8]], d:
         if getenv("DUMP").byte_length() > 0 and not use_rmip:
             _dump_surface(getenv("DUMP"), d, np, nf, npyr, nchain, npr, pb, gc)
         t0 = perf_counter_ns()
-        rtas = xert_build_blas_geoms(0, Pointer[Pointer[Float32, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-                                     Pointer[Int64, MutUntrackedOrigin].unsafe_dangling(), Pointer[Pointer[UInt32, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-                                     Pointer[Int64, MutUntrackedOrigin].unsafe_dangling(), Int64(npr), pb,
-                                     Pointer(to=size).unsafe_origin_cast[MutUntrackedOrigin](), bounds)
+        rtas = xert_build_blas_geoms(0, Ptr[Ptr[Float32]].unsafe_dangling(),
+                                     Ptr[Int64].unsafe_dangling(), Ptr[Ptr[UInt32]].unsafe_dangling(),
+                                     Ptr[Int64].unsafe_dangling(), Int64(npr), pb,
+                                     untracked(Pointer(to=size)), bounds)
         t1 = perf_counter_ns()
         pb.unsafe_free()
     if Int(rtas) == 0:
@@ -556,8 +557,8 @@ def _hw_render(ctx: DeviceContext, mut bufs: List[DeviceBuffer[DType.uint8]], d:
     var tb_d = _up(ctx, bufs, tb, np + 1); var gn_d = _up(ctx, bufs, gn, np); var ext_d = _up(ctx, bufs, ext, np)
     var img_b = ctx.enqueue_create_buffer[DType.float32](W * H)
     var st_b = ctx.enqueue_create_buffer[DType.int32](W * H)
-    var img_d = img_b.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
-    var st_d = st_b.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+    var img_d = untracked(img_b.unsafe_ptr())
+    var st_d = untracked(st_b.unsafe_ptr())
     var acc_d = accel.unsafe_origin_cast[MutAnyOrigin]()
     var pr = Int32(1 if procedural else 0)
     if getenv("HITS").byte_length() > 0:   # shade the hits of Tools/optix_disp: t, patch, s, t per pixel (patch -1: none)
@@ -566,7 +567,7 @@ def _hw_render(ctx: DeviceContext, mut bufs: List[DeviceBuffer[DType.uint8]], d:
             hb = f.read_bytes()
         if len(hb) < 16 * W * H:
             raise Error("HITS: short file")
-        var hp = hb.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
+        var hp = untracked(hb.unsafe_ptr())
         var nh = 0
         for k in range(W * H):
             var t = hp.unsafe_offset(16 * k).unsafe_bitcast[Float32]()[]; var p = Int(hp.unsafe_offset(16 * k + 4).unsafe_bitcast[Int32]()[])
@@ -838,10 +839,10 @@ def _hash01(a: UInt32) -> Float32:
     return Float32(Int(x >> 8)) * Float32(1.0 / 16777216.0)
 
 
-def demo_gpu[M: Int, HWT: Bool](d: DispSurface, nodes: Pointer[BNode, MutUntrackedOrigin], order: Pointer[Int32, MutUntrackedOrigin],
-             accel: MutPointer[UInt8, MutAnyOrigin], crgb: Pointer[UInt8, MutUntrackedOrigin], coff: Pointer[Int32, MutUntrackedOrigin],
-             cres: Pointer[Int32, MutUntrackedOrigin],
-             accum: Pointer[Float32, MutUntrackedOrigin], cam: DCam):
+def demo_gpu[M: Int, HWT: Bool](d: DispSurface, nodes: Ptr[BNode], order: Ptr[Int32],
+             accel: MutPointer[UInt8, MutAnyOrigin], crgb: Ptr[UInt8], coff: Ptr[Int32],
+             cres: Ptr[Int32],
+             accum: Ptr[Float32], cam: DCam):
     """One jittered sample a pixel, averaged into accum (linear RGB). HWT: the top level in Intel's RTAS (accel), else the BVH."""
     var i = global_idx.x
     var W = Int(cam.w); var H = Int(cam.h)
@@ -856,7 +857,7 @@ def demo_gpu[M: Int, HWT: Bool](d: DispSurface, nodes: Pointer[BNode, MutUntrack
     dir = dir * (Float32(1) / sqrt(dot(dir, dir)))
     var hh: Hit
     comptime if HWT:
-        var no_rm = Rmip(Pointer[UInt32, MutUntrackedOrigin].unsafe_dangling(), Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling())
+        var no_rm = Rmip(Ptr[UInt32].unsafe_dangling(), Ptr[UInt8].unsafe_dangling())
         hh = _rq_trace[M](accel, d, cam.eye, dir, True, no_rm, Float32(0))
     else:
         hh = trace_patches[M](d, nodes, order, cam.eye, dir)
@@ -886,10 +887,10 @@ def _proc_rtas(ctx: DeviceContext, d: DispSurface, np: Int, dh: DispSurface, pad
             pb[unsafe_offset=o + 3] = b[1].x; pb[unsafe_offset=o + 4] = b[1].y; pb[unsafe_offset=o + 5] = b[1].z
     parallelize(boxes, (npr + 4095) // 4096)
     var size = Int64(0); var bounds = unsafe_alloc[Float32](6)
-    var rtas = xert_build_blas_geoms(0, Pointer[Pointer[Float32, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-                                     Pointer[Int64, MutUntrackedOrigin].unsafe_dangling(), Pointer[Pointer[UInt32, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-                                     Pointer[Int64, MutUntrackedOrigin].unsafe_dangling(), Int64(npr), pb,
-                                     Pointer(to=size).unsafe_origin_cast[MutUntrackedOrigin](), bounds)
+    var rtas = xert_build_blas_geoms(0, Ptr[Ptr[Float32]].unsafe_dangling(),
+                                     Ptr[Int64].unsafe_dangling(), Ptr[Ptr[UInt32]].unsafe_dangling(),
+                                     Ptr[Int64].unsafe_dangling(), Int64(npr), pb,
+                                     untracked(Pointer(to=size)), bounds)
     pb.unsafe_free(); bounds.unsafe_free()
     if Int(rtas) == 0:
         raise Error("RTAS build failed")
@@ -902,8 +903,8 @@ def _proc_rtas(ctx: DeviceContext, d: DispSurface, np: Int, dh: DispSurface, pad
     return buf^
 
 
-def request_hw(accel: MutPointer[UInt8, MutAnyOrigin], pbox: Pointer[Float32, MutUntrackedOrigin], pface: Pointer[Int32, MutUntrackedOrigin],
-               fext: Pointer[Float32, MutUntrackedOrigin], req: Pointer[Int32, MutUntrackedOrigin], cam: GCam, pix: Float32, k: Float32):
+def request_hw(accel: MutPointer[UInt8, MutAnyOrigin], pbox: Ptr[Float32], pface: Ptr[Int32],
+               fext: Ptr[Float32], req: Ptr[Int32], cam: GCam, pix: Float32, k: Float32):
     """Request pass: every patch box a pixel's ray enters raises its face's level (log2 texels across) to the footprint there."""
     var i = global_idx.x
     var W = Int(cam.w); var H = Int(cam.h)
@@ -924,7 +925,7 @@ def request_hw(accel: MutPointer[UInt8, MutAnyOrigin], pbox: Pointer[Float32, Mu
         while not external_call["intel_is_traversal_done", Bool](q):
             var p = Int(external_call["intel_get_hit_primitive_id", UInt32](q, UInt32(1)))
             var b = pbox.unsafe_offset(6 * p)
-            var ax = (b[unsafe_offset=0] - org.x) / dir.x; var bx = (b[unsafe_offset=3] - org.x) / dir.x
+            var ax = (b[] - org.x) / dir.x; var bx = (b[unsafe_offset=3] - org.x) / dir.x
             var ay = (b[unsafe_offset=1] - org.y) / dir.y; var by = (b[unsafe_offset=4] - org.y) / dir.y
             var az = (b[unsafe_offset=2] - org.z) / dir.z; var bz = (b[unsafe_offset=5] - org.z) / dir.z
             var te = max(max(max(min(ax, bx), min(ay, by)), min(az, bz)), Float32(0))
@@ -960,10 +961,10 @@ def _two_pass(ptx: String, o: DispOptions, dm: DispMesh, scale: Float32, cam: GC
             e = max(e, fbox[unsafe_offset=6 * f + 3 + a] - fbox[unsafe_offset=6 * f + a])
         fext[unsafe_offset=f] = e
     var size = Int64(0); var bounds = unsafe_alloc[Float32](6)
-    var rtas = xert_build_blas_geoms(0, Pointer[Pointer[Float32, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-                                     Pointer[Int64, MutUntrackedOrigin].unsafe_dangling(), Pointer[Pointer[UInt32, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-                                     Pointer[Int64, MutUntrackedOrigin].unsafe_dangling(), Int64(np), pbox,
-                                     Pointer(to=size).unsafe_origin_cast[MutUntrackedOrigin](), bounds)
+    var rtas = xert_build_blas_geoms(0, Ptr[Ptr[Float32]].unsafe_dangling(),
+                                     Ptr[Int64].unsafe_dangling(), Ptr[Ptr[UInt32]].unsafe_dangling(),
+                                     Ptr[Int64].unsafe_dangling(), Int64(np), pbox,
+                                     untracked(Pointer(to=size)), bounds)
     if Int(rtas) == 0:
         raise Error("coarse RTAS build failed")
     var accel = _up(ctx, bufs, rtas, Int(size)); xert_free(rtas); bounds.unsafe_free()
@@ -973,7 +974,7 @@ def _two_pass(ptx: String, o: DispOptions, dm: DispMesh, scale: Float32, cam: GC
         req[unsafe_offset=f] = Int32(-1)
     var rq_b = ctx.enqueue_create_buffer[DType.int32](nf)
     ctx.enqueue_copy(rq_b, req)
-    var rq_d = rq_b.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+    var rq_d = untracked(rq_b.unsafe_ptr())
     ctx.synchronize()
     var k = _env_f("REQ_K", Float32(1)); var pix = Float32(2) * cam.tan_h / Float32(cam.w)
     var t0 = perf_counter_ns()
@@ -1008,16 +1009,16 @@ def _demo_bvh(d: DispSurface, np: Int, mut nodes: List[BNode], mut order: List[I
     _sub_bvh(d, np, nodes, order)
 
 
-def _demo_upload(ctx: DeviceContext, nb_buf: DeviceBuffer[DType.uint8], or_buf: DeviceBuffer[DType.uint8], stage: Pointer[UInt8, MutUntrackedOrigin],
+def _demo_upload(ctx: DeviceContext, nb_buf: DeviceBuffer[DType.uint8], or_buf: DeviceBuffer[DType.uint8], stage: Ptr[UInt8],
                  cap: Int, nodes: List[BNode], order: List[Int32]) raises:
     var nbytes = len(nodes) * size_of[BNode]()
     if nbytes > cap or len(order) * 4 != len(or_buf):
         raise Error("patch BVH does not match its device buffers")
     for i in range(cap):
         stage[unsafe_offset=i] = UInt8(0)
-    unsafe_memcpy(dest=stage, src=nodes.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]().unsafe_bitcast[UInt8](), count=nbytes)
+    unsafe_memcpy(dest=stage, src=untracked(nodes.unsafe_ptr()).unsafe_bitcast[UInt8](), count=nbytes)
     ctx.enqueue_copy(nb_buf, stage)
-    ctx.enqueue_copy(or_buf, order.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]().unsafe_bitcast[UInt8]())
+    ctx.enqueue_copy(or_buf, untracked(order.unsafe_ptr()).unsafe_bitcast[UInt8]())
     ctx.synchronize()
 
 
@@ -1048,7 +1049,7 @@ def _dirty(old: Dict[Int, Int], new: Dict[Int, Int], faces_per: Int) raises -> T
     return (changed, len(dirty), len(all_c), Float64(dp) / Float64(max(tp, 1)))
 
 
-def _dirty_faces(old: DispMesh, new: DispMesh, pl0: Dict[Int, Int], pl1: Dict[Int, Int], adj: Pointer[Int32, MutUntrackedOrigin],
+def _dirty_faces(old: DispMesh, new: DispMesh, pl0: Dict[Int, Int], pl1: Dict[Int, Int], adj: Ptr[Int32],
                  faces_per: Int) raises -> Tuple[Int, Int, Float64]:
     """Like _dirty, also counting texel-level changes and the faces' neighbours."""
     var nf = new.nf
@@ -1079,10 +1080,10 @@ def _dirty_faces(old: DispMesh, new: DispMesh, pl0: Dict[Int, Int], pl1: Dict[In
     return (n_drop, len(dirty), Float64(dp) / Float64(max(tp, 1)))
 
 
-def run_demo(patches: Pointer[BezierPatch, MutUntrackedOrigin], sq: Pointer[Float32, MutUntrackedOrigin], face: Pointer[Int32, MutUntrackedOrigin],
-             hdr: Pointer[Int32, MutUntrackedOrigin], pyr: Pointer[UInt8, MutUntrackedOrigin], npyr: Int, chain_off: Pointer[Int32, MutUntrackedOrigin],
-             chain: Pointer[UInt8, MutUntrackedOrigin], nchain: Int, fm: Pointer[Float32, MutUntrackedOrigin], greg: Pointer[UInt8, MutUntrackedOrigin],
-             np: Int, nf: Int, blo: Vec3f, bhi: Vec3f, out_dir: String, cgrid: Pointer[Float32, MutUntrackedOrigin], ncg: Int, dm: DispMesh,
+def run_demo(patches: Ptr[BezierPatch], sq: Ptr[Float32], face: Ptr[Int32],
+             hdr: Ptr[Int32], pyr: Ptr[UInt8], npyr: Int, chain_off: Ptr[Int32],
+             chain: Ptr[UInt8], nchain: Int, fm: Ptr[Float32], greg: Ptr[UInt8],
+             np: Int, nf: Int, blo: Vec3f, bhi: Vec3f, out_dir: String, cgrid: Ptr[Float32], ncg: Int, dm: DispMesh,
              ptx: String, o: DispOptions) raises:
     """INTERACTIVE=1: fly around the rock in the Vulkan viewer; DEMO_FRAMES=N: N frames along an orbit without a window."""
     var W = Int(_env_f("W", Float32(960))); var H = Int(_env_f("H", Float32(540)))
@@ -1102,7 +1103,7 @@ def run_demo(patches: Pointer[BezierPatch, MutUntrackedOrigin], sq: Pointer[Floa
     for i in range(col.byte_length()):
         cn[unsafe_offset=i] = col.unsafe_ptr()[unsafe_offset=i]
     cn[unsafe_offset=col.byte_length()] = UInt8(0)
-    var ncb = unsafe_alloc[Int64](1); ncb[unsafe_offset=0] = 0
+    var ncb = unsafe_alloc[Int64](1); ncb[] = 0
     var ch = external_call["disp_color_chains", Int](cn, ncb) if col != "none" else 0   # none: grey
     var color_on = ch != 0
     var cres_h = unsafe_alloc[Int32](max(2 * nf, 1)); var coff_h = unsafe_alloc[Int32](max(nf, 1)); var crgb_h = unsafe_alloc[UInt8](max(Int(ncb[0]), 1) if color_on else 1)
@@ -1131,10 +1132,10 @@ def run_demo(patches: Pointer[BezierPatch, MutUntrackedOrigin], sq: Pointer[Floa
     var nb_stage = unsafe_alloc[UInt8](nb_cap)   # the device copy reads the buffer's whole size
     if not use_hw:
         _demo_upload(ctx, nb_buf, or_buf, nb_stage, nb_cap, nodes, order)
-    var dnodes = nb_buf.unsafe_ptr().unsafe_bitcast[BNode]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
-    var dorder = or_buf.unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+    var dnodes = untracked(nb_buf.unsafe_ptr().unsafe_bitcast[BNode]())
+    var dorder = untracked(or_buf.unsafe_ptr().unsafe_bitcast[Int32]())
     var accum_b = ctx.enqueue_create_buffer[DType.float32](3 * W * H)
-    var daccum = accum_b.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+    var daccum = untracked(accum_b.unsafe_ptr())
     ctx.synchronize()
 
     # The tool's default 3/4 view, the key light from the upper side.
@@ -1152,7 +1153,7 @@ def run_demo(patches: Pointer[BezierPatch, MutUntrackedOrigin], sq: Pointer[Floa
     var viewer = ViewerHandle.unsafe_dangling()
     var title = String("Moana lava rock: tessellation-free displaced Catmull-Clark (B580)")
     var cs = unsafe_alloc[CameraState](1)
-    cs[unsafe_offset=0] = CameraState(Point3f(eye.x, eye.y, eye.z), fwd, world_up, Int32(1))
+    cs[] = CameraState(Point3f(eye.x, eye.y, eye.z), fwd, world_up, Int32(1))
     if not headless:
         var tb = unsafe_alloc[UInt8](title.byte_length() + 1)
         for i in range(title.byte_length()):
@@ -1226,10 +1227,10 @@ def run_demo(patches: Pointer[BezierPatch, MutUntrackedOrigin], sq: Pointer[Floa
             if rebuild:
                 print("displacement x", exag)
             viewer_get_camera_state(viewer, cs)
-            if cs[unsafe_offset=0].cameraChanged != 0:
+            if cs[].cameraChanged != 0:
                 moved = True
-            eye = Vec3f(cs[unsafe_offset=0].position.x, cs[unsafe_offset=0].position.y, cs[unsafe_offset=0].position.z)
-            fwd = cs[unsafe_offset=0].direction
+            eye = Vec3f(cs[].position.x, cs[].position.y, cs[].position.z)
+            fwd = cs[].direction
         if stream > 0 and moved and since >= stream:
             var t0s = perf_counter_ns()
             var ov = o
@@ -1309,7 +1310,7 @@ def run_demo(patches: Pointer[BezierPatch, MutUntrackedOrigin], sq: Pointer[Floa
                     for k in range(3 * rw * rh):
                         host[k] = hb[k]
                 else:
-                    viewer_update_framebuffer(viewer, hb.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](), Resolution(rw, rh))
+                    viewer_update_framebuffer(viewer, untracked(hb.unsafe_ptr()), Resolution(rw, rh))
         frames_since += 1
         var now = perf_counter_ns()
         if now - t_last > 2000000000:
@@ -1544,13 +1545,13 @@ def main() raises:
             mem = np * (size_of[BezierPatch]() + 16) + len(nodes) * size_of[BNode]() + 4 * len(order) + (npyr if scene > 0 else 0)
             print("BVH:", prim_total(d), "sub-squares,", len(nodes), "nodes,", (len(nodes) * size_of[BNode]() + 4 * len(order)) // 1024, "KiB")
             var tb = perf_counter_ns()
-            var np_ptr = nodes.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
-            var or_ptr = order.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
-            var im_ptr = img.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
-            var rg_ptr = rgb.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
-            var hm_ptr = hitmask.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
-            var st_ptr = steps.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
-            var mx_ptr = maxs.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
+            var np_ptr = untracked(nodes.unsafe_ptr())
+            var or_ptr = untracked(order.unsafe_ptr())
+            var im_ptr = untracked(img.unsafe_ptr())
+            var rg_ptr = untracked(rgb.unsafe_ptr())
+            var hm_ptr = untracked(hitmask.unsafe_ptr())
+            var st_ptr = untracked(steps.unsafe_ptr())
+            var mx_ptr = untracked(maxs.unsafe_ptr())
             def row(y: Int) {imm}:
                 for x in range(W):
                     var acc = Float32(0); var hits = 0
@@ -1577,7 +1578,7 @@ def main() raises:
                                 var sz = d.sq[unsafe_offset=3 * h.prim + 2]
                                 external_call["disp_color", NoneType](d.face[unsafe_offset=h.prim], d.sq[unsafe_offset=3 * h.prim] + h.s * sz,
                                     d.sq[unsafe_offset=3 * h.prim + 1] + h.u * sz, max(h.size, Float32(1.0 / 1024.0)) * sz, col)
-                                cr += sh * col[unsafe_offset=0]; cg += sh * col[unsafe_offset=1]; cb += sh * col[unsafe_offset=2]
+                                cr += sh * col[]; cg += sh * col[unsafe_offset=1]; cb += sh * col[unsafe_offset=2]
                     im_ptr[unsafe_offset=y * W + x] = acc / Float32(spp_n * spp_n)
                     var inv_n = Float32(1.6) / Float32(spp_n * spp_n)   # a little exposure for the albedo
                     rg_ptr[unsafe_offset=3 * (y * W + x)] = cr * inv_n; rg_ptr[unsafe_offset=3 * (y * W + x) + 1] = cg * inv_n; rg_ptr[unsafe_offset=3 * (y * W + x) + 2] = cb * inv_n
@@ -1588,12 +1589,12 @@ def main() raises:
                 var ctx = DeviceContext()
                 var bufs = List[DeviceBuffer[DType.uint8]]()
                 var dd = upload_surface(ctx, bufs, dm.surface(scale, eye, pixel, _leaf_mode()), nf, npyr, nchain)
-                var nd_d = _up(ctx, bufs, nodes.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](), len(nodes))
-                var or_d = _up(ctx, bufs, order.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](), len(order))
+                var nd_d = _up(ctx, bufs, untracked(nodes.unsafe_ptr()), len(nodes))
+                var or_d = _up(ctx, bufs, untracked(order.unsafe_ptr()), len(order))
                 var img_b = ctx.enqueue_create_buffer[DType.float32](W * H)
                 var st_b = ctx.enqueue_create_buffer[DType.int32](W * H)
-                var img_d = img_b.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
-                var st_d = st_b.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+                var img_d = untracked(img_b.unsafe_ptr())
+                var st_d = untracked(st_b.unsafe_ptr())
                 var gc = GCam(eye, fwd, right, up, light, tan_h, Int32(W), Int32(H), Int32(0) if getenv("TILE") == "0" else Int32(1), Int32(atol(getenv("PROF", "0"))))
                 if getenv("REF_HW").byte_length() > 0 or getenv("HW") == "1":
                     _hw_render(ctx, bufs, d, dd, np, name, gc, img, hitmask, steps, maxs, nf, npyr, nchain)
@@ -1687,13 +1688,13 @@ def main() raises:
             for t in range(nt):
                 order.append(Int32(t))
             _ = _build(nodes, order, lo_b, hi_b, 0, nt)
-            var pt_ptr = pts.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
-            var tr_ptr = tri.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
-            var ed_ptr = edges.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
-            var np_ptr = nodes.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
-            var or_ptr = order.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
-            var im_ptr = img.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
-            var hm_ptr = hitmask.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
+            var pt_ptr = untracked(pts.unsafe_ptr())
+            var tr_ptr = untracked(tri.unsafe_ptr())
+            var ed_ptr = untracked(edges.unsafe_ptr())
+            var np_ptr = untracked(nodes.unsafe_ptr())
+            var or_ptr = untracked(order.unsafe_ptr())
+            var im_ptr = untracked(img.unsafe_ptr())
+            var hm_ptr = untracked(hitmask.unsafe_ptr())
             var px_ang = Float32(2) * tan_h / Float32(W)
             def row_c(y: Int) {imm}:
                 for x in range(W):
@@ -1753,12 +1754,12 @@ def main() raises:
             _ = _build(nodes, order, lo_b, hi_b, 0, nt)
             mem = len(pts) * 12 + nt * 12 + len(nodes) * size_of[BNode]() + nt * 4
             var tb = perf_counter_ns()
-            var pt_ptr = pts.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
-            var tr_ptr = tri.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
-            var np_ptr = nodes.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
-            var or_ptr = order.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
-            var im_ptr = img.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
-            var hm_ptr = hitmask.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
+            var pt_ptr = untracked(pts.unsafe_ptr())
+            var tr_ptr = untracked(tri.unsafe_ptr())
+            var np_ptr = untracked(nodes.unsafe_ptr())
+            var or_ptr = untracked(order.unsafe_ptr())
+            var im_ptr = untracked(img.unsafe_ptr())
+            var hm_ptr = untracked(hitmask.unsafe_ptr())
             def row_t(y: Int) {imm}:
                 for x in range(W):
                     var px = (Float32(2) * (Float32(x) + Float32(0.5)) / Float32(W) - Float32(1)) * tan_h

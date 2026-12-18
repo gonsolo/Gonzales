@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.memory import unsafe_memcpy
 from std.memory.alloc import unsafe_alloc
 from gonzales.core.geometry import RGB, _is_real_ptr
@@ -11,7 +12,7 @@ def is_whitespace(b: UInt8) -> Bool:
 
 # Skip whitespace and pbrt line comments (# … \n).
 @always_inline
-def skip_whitespace_and_comments(bytes: Pointer[UInt8, MutUntrackedOrigin], length: Int, pos: Int) -> Int:
+def skip_whitespace_and_comments(bytes: Ptr[UInt8], length: Int, pos: Int) -> Int:
     var cur = pos
     while cur < length:
         var b = bytes[unsafe_offset=cur]
@@ -29,12 +30,12 @@ def is_digit(b: UInt8) -> Bool:
     return b >= UInt8(48) and b <= UInt8(57)
 
 def scan_int(
-    bytes: Pointer[UInt8, MutUntrackedOrigin],
+    bytes: Ptr[UInt8],
     length: Int32,
-    cursor: Pointer[Int32, MutUntrackedOrigin],
-    result: Pointer[Int32, MutUntrackedOrigin],
+    cursor: Ptr[Int32],
+    result: Ptr[Int32],
 ) -> Int32:
-    var cur = Int(cursor[unsafe_offset=0])
+    var cur = Int(cursor[])
     var len = Int(length)
     cur = skip_whitespace_and_comments(bytes, len, cur)
     if cur >= len:
@@ -52,15 +53,15 @@ def scan_int(
         cur += 1
     if negative:
         value = -value
-    cursor[unsafe_offset=0] = Int32(cur)
-    result[unsafe_offset=0] = value
+    cursor[] = Int32(cur)
+    result[] = value
     return Int32(1)
 
 comptime _MAX_FLOAT_EXP = 400   # past Float64's range: 10^400 is inf, its reciprocal 0
 
 
 @always_inline
-def _parse_float(bytes: Pointer[UInt8, MutUntrackedOrigin], len: Int, start: Int) -> Tuple[Bool, Int, Float32]:
+def _parse_float(bytes: Ptr[UInt8], len: Int, start: Int) -> Tuple[Bool, Int, Float32]:
     """A number at `start`: found, where it ends, its value."""
     var cur = start
     var negative = bytes[unsafe_offset=cur] == UInt8(45)
@@ -106,24 +107,24 @@ def _parse_float(bytes: Pointer[UInt8, MutUntrackedOrigin], len: Int, start: Int
 
 
 def scan_float(
-    bytes: Pointer[UInt8, MutUntrackedOrigin],
+    bytes: Ptr[UInt8],
     length: Int32,
-    cursor: Pointer[Int32, MutUntrackedOrigin],
-    result: Pointer[Float32, MutUntrackedOrigin],
+    cursor: Ptr[Int32],
+    result: Ptr[Float32],
 ) -> Int32:
     var len = Int(length)
-    var cur = skip_whitespace_and_comments(bytes, len, Int(cursor[unsafe_offset=0]))
+    var cur = skip_whitespace_and_comments(bytes, len, Int(cursor[]))
     if cur >= len:
         return Int32(0)
     var (found, end, f) = _parse_float(bytes, len, cur)
     if not found:
         return Int32(0)
-    cursor[unsafe_offset=0] = Int32(end)
-    result[unsafe_offset=0] = f
+    cursor[] = Int32(end)
+    result[] = f
     return Int32(1)
 
 def count_floats(
-    bytes: Pointer[UInt8, MutUntrackedOrigin],
+    bytes: Ptr[UInt8],
     length: Int32,
     cursor: Int32,
 ) -> Int32:
@@ -156,13 +157,13 @@ def count_floats(
     return count
 
 def scan_floats[Or: Origin[mut=True]](
-    bytes: Pointer[UInt8, MutUntrackedOrigin],
+    bytes: Ptr[UInt8],
     length: Int32,
-    cursor: Pointer[Int32, MutUntrackedOrigin],
+    cursor: Ptr[Int32],
     result: Pointer[Float32, Or],
     max_count: Int32,
 ) -> Int32:
-    var cur = Int(cursor[unsafe_offset=0])
+    var cur = Int(cursor[])
     var len = Int(length)
     var count = Int32(0)
     while count < max_count:
@@ -175,11 +176,11 @@ def scan_floats[Or: Origin[mut=True]](
         cur = end
         result[unsafe_offset=Int(count)] = f
         count += Int32(1)
-    cursor[unsafe_offset=0] = Int32(cur)
+    cursor[] = Int32(cur)
     return count
 
 def count_ints(
-    bytes: Pointer[UInt8, MutUntrackedOrigin],
+    bytes: Ptr[UInt8],
     length: Int32,
     cursor: Int32,
 ) -> Int32:
@@ -200,13 +201,13 @@ def count_ints(
     return count
 
 def scan_ints[Or: Origin[mut=True]](
-    bytes: Pointer[UInt8, MutUntrackedOrigin],
+    bytes: Ptr[UInt8],
     length: Int32,
-    cursor: Pointer[Int32, MutUntrackedOrigin],
+    cursor: Ptr[Int32],
     result: Pointer[Int32, Or],
     max_count: Int32,
 ) -> Int32:
-    var cur = Int(cursor[unsafe_offset=0])
+    var cur = Int(cursor[])
     var len = Int(length)
     var count = Int32(0)
     while count < max_count:
@@ -227,40 +228,40 @@ def scan_ints[Or: Origin[mut=True]](
             value = -value
         result[unsafe_offset=Int(count)] = value
         count += Int32(1)
-    cursor[unsafe_offset=0] = Int32(cur)
+    cursor[] = Int32(cur)
     return count
 
 def scan_char(
-    bytes: Pointer[UInt8, MutUntrackedOrigin],
+    bytes: Ptr[UInt8],
     length: Int32,
-    cursor: Pointer[Int32, MutUntrackedOrigin],
+    cursor: Ptr[Int32],
     expected: UInt8,
 ) -> Int32:
-    var cur = Int(cursor[unsafe_offset=0])
+    var cur = Int(cursor[])
     var len = Int(length)
     cur = skip_whitespace_and_comments(bytes, len, cur)
-    cursor[unsafe_offset=0] = Int32(cur)
+    cursor[] = Int32(cur)
     if cur >= len or bytes[unsafe_offset=cur] != expected:
         return Int32(0)
-    cursor[unsafe_offset=0] = Int32(cur + 1)
+    cursor[] = Int32(cur + 1)
     return Int32(1)
 
 def scan_token(
-    bytes: Pointer[UInt8, MutUntrackedOrigin],
+    bytes: Ptr[UInt8],
     length: Int32,
-    cursor: Pointer[Int32, MutUntrackedOrigin],
-    delims: Pointer[UInt8, MutUntrackedOrigin],
+    cursor: Ptr[Int32],
+    delims: Ptr[UInt8],
     n_delims: Int32,
-    buf: Pointer[UInt8, MutUntrackedOrigin],
+    buf: Ptr[UInt8],
     max_buf: Int32,
 ) -> Int32:
-    var cur = Int(cursor[unsafe_offset=0])
+    var cur = Int(cursor[])
     var len = Int(length)
     cur = skip_whitespace_and_comments(bytes, len, cur)
-    cursor[unsafe_offset=0] = Int32(cur)
+    cursor[] = Int32(cur)
     if cur >= len:
         if max_buf > 0:
-            buf[unsafe_offset=0] = UInt8(0)
+            buf[] = UInt8(0)
         return Int32(-1)
     var n = Int(n_delims)
     var written = Int32(0)
@@ -280,22 +281,22 @@ def scan_token(
     var cap = Int(written) if Int(written) < Int(max_buf) - 1 else Int(max_buf) - 1
     if max_buf > 0:
         buf[unsafe_offset=cap] = UInt8(0)
-    cursor[unsafe_offset=0] = Int32(cur)
+    cursor[] = Int32(cur)
     return written
 
 def parse_quoted_string(
-    bytes: Pointer[UInt8, MutUntrackedOrigin],
+    bytes: Ptr[UInt8],
     length: Int32,
-    cursor: Pointer[Int32, MutUntrackedOrigin],
-    buf: Pointer[UInt8, MutUntrackedOrigin],
+    cursor: Ptr[Int32],
+    buf: Ptr[UInt8],
     max_buf: Int32,
 ) -> Int32:
     if max_buf > 0:
-        buf[unsafe_offset=0] = UInt8(0)   # callers read it as a string even when no string was there
-    var cur = Int(cursor[unsafe_offset=0])
+        buf[] = UInt8(0)   # callers read it as a string even when no string was there
+    var cur = Int(cursor[])
     var len = Int(length)
     cur = skip_whitespace_and_comments(bytes, len, cur)
-    cursor[unsafe_offset=0] = Int32(cur)
+    cursor[] = Int32(cur)
     if cur >= len or bytes[unsafe_offset=cur] != UInt8(34):   # '"' = 34
         return Int32(-1)
     cur += 1  # opening '"'
@@ -310,23 +311,23 @@ def parse_quoted_string(
     if max_buf > 0:
         var cap = Int(written) if Int(written) < Int(max_buf) - 1 else Int(max_buf) - 1
         buf[unsafe_offset=cap] = UInt8(0)
-    cursor[unsafe_offset=0] = Int32(cur)
+    cursor[] = Int32(cur)
     return written
 
 def parse_param_header(
-    bytes: Pointer[UInt8, MutUntrackedOrigin],
+    bytes: Ptr[UInt8],
     length: Int32,
-    cursor: Pointer[Int32, MutUntrackedOrigin],
-    type_buf: Pointer[UInt8, MutUntrackedOrigin],
+    cursor: Ptr[Int32],
+    type_buf: Ptr[UInt8],
     type_max: Int32,
-    name_buf: Pointer[UInt8, MutUntrackedOrigin],
+    name_buf: Ptr[UInt8],
     name_max: Int32,
-    is_array: Pointer[Int32, MutUntrackedOrigin],
+    is_array: Ptr[Int32],
 ) -> Int32:
-    var cur = Int(cursor[unsafe_offset=0])
+    var cur = Int(cursor[])
     var len = Int(length)
     cur = skip_whitespace_and_comments(bytes, len, cur)
-    cursor[unsafe_offset=0] = Int32(cur)
+    cursor[] = Int32(cur)
     if cur >= len or bytes[unsafe_offset=cur] != UInt8(34):
         return Int32(0)
     cur += 1  # opening '"'
@@ -362,43 +363,43 @@ def parse_param_header(
     cur = skip_whitespace_and_comments(bytes, len, cur)
     if cur < len and bytes[unsafe_offset=cur] == UInt8(91):   # '[' = 91
         cur += 1
-        is_array[unsafe_offset=0] = Int32(1)
+        is_array[] = Int32(1)
     else:
-        is_array[unsafe_offset=0] = Int32(0)
-    cursor[unsafe_offset=0] = Int32(cur)
+        is_array[] = Int32(0)
+    cursor[] = Int32(cur)
     return Int32(1)
 
 
 # ── PbrtScanner ──────────────────────────────────────────────────────────
 
 struct PbrtScanner:
-    var buffer: Pointer[UInt8, MutUntrackedOrigin]
+    var buffer: Ptr[UInt8]
     var total_bytes: Int32
     var cursor: Int32
     var is_at_end: Int32
 
 
 @always_inline
-def scanner_call_int(handle: Pointer[PbrtScanner, MutUntrackedOrigin], result: Pointer[Int32, MutUntrackedOrigin]) -> Int32:
+def scanner_call_int(handle: Ptr[PbrtScanner], result: Ptr[Int32]) -> Int32:
     var cur = unsafe_alloc[Int32](1)
-    cur[unsafe_offset=0] = handle[unsafe_offset=0].cursor
-    var ret = scan_int(handle[unsafe_offset=0].buffer, handle[unsafe_offset=0].total_bytes, cur, result)
-    handle[unsafe_offset=0].cursor = cur[unsafe_offset=0]
+    cur[] = handle[].cursor
+    var ret = scan_int(handle[].buffer, handle[].total_bytes, cur, result)
+    handle[].cursor = cur[]
     cur.unsafe_free()
     return ret
 
 
 @always_inline
-def scanner_call_float(handle: Pointer[PbrtScanner, MutUntrackedOrigin], result: Pointer[Float32, MutUntrackedOrigin]) -> Int32:
+def scanner_call_float(handle: Ptr[PbrtScanner], result: Ptr[Float32]) -> Int32:
     var cur = unsafe_alloc[Int32](1)
-    cur[unsafe_offset=0] = handle[unsafe_offset=0].cursor
-    var ret = scan_float(handle[unsafe_offset=0].buffer, handle[unsafe_offset=0].total_bytes, cur, result)
-    handle[unsafe_offset=0].cursor = cur[unsafe_offset=0]
+    cur[] = handle[].cursor
+    var ret = scan_float(handle[].buffer, handle[].total_bytes, cur, result)
+    handle[].cursor = cur[]
     cur.unsafe_free()
     return ret
 
 
-def scanner_open(path: Pointer[UInt8, MutUntrackedOrigin]) -> Pointer[PbrtScanner, MutUntrackedOrigin]:
+def scanner_open(path: Ptr[UInt8]) -> Ptr[PbrtScanner]:
     var handle = unsafe_alloc[PbrtScanner](1)
     var path_str = String(unsafe_from_utf8_ptr=path.as_imm())
     try:
@@ -407,119 +408,119 @@ def scanner_open(path: Pointer[UInt8, MutUntrackedOrigin]) -> Pointer[PbrtScanne
         var buf = unsafe_alloc[UInt8](size + 1)
         unsafe_memcpy(dest=buf, src=bytes.unsafe_ptr(), count=size)
         buf[unsafe_offset=size] = UInt8(0)
-        handle[unsafe_offset=0].buffer = buf
-        handle[unsafe_offset=0].total_bytes = Int32(size)
-        handle[unsafe_offset=0].cursor = Int32(0)
-        handle[unsafe_offset=0].is_at_end = Int32(0)
+        handle[].buffer = buf
+        handle[].total_bytes = Int32(size)
+        handle[].cursor = Int32(0)
+        handle[].is_at_end = Int32(0)
     except:
-        handle[unsafe_offset=0].buffer = Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling()
-        handle[unsafe_offset=0].total_bytes = Int32(0)
-        handle[unsafe_offset=0].cursor = Int32(0)
-        handle[unsafe_offset=0].is_at_end = Int32(1)
+        handle[].buffer = Ptr[UInt8].unsafe_dangling()
+        handle[].total_bytes = Int32(0)
+        handle[].cursor = Int32(0)
+        handle[].is_at_end = Int32(1)
     return handle
 
 
-def scanner_free(handle: Pointer[PbrtScanner, MutUntrackedOrigin]):
-    if _is_real_ptr(handle[unsafe_offset=0].buffer):
-        handle[unsafe_offset=0].buffer.unsafe_free()
+def scanner_free(handle: Ptr[PbrtScanner]):
+    if _is_real_ptr(handle[].buffer):
+        handle[].buffer.unsafe_free()
     handle.unsafe_free()
 
 
-def scanner_is_at_end(handle: Pointer[PbrtScanner, MutUntrackedOrigin]) -> Int32:
-    return handle[unsafe_offset=0].is_at_end
+def scanner_is_at_end(handle: Ptr[PbrtScanner]) -> Int32:
+    return handle[].is_at_end
 
 
-def scanner_scan_char(handle: Pointer[PbrtScanner, MutUntrackedOrigin], expected: UInt8) -> Int32:
+def scanner_scan_char(handle: Ptr[PbrtScanner], expected: UInt8) -> Int32:
     var cur = unsafe_alloc[Int32](1)
-    cur[unsafe_offset=0] = handle[unsafe_offset=0].cursor
-    var ret = scan_char(handle[unsafe_offset=0].buffer, handle[unsafe_offset=0].total_bytes, cur, expected)
-    handle[unsafe_offset=0].cursor = cur[unsafe_offset=0]
+    cur[] = handle[].cursor
+    var ret = scan_char(handle[].buffer, handle[].total_bytes, cur, expected)
+    handle[].cursor = cur[]
     cur.unsafe_free()
     return ret
 
 
-def scanner_scan_int(handle: Pointer[PbrtScanner, MutUntrackedOrigin], result: Pointer[Int32, MutUntrackedOrigin]) -> Int32:
+def scanner_scan_int(handle: Ptr[PbrtScanner], result: Ptr[Int32]) -> Int32:
     return scanner_call_int(handle, result)
 
 
-def scanner_scan_float(handle: Pointer[PbrtScanner, MutUntrackedOrigin], result: Pointer[Float32, MutUntrackedOrigin]) -> Int32:
+def scanner_scan_float(handle: Ptr[PbrtScanner], result: Ptr[Float32]) -> Int32:
     return scanner_call_float(handle, result)
 
 
-def scanner_count_floats(handle: Pointer[PbrtScanner, MutUntrackedOrigin]) -> Int32:
-    return count_floats(handle[unsafe_offset=0].buffer, handle[unsafe_offset=0].total_bytes, handle[unsafe_offset=0].cursor)
+def scanner_count_floats(handle: Ptr[PbrtScanner]) -> Int32:
+    return count_floats(handle[].buffer, handle[].total_bytes, handle[].cursor)
 
 
-def scanner_scan_floats[Or: Origin[mut=True]](handle: Pointer[PbrtScanner, MutUntrackedOrigin], dst: Pointer[Float32, Or], max_count: Int32) -> Int32:
+def scanner_scan_floats[Or: Origin[mut=True]](handle: Ptr[PbrtScanner], dst: Pointer[Float32, Or], max_count: Int32) -> Int32:
     var cur = unsafe_alloc[Int32](1)
-    cur[unsafe_offset=0] = handle[unsafe_offset=0].cursor
-    var ret = scan_floats(handle[unsafe_offset=0].buffer, handle[unsafe_offset=0].total_bytes, cur, dst, max_count)
-    handle[unsafe_offset=0].cursor = cur[unsafe_offset=0]
+    cur[] = handle[].cursor
+    var ret = scan_floats(handle[].buffer, handle[].total_bytes, cur, dst, max_count)
+    handle[].cursor = cur[]
     cur.unsafe_free()
     return ret
 
 
-def scanner_count_ints(handle: Pointer[PbrtScanner, MutUntrackedOrigin]) -> Int32:
-    return count_ints(handle[unsafe_offset=0].buffer, handle[unsafe_offset=0].total_bytes, handle[unsafe_offset=0].cursor)
+def scanner_count_ints(handle: Ptr[PbrtScanner]) -> Int32:
+    return count_ints(handle[].buffer, handle[].total_bytes, handle[].cursor)
 
 
-def scanner_scan_ints[Or: Origin[mut=True]](handle: Pointer[PbrtScanner, MutUntrackedOrigin], dst: Pointer[Int32, Or], max_count: Int32) -> Int32:
+def scanner_scan_ints[Or: Origin[mut=True]](handle: Ptr[PbrtScanner], dst: Pointer[Int32, Or], max_count: Int32) -> Int32:
     var cur = unsafe_alloc[Int32](1)
-    cur[unsafe_offset=0] = handle[unsafe_offset=0].cursor
-    var ret = scan_ints(handle[unsafe_offset=0].buffer, handle[unsafe_offset=0].total_bytes, cur, dst, max_count)
-    handle[unsafe_offset=0].cursor = cur[unsafe_offset=0]
+    cur[] = handle[].cursor
+    var ret = scan_ints(handle[].buffer, handle[].total_bytes, cur, dst, max_count)
+    handle[].cursor = cur[]
     cur.unsafe_free()
     return ret
 
 
-def scanner_parse_quoted_string(handle: Pointer[PbrtScanner, MutUntrackedOrigin], buf: Pointer[UInt8, MutUntrackedOrigin], max_buf: Int32) -> Int32:
+def scanner_parse_quoted_string(handle: Ptr[PbrtScanner], buf: Ptr[UInt8], max_buf: Int32) -> Int32:
     var cur = unsafe_alloc[Int32](1)
-    cur[unsafe_offset=0] = handle[unsafe_offset=0].cursor
-    var ret = parse_quoted_string(handle[unsafe_offset=0].buffer, handle[unsafe_offset=0].total_bytes, cur, buf, max_buf)
-    handle[unsafe_offset=0].cursor = cur[unsafe_offset=0]
+    cur[] = handle[].cursor
+    var ret = parse_quoted_string(handle[].buffer, handle[].total_bytes, cur, buf, max_buf)
+    handle[].cursor = cur[]
     cur.unsafe_free()
     return ret
 
 
 def scanner_parse_param_header(
-    handle: Pointer[PbrtScanner, MutUntrackedOrigin],
-    type_buf: Pointer[UInt8, MutUntrackedOrigin], type_max: Int32,
-    name_buf: Pointer[UInt8, MutUntrackedOrigin], name_max: Int32,
-    is_array: Pointer[Int32, MutUntrackedOrigin],
+    handle: Ptr[PbrtScanner],
+    type_buf: Ptr[UInt8], type_max: Int32,
+    name_buf: Ptr[UInt8], name_max: Int32,
+    is_array: Ptr[Int32],
 ) -> Int32:
     var cur = unsafe_alloc[Int32](1)
-    cur[unsafe_offset=0] = handle[unsafe_offset=0].cursor
-    var ret = parse_param_header(handle[unsafe_offset=0].buffer, handle[unsafe_offset=0].total_bytes, cur,
+    cur[] = handle[].cursor
+    var ret = parse_param_header(handle[].buffer, handle[].total_bytes, cur,
                                       type_buf, type_max, name_buf, name_max, is_array)
-    handle[unsafe_offset=0].cursor = cur[unsafe_offset=0]
+    handle[].cursor = cur[]
     cur.unsafe_free()
     return ret
 
 
 def scanner_scan_token(
-    handle: Pointer[PbrtScanner, MutUntrackedOrigin],
-    delims: Pointer[UInt8, MutUntrackedOrigin], n_delims: Int32,
-    buf: Pointer[UInt8, MutUntrackedOrigin], max_buf: Int32,
+    handle: Ptr[PbrtScanner],
+    delims: Ptr[UInt8], n_delims: Int32,
+    buf: Ptr[UInt8], max_buf: Int32,
 ) -> Int32:
     var cur = unsafe_alloc[Int32](1)
-    cur[unsafe_offset=0] = handle[unsafe_offset=0].cursor
-    var ret = scan_token(handle[unsafe_offset=0].buffer, handle[unsafe_offset=0].total_bytes, cur,
+    cur[] = handle[].cursor
+    var ret = scan_token(handle[].buffer, handle[].total_bytes, cur,
                               delims, n_delims, buf, max_buf)
-    handle[unsafe_offset=0].cursor = cur[unsafe_offset=0]
+    handle[].cursor = cur[]
     if ret < 0:
-        handle[unsafe_offset=0].is_at_end = Int32(1)
+        handle[].is_at_end = Int32(1)
     cur.unsafe_free()
     return ret
 
 
-def _scan_bare_token(handle: Pointer[PbrtScanner, MutUntrackedOrigin], buf: Pointer[UInt8, MutUntrackedOrigin], max_buf: Int32) -> Int32:
+def _scan_bare_token(handle: Ptr[PbrtScanner], buf: Ptr[UInt8], max_buf: Int32) -> Int32:
     """A bool's value: true, [ true ] or "true". Ends at whitespace or the array's bracket, without its quotes."""
     var delims = unsafe_alloc[UInt8](5)
-    delims[unsafe_offset=0] = UInt8(32); delims[unsafe_offset=1] = UInt8(9); delims[unsafe_offset=2] = UInt8(10)
+    delims[] = UInt8(32); delims[unsafe_offset=1] = UInt8(9); delims[unsafe_offset=2] = UInt8(10)
     delims[unsafe_offset=3] = UInt8(13); delims[unsafe_offset=4] = UInt8(93)
     var n = scanner_scan_token(handle, delims, 5, buf, max_buf)
     delims.unsafe_free()
-    if n >= 2 and buf[unsafe_offset=0] == UInt8(34):
+    if n >= 2 and buf[] == UInt8(34):
         var i = 0
         while buf[unsafe_offset=i + 1] != UInt8(0) and buf[unsafe_offset=i + 1] != UInt8(34):
             buf[unsafe_offset=i] = buf[unsafe_offset=i + 1]
@@ -530,7 +531,7 @@ def _scan_bare_token(handle: Pointer[PbrtScanner, MutUntrackedOrigin], buf: Poin
 
 # ── String / type utilities (shared by material_builder and light_builder) ────
 
-def _psc_streq(a: Pointer[UInt8, MutUntrackedOrigin], b: StringLiteral) -> Bool:
+def _psc_streq(a: Ptr[UInt8], b: StringLiteral) -> Bool:
     var bp = b.ptr()
     var i = 0
     while True:
@@ -543,15 +544,15 @@ def _psc_streq(a: Pointer[UInt8, MutUntrackedOrigin], b: StringLiteral) -> Bool:
         i += 1
     # unreachable — loop always returns via the ai==0 or ai!=bi branches above
 
-def _psc_strncpy(dst: Pointer[UInt8, MutUntrackedOrigin],
-                src: Pointer[UInt8, MutUntrackedOrigin], n: Int32):
+def _psc_strncpy(dst: Ptr[UInt8],
+                src: Ptr[UInt8], n: Int32):
     var i = Int32(0)
     while i < n - Int32(1) and src[unsafe_offset=Int(i)] != UInt8(0):
         dst[unsafe_offset=Int(i)] = src[unsafe_offset=Int(i)]
         i += 1
     dst[unsafe_offset=Int(i)] = UInt8(0)
 
-def _psc_strncmp(a: Pointer[UInt8, MutUntrackedOrigin], b: StringLiteral, n: Int) -> Int:
+def _psc_strncmp(a: Ptr[UInt8], b: StringLiteral, n: Int) -> Int:
     """Compare first n bytes of a against literal b. Returns 0 if equal."""
     for i in range(n):
         var ca = Int(a[unsafe_offset=i])
@@ -562,8 +563,8 @@ def _psc_strncmp(a: Pointer[UInt8, MutUntrackedOrigin], b: StringLiteral, n: Int
             return 0
     return 0
 
-def _psc_type_is_float(t: Pointer[UInt8, MutUntrackedOrigin]) -> Bool:
-    var c = t[unsafe_offset=0]
+def _psc_type_is_float(t: Ptr[UInt8]) -> Bool:
+    var c = t[]
     if c == UInt8(102): return True  # 'f' float
     if c == UInt8(114): return True  # 'r' rgb
     if c == UInt8(99):  return True  # 'c' color
@@ -575,8 +576,8 @@ def _psc_type_is_float(t: Pointer[UInt8, MutUntrackedOrigin]) -> Bool:
     # not 3 floats, so _psc_scan_rgb must NOT be called for it.
     return False
 
-def _psc_type_is_blackbody(t: Pointer[UInt8, MutUntrackedOrigin]) -> Bool:
-    return t[unsafe_offset=0] == UInt8(98) and t[unsafe_offset=1] == UInt8(108)  # 'b','l'
+def _psc_type_is_blackbody(t: Ptr[UInt8]) -> Bool:
+    return t[] == UInt8(98) and t[unsafe_offset=1] == UInt8(108)  # 'b','l'
 
 # Blackbody -> linear sRGB for `blackbody L`/`blackbody I` light specs.
 # Delegates to geometry.mojo's blackbody_rgb so the parser and the GPU medium
@@ -585,20 +586,20 @@ def _psc_type_is_blackbody(t: Pointer[UInt8, MutUntrackedOrigin]) -> Bool:
 # 1, which is what the Mitchell-Charity approximation here used to do and
 # which was wrong in both magnitude and chromaticity.
 @always_inline
-def _psc_blackbody_to_rgb(temp: Float32, rgb: Pointer[Float32, MutUntrackedOrigin]):
+def _psc_blackbody_to_rgb(temp: Float32, rgb: Ptr[Float32]):
     var c = blackbody_rgb(temp)
-    rgb[unsafe_offset=0] = c.r; rgb[unsafe_offset=1] = c.g; rgb[unsafe_offset=2] = c.b
+    rgb[] = c.r; rgb[unsafe_offset=1] = c.g; rgb[unsafe_offset=2] = c.b
 
-def _psc_type_is_int(t: Pointer[UInt8, MutUntrackedOrigin]) -> Bool:
-    return t[unsafe_offset=0] == UInt8(105)  # 'i' integer
+def _psc_type_is_int(t: Ptr[UInt8]) -> Bool:
+    return t[] == UInt8(105)  # 'i' integer
 
-def _psc_type_is_str(t: Pointer[UInt8, MutUntrackedOrigin]) -> Bool:
-    if t[unsafe_offset=0] == UInt8(116): return True  # 't' texture
-    if t[unsafe_offset=0] == UInt8(115) and t[unsafe_offset=1] == UInt8(116): return True  # "string"
+def _psc_type_is_str(t: Ptr[UInt8]) -> Bool:
+    if t[] == UInt8(116): return True  # 't' texture
+    if t[] == UInt8(115) and t[unsafe_offset=1] == UInt8(116): return True  # "string"
     return False
 
-def _psc_skip_value(handle: Pointer[PbrtScanner, MutUntrackedOrigin],
-                   type_buf: Pointer[UInt8, MutUntrackedOrigin],
+def _psc_skip_value(handle: Ptr[PbrtScanner],
+                   type_buf: Ptr[UInt8],
                    is_array: Int32):
     var tmp_s = unsafe_alloc[UInt8](1024)
     if _psc_type_is_float(type_buf):
@@ -638,9 +639,9 @@ struct ParamScanner(Movable):
     by every PBRT directive's parameter loop. Construct once per directive,
     then `while ps.next(handle): ...`; ps.type_buf/ps.name_buf/ps.is_array
     refresh each call. Unrecognized params: `ps.skip(handle)`."""
-    var type_buf: Pointer[UInt8, MutUntrackedOrigin]
-    var name_buf: Pointer[UInt8, MutUntrackedOrigin]
-    var ia: Pointer[Int32, MutUntrackedOrigin]
+    var type_buf: Ptr[UInt8]
+    var name_buf: Ptr[UInt8]
+    var ia: Ptr[Int32]
     var type_cap: Int32
     var name_cap: Int32
     var is_array: Int32
@@ -653,11 +654,11 @@ struct ParamScanner(Movable):
         self.ia = unsafe_alloc[Int32](1)
         self.is_array = Int32(0)
 
-    def next(mut self, handle: Pointer[PbrtScanner, MutUntrackedOrigin]) -> Bool:
-        self.ia[unsafe_offset=0] = Int32(0)
+    def next(mut self, handle: Ptr[PbrtScanner]) -> Bool:
+        self.ia[] = Int32(0)
         var found = scanner_parse_param_header(handle, self.type_buf, self.type_cap,
                                                 self.name_buf, self.name_cap, self.ia)
-        self.is_array = self.ia[unsafe_offset=0]
+        self.is_array = self.ia[]
         return found != 0
 
     def name_is(self, n: StringLiteral) -> Bool:
@@ -672,7 +673,7 @@ struct ParamScanner(Movable):
     def is_str(self) -> Bool:
         return _psc_type_is_str(self.type_buf)
 
-    def skip(self, handle: Pointer[PbrtScanner, MutUntrackedOrigin]):
+    def skip(self, handle: Ptr[PbrtScanner]):
         _psc_skip_value(handle, self.type_buf, self.is_array)
         if self.is_array:
             _ = scanner_scan_char(handle, UInt8(93))  # ']'
@@ -682,14 +683,14 @@ struct ParamScanner(Movable):
         self.name_buf.unsafe_free()
         self.ia.unsafe_free()
 
-def _psc_skip_params(handle: Pointer[PbrtScanner, MutUntrackedOrigin]):
+def _psc_skip_params(handle: Ptr[PbrtScanner]):
     var ps = ParamScanner()
     while ps.next(handle):
         ps.skip(handle)
 
-def _psc_skip_line(handle: Pointer[PbrtScanner, MutUntrackedOrigin]):
+def _psc_skip_line(handle: Ptr[PbrtScanner]):
     var nl_buf = unsafe_alloc[UInt8](1)
-    nl_buf[unsafe_offset=0] = UInt8(10)
+    nl_buf[] = UInt8(10)
     var buf = unsafe_alloc[UInt8](4096)
     _ = scanner_scan_token(handle, nl_buf, 1, buf, 4096)
     nl_buf.unsafe_free()
@@ -698,9 +699,9 @@ def _psc_skip_line(handle: Pointer[PbrtScanner, MutUntrackedOrigin]):
 comptime SPECTRUM_SCAN_SCRATCH_MAX: Int = 256  # generous bound for wavelength/value pairs
 
 def _psc_scan_spectrum_scalar(
-    handle: Pointer[PbrtScanner, MutUntrackedOrigin],
+    handle: Ptr[PbrtScanner],
     is_array: Int32,
-    name_dst: Pointer[UInt8, MutUntrackedOrigin],
+    name_dst: Ptr[UInt8],
     name_max: Int32,
 ) -> Tuple[Float32, Bool]:
     """Robustly scan a "spectrum"-typed parameter's value into a single
@@ -739,7 +740,7 @@ def _psc_scan_spectrum_scalar(
         var mean = sum / Float32(max(count, 1))
         tmp.unsafe_free()
         if name_max > Int32(0):
-            name_dst[unsafe_offset=0] = UInt8(0)
+            name_dst[] = UInt8(0)
         if is_array:
             _ = scanner_scan_char(handle, UInt8(93))
         return (mean, True)
@@ -847,7 +848,7 @@ struct ParameterDictionary(Movable):
                 elif len(p.value.floats) == 1:
                     var rgb_out = unsafe_alloc[Float32](3)
                     _psc_blackbody_to_rgb(p.value.floats[0], rgb_out)
-                    var result = RGB(rgb_out[unsafe_offset=0], rgb_out[unsafe_offset=1], rgb_out[unsafe_offset=2])
+                    var result = RGB(rgb_out[], rgb_out[unsafe_offset=1], rgb_out[unsafe_offset=2])
                     rgb_out.unsafe_free()
                     return result
         return default
@@ -933,7 +934,7 @@ struct ParameterDictionary(Movable):
                     return (default, p.value.strs[0])
         return (default, String(""))
 
-def _psc_collect_params(handle: Pointer[PbrtScanner, MutUntrackedOrigin]) -> ParameterDictionary:
+def _psc_collect_params(handle: Ptr[PbrtScanner]) -> ParameterDictionary:
     """Generic, type-driven (not name-driven) scan of every parameter in the
     current directive into a ParameterDictionary. Reuses the same type
     classification (_psc_type_is_float/_psc_type_is_int/_psc_type_is_str)
@@ -948,7 +949,7 @@ def _psc_collect_params(handle: Pointer[PbrtScanner, MutUntrackedOrigin]) -> Par
     var ps = ParamScanner()
     while ps.next(handle):
         var pv = ParamValue(List[Float32](), List[Int32](), List[String]())
-        var is_spectrum = ps.type_buf[unsafe_offset=0] == UInt8(115) and ps.type_buf[unsafe_offset=1] == UInt8(112)  # "sp"
+        var is_spectrum = ps.type_buf[] == UInt8(115) and ps.type_buf[unsafe_offset=1] == UInt8(112)  # "sp"
         if _psc_type_is_blackbody(ps.type_buf):
             # "blackbody" is a single temperature value (Kelvin), not an RGB
             # triple -- stored as a 1-element float list, same shape as a
@@ -960,7 +961,7 @@ def _psc_collect_params(handle: Pointer[PbrtScanner, MutUntrackedOrigin]) -> Par
             var tmp = unsafe_alloc[Float32](1)
             var n = scanner_scan_float(handle, tmp)
             if n > Int32(0):
-                pv.floats.append(tmp[unsafe_offset=0])
+                pv.floats.append(tmp[])
             tmp.unsafe_free()
             if ps.is_array:
                 _ = scanner_scan_char(handle, UInt8(93))
@@ -992,7 +993,7 @@ def _psc_collect_params(handle: Pointer[PbrtScanner, MutUntrackedOrigin]) -> Par
                 var tmp = unsafe_alloc[Float32](1)
                 var n = scanner_scan_float(handle, tmp)
                 if n > Int32(0):
-                    pv.floats.append(tmp[unsafe_offset=0])
+                    pv.floats.append(tmp[])
                 tmp.unsafe_free()
         elif _psc_type_is_int(ps.type_buf):
             if ps.is_array:
@@ -1009,7 +1010,7 @@ def _psc_collect_params(handle: Pointer[PbrtScanner, MutUntrackedOrigin]) -> Par
                 var tmp = unsafe_alloc[Int32](1)
                 var n = scanner_scan_int(handle, tmp)
                 if n > Int32(0):
-                    pv.ints.append(tmp[unsafe_offset=0])
+                    pv.ints.append(tmp[])
                 tmp.unsafe_free()
         elif _psc_type_is_str(ps.type_buf):
             var tmp_s = unsafe_alloc[UInt8](512)

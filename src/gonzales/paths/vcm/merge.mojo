@@ -1,6 +1,7 @@
 # VCM vertex merging against the light-path vertex cache.
 # Part of the BDPT/VCM machinery that used to be one file (bdpt_*.mojo).
 
+from gonzales.core.ptr import Ptr
 from std.collections import Array
 from std.math import sqrt, floor, max, abs
 from std.atomic import Atomic
@@ -72,9 +73,9 @@ struct MergeKernel(TrivialRegisterPassable):
 def _bdpt_merge_from_cache(
     cv: BDPTVertex,
     ref sd: SceneView,
-    lvc: Pointer[BDPTVertex, MutUntrackedOrigin],
-    merge_next: Pointer[Int32, MutUntrackedOrigin],
-    heads: Pointer[Int32, MutUntrackedOrigin],
+    lvc: Ptr[BDPTVertex],
+    merge_next: Ptr[Int32],
+    heads: Ptr[Int32],
     inv_cell: Float32,
     r2_pass: Float32,
     norm_pass: Float32,
@@ -136,7 +137,7 @@ def _bdpt_merge_from_cache(
             var rec = lrec.unsafe_offset(i * _VCM_SORTED)
             comptime if not _VCM_VISIT_INSTRUMENT:
                 var rp = rec.unsafe_bitcast[Float32]()
-                var dx = rp[unsafe_offset=0] - cv.pos.x
+                var dx = rp[] - cv.pos.x
                 var dy = rp[unsafe_offset=1] - cv.pos.y
                 var dz = rp[unsafe_offset=2] - cv.pos.z
                 if dx * dx + dy * dy + dz * dz > r2:

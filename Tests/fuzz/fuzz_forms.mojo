@@ -1,4 +1,5 @@
 """Generates parameters in every syntax from the fuzz bytes; aborts unless each parses back to its name and value."""
+from gonzales.core.ptr import Ptr
 from std.memory.alloc import unsafe_alloc
 from std.os import abort
 from std.math import abs
@@ -27,7 +28,7 @@ def _float_text(v: Int, form: Int) -> String:
 
 
 @export
-def LLVMFuzzerTestOneInput(data: Pointer[UInt8, MutUntrackedOrigin], size: Int) abi("C") -> Int32:
+def LLVMFuzzerTestOneInput(data: Ptr[UInt8], size: Int) abi("C") -> Int32:
     var text = String("")
     var kinds = List[Int]()
     var vals = List[Int]()
@@ -68,10 +69,10 @@ def LLVMFuzzerTestOneInput(data: Pointer[UInt8, MutUntrackedOrigin], size: Int) 
         buf[unsafe_offset=k] = text.as_bytes()[k]
     buf[unsafe_offset=m] = UInt8(0)
     var h = unsafe_alloc[PbrtScanner](1)
-    h[unsafe_offset=0].buffer = buf
-    h[unsafe_offset=0].total_bytes = Int32(m)
-    h[unsafe_offset=0].cursor = Int32(0)
-    h[unsafe_offset=0].is_at_end = Int32(0)
+    h[].buffer = buf
+    h[].total_bytes = Int32(m)
+    h[].cursor = Int32(0)
+    h[].is_at_end = Int32(0)
     var d = _psc_collect_params(h)
     if len(d.params) != n:
         abort("param count: " + text)

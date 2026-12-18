@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.math import floor, fma
 from gonzales.core.geometry import Point3f
 from gonzales.scene.shapes.primitives import mesh_points_floats
@@ -6,8 +7,8 @@ from gonzales.scene.accel.bvh import BVH2Node
 
 @no_inline
 def quantise_quads(
-    n_pts: Pointer[Float32, MutUntrackedOrigin], n_dq: Pointer[Float32, MutUntrackedOrigin], nq: Int,
-    q_nodes: Pointer[BVH2Node, MutUntrackedOrigin], q_node_count: Int,
+    n_pts: Ptr[Float32], n_dq: Ptr[Float32], nq: Int,
+    q_nodes: Ptr[BVH2Node], q_node_count: Int,
 ):
     """Pack the positions n_dq (four floats a vertex, leaf order) into n_pts as 16-bit steps in blocks of 256
     vertices, each with its own corner and step (primitives.mesh_pos), and refit the BVH to the values the
@@ -34,7 +35,7 @@ def quantise_quads(
 
 @no_inline
 def refit_quad_bvh(
-    n_dq: Pointer[Float32, MutUntrackedOrigin], q_nodes: Pointer[BVH2Node, MutUntrackedOrigin], q_node_count: Int,
+    n_dq: Ptr[Float32], q_nodes: Ptr[BVH2Node], q_node_count: Int,
 ):
     """Refit the nodes to the positions n_dq (four floats a vertex, four vertices a quad, leaf order): children
     always sit after their parent, so one pass from the last node to the first is bottom-up."""

@@ -3,6 +3,7 @@
 # LVC-BPT port; see project_unified_renderer_roadmap in memory).
 # Reference: Hachisuka et al. 2008 "Progressive Photon Mapping"
 
+from gonzales.core.ptr import Ptr
 from std.collections import Array
 from std.sys.info import size_of
 from max.algorithm import parallelize
@@ -454,11 +455,11 @@ def sample_sphere_light_emission(
 
 @always_inline
 def sample_area_light_uniform(
-    areaLights: Pointer[AreaLight, MutUntrackedOrigin],
-    meshes:     Pointer[TriangleMesh, MutUntrackedOrigin],
+    areaLights: Ptr[AreaLight],
+    meshes:     Ptr[TriangleMesh],
     n_lights:   Int,
     mut pcg:    PCG32,
-    curves:     Pointer[Curve, MutUntrackedOrigin] = Pointer[Curve, MutUntrackedOrigin].unsafe_dangling(),
+    curves:     Ptr[Curve] = Ptr[Curve].unsafe_dangling(),
 ) -> AreaLightSample:
     """Uniformly picks one area light, then a point + geometric normal on
     it: a random triangle + barycentric point on a mesh light (kind==0,
@@ -473,9 +474,9 @@ def sample_area_light_uniform(
 
 def sample_area_light_point(
     al:         AreaLight,
-    meshes:     Pointer[TriangleMesh, MutUntrackedOrigin],
+    meshes:     Ptr[TriangleMesh],
     mut pcg:    PCG32,
-    curves:     Pointer[Curve, MutUntrackedOrigin] = Pointer[Curve, MutUntrackedOrigin].unsafe_dangling(),
+    curves:     Ptr[Curve] = Ptr[Curve].unsafe_dangling(),
 ) -> AreaLightSample:
     """A point + geometric normal on the GIVEN area light, uniform in area
     (sample_area_light_uniform without its pick). For a caller that chose
@@ -561,7 +562,7 @@ def _sppm_gsms(
         return z
     var p_a = p_pick / area
     var (ldu, ldv) = mnee_orthonormal_basis(l_du, l_dv)
-    var ctx = _shade_context(sd, Pointer[UInt32, MutUntrackedOrigin].unsafe_dangling())
+    var ctx = _shade_context(sd, Ptr[UInt32].unsafe_dangling())
     var tab = LobeTables(sd.materials, sd.curves, sd.measuredBrdfs, sd.spectral, sd.mediums)
     var verts = SMSChain(fill=sms_vertex_init())
     var r = glossy_sms_solve(ctx, x0, bsdf, tab, wl, y, ldu, ldv, pcg, verts, motion=motion)
@@ -591,7 +592,7 @@ def _sppm_gsms_bsdf_weight(
 ) -> Float32:
     """The share of a camera path that left glossy vertex x0 along dir0 and reached light_hit through n chain vertices:
     the rest of _sppm_gsms' weight when re-tracing it by the chain rule lands there, everything otherwise."""
-    var ctx = _shade_context(sd, Pointer[UInt32, MutUntrackedOrigin].unsafe_dangling())
+    var ctx = _shade_context(sd, Ptr[UInt32].unsafe_dangling())
     var verts = SMSChain(fill=sms_vertex_init())
     var rp = glossy_sms_reproduce(ctx, x0, dir0, n, light_hit, light, verts, motion=motion)
     if not rp[0]:
@@ -664,7 +665,7 @@ def _sppm_trace_visible_point[use_gpu: Bool](
     pixel: Point2i,
     pidx:     Int32,
     init_r2:  Float32,
-    scratch:  Pointer[Intersection, MutUntrackedOrigin],
+    scratch:  Ptr[Intersection],
     maxdepth: Int,
     film_filter: FilmFilter,
     vp_sample: Int,
@@ -796,7 +797,7 @@ def _sppm_trace_visible_point[use_gpu: Bool](
         # volume-scatter path that matters most.
         bounce += 1
         var ray = Ray(ro, rd)
-        scratch[unsafe_offset=0].hit = Int8(0)
+        scratch[].hit = Int8(0)
         # sd.spheres/sphereCount are REQUIRED: analytic spheres live in their
         # own flat array, not the mesh/curve BVH this walks, so omitting them
         # makes every `Shape "sphere"` invisible to SPPM -- which is exactly
@@ -805,14 +806,14 @@ def _sppm_trace_visible_point[use_gpu: Bool](
         traverse_dispatch(sd.bvh4, sd.bvh2Nodes, sd.primIds, sd.meshes, sd.curves, ray, Float32(1.0e38), scratch,
                            sd.blasNodesArr, sd.blasPrimIdsArr, sd.instances,
                            sd.spheres, Int(sd.sphereCount), motion=motion)
-        if scratch[unsafe_offset=0].hit == Int8(0):
+        if scratch[].hit == Int8(0):
             for inf_i in range(Int(sd.infiniteLightCount)):
                 var ilight = sd.infiniteLights[unsafe_offset=inf_i]
                 var (Le, le_pdf) = _eval_infinite_light_and_pdf(ilight, rd, ro.to_simd())
                 vp.env += vp.beta * _film_rgb(Le, vp.wavelengths, sd) * _after_glossy_weight(glossy_pdf, le_pdf)
             break
 
-        var inter = scratch[unsafe_offset=0]
+        var inter = scratch[]
         var ray_dir = rd.to_simd()
         var t_hit = inter.tHit
         cone_len += t_hit
@@ -1139,9 +1140,9 @@ def _sppm_trace_visible_point[use_gpu: Bool](
 
 def _sppm_store_photon[use_gpu: Bool](
     ph:          SPPMPhoton,
-    photons:     Pointer[SPPMPhoton, MutUntrackedOrigin],
+    photons:     Ptr[SPPMPhoton],
     max_photons: Int,
-    counter:     Pointer[Int32, MutUntrackedOrigin],
+    counter:     Ptr[Int32],
 ):
     """Reserve the next photon slot and store `ph` there, dropping it if the
     buffer is already full. Comptime-branches only on the slot-reservation
@@ -1153,8 +1154,8 @@ def _sppm_store_photon[use_gpu: Bool](
         if slot < max_photons:
             photons[unsafe_offset=slot] = ph
     else:
-        var slot = Int(counter[unsafe_offset=0])
-        counter[unsafe_offset=0] = Int32(slot + 1)
+        var slot = Int(counter[])
+        counter[] = Int32(slot + 1)
         if slot < max_photons:
             photons[unsafe_offset=slot] = ph
 
@@ -1167,11 +1168,11 @@ def _sppm_store_photon[use_gpu: Bool](
 def _sppm_trace_photon[use_gpu: Bool, tex_gpu: Bool](
     ref sd:               SceneView,
     mut pcg:          PCG32,
-    scratch:          Pointer[Intersection, MutUntrackedOrigin],
+    scratch:          Ptr[Intersection],
     n_emit:           Int,
-    photons:          Pointer[SPPMPhoton, MutUntrackedOrigin],
+    photons:          Ptr[SPPMPhoton],
     max_photons:      Int,
-    counter:          Pointer[Int32, MutUntrackedOrigin],
+    counter:          Ptr[Int32],
     default_emit_med: Int32,
     maxdepth: Int,
     # Decomposed spectral tables rather than reading sd.spectral. `sd` is a
@@ -1187,12 +1188,12 @@ def _sppm_trace_photon[use_gpu: Bool, tex_gpu: Bool](
     # only surfaced when the gather started reading sd.spectral on its common
     # path; before that only the measured-BxDF branch did, which no test
     # scene hit.
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32],
     spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
     pass_wl:          SampledWavelengths,
     time:             Float32,   # the pass's shutter time, shared with its visible points
 ):
@@ -1367,7 +1368,7 @@ def _sppm_trace_photon[use_gpu: Bool, tex_gpu: Bool](
         # volume-scatter path that matters most.
         bounce += 1
         var ray = Ray(ro, rd)
-        scratch[unsafe_offset=0].hit = Int8(0)
+        scratch[].hit = Int8(0)
         # sd.spheres/sphereCount are REQUIRED: analytic spheres live in their
         # own flat array, not the mesh/curve BVH this walks, so omitting them
         # makes every `Shape "sphere"` invisible to SPPM -- which is exactly
@@ -1376,10 +1377,10 @@ def _sppm_trace_photon[use_gpu: Bool, tex_gpu: Bool](
         traverse_dispatch(sd.bvh4, sd.bvh2Nodes, sd.primIds, sd.meshes, sd.curves, ray, Float32(1.0e38), scratch,
                            sd.blasNodesArr, sd.blasPrimIdsArr, sd.instances,
                            sd.spheres, Int(sd.sphereCount), motion=motion)
-        if scratch[unsafe_offset=0].hit == Int8(0):
+        if scratch[].hit == Int8(0):
             break  # miss
 
-        var inter = scratch[unsafe_offset=0]
+        var inter = scratch[]
         var ray_dir = rd.to_simd()
         var t_hit = inter.tHit
 
@@ -1535,15 +1536,15 @@ def _sppm_trace_photon[use_gpu: Bool, tex_gpu: Bool](
 
 
 @always_inline
-def _sppm_photon_bucket(k: Int, photons: Pointer[SPPMPhoton, MutUntrackedOrigin], inv_cell: Float32) -> Int:
+def _sppm_photon_bucket(k: Int, photons: Ptr[SPPMPhoton], inv_cell: Float32) -> Int:
     var p = photons[unsafe_offset=k].pos
     return _hash_cell(Int(floor(p.x * inv_cell)), Int(floor(p.y * inv_cell)), Int(floor(p.z * inv_cell)))
 
 
 def _sppm_count_photon(
     k:        Int,
-    photons:  Pointer[SPPMPhoton, MutUntrackedOrigin],
-    heads:    Pointer[Int32, MutUntrackedOrigin],
+    photons:  Ptr[SPPMPhoton],
+    heads:    Ptr[Int32],
     inv_cell: Float32,
 ):
     grid_count(heads, _sppm_photon_bucket(k, photons, inv_cell))
@@ -1551,8 +1552,8 @@ def _sppm_count_photon(
 
 def _sppm_insert_photon[use_gpu: Bool](
     k:        Int,
-    photons:  Pointer[SPPMPhoton, MutUntrackedOrigin],
-    heads:    Pointer[Int32, MutUntrackedOrigin],
+    photons:  Ptr[SPPMPhoton],
+    heads:    Ptr[Int32],
     inv_cell: Float32,
     pass_idx: Int,
 ):
@@ -1596,10 +1597,10 @@ def _vp_phase(ref sd: SceneView, vp: SPPMPixel, wi: Vec3f) -> Float32:
 
 
 def _sppm_gather_one(
-    vps:      Pointer[SPPMPixel, MutUntrackedOrigin],
+    vps:      Ptr[SPPMPixel],
     i:        Int,
-    photons:  Pointer[SPPMPhoton, MutUntrackedOrigin],
-    heads:    Pointer[Int32, MutUntrackedOrigin],
+    photons:  Ptr[SPPMPhoton],
+    heads:    Ptr[Int32],
     inv_cell: Float32,
     ref sd:       SceneView,
     # Decomposed for exactly the reason the spectral tables below are: `sd` is
@@ -1986,7 +1987,7 @@ def _sppm_nee_at(
 
 
 def _sppm_nee_one(
-    vps:     Pointer[SPPMPixel, MutUntrackedOrigin],
+    vps:     Ptr[SPPMPixel],
     i:       Int,
     ref sd:      SceneView,
     mut pcg: PCG32,
@@ -1997,10 +1998,10 @@ def _sppm_nee_one(
 
 @always_inline
 def _sppm_flush_one(
-    vps: Pointer[SPPMPixel, MutUntrackedOrigin], i: Int,
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin], spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin], spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    vps: Ptr[SPPMPixel], i: Int,
+    spectral_coeffs: Ptr[Float32], spectral_res: Int,
+    spectral_cie_x: Ptr[Float32], spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32], spectral_d65: Ptr[Float32],
 ):
     """Moves this pass's direct-light term (ld, spectral at the VP's wavelengths) or, for a ray
     that escaped, its env radiance into the beta-weighted RGB sum gsum. Linear, so equal to
@@ -2022,7 +2023,7 @@ def _sppm_flush_one(
 
 @always_inline
 def _sppm_finalize_albedo_one_pixel(
-    vps:        Pointer[SPPMPixel, MutUntrackedOrigin],
+    vps:        Ptr[SPPMPixel],
     i:          Int,
     vp_samples: Int,
 ) -> RGB:
@@ -2043,17 +2044,17 @@ def _sppm_finalize_albedo_one_pixel(
 
 
 def _sppm_finalize_one_pixel(
-    vps:        Pointer[SPPMPixel, MutUntrackedOrigin],
+    vps:        Ptr[SPPMPixel],
     i:          Int,
     vp_samples: Int,
     n_passes:   Int32,
     iso_scale:  Float32,
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32],
     spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
 ) -> Tuple[RGB, RGB]:
     """Averages the vp_samples independently-converged samples for pixel i,
     returning (global, caustic) SEPARATELY instead of one summed RGB --

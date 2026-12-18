@@ -1,5 +1,6 @@
 """Tiled Ptex paging on the GPU: tiles copied into their slots and page entries set by the cache's kernels, then
 sampled on the device, read what the full, untiled face does on the host."""
+from gonzales.core.ptr import Ptr, untracked
 from std.ffi import external_call
 from std.math import abs, ceildiv
 from std.memory.alloc import unsafe_alloc
@@ -14,7 +15,7 @@ from gonzales.transport.texturing import _sample_ptex
 from gonzales.gpu.scene import tile_copy_gpu, tile_patch_gpu
 from gonzales.gpu.ptex_tiles import ptex_sample_batch_gpu
 
-comptime _Bytes = Pointer[UInt8, MutUntrackedOrigin]
+comptime _Bytes = Ptr[UInt8]
 comptime SIDE = 1024
 comptime N = 4096
 
@@ -29,12 +30,12 @@ def _cstr(s: String) -> _Bytes:
 
 def _pack(name: _Bytes) raises -> Tuple[_Bytes, Int, Int]:
     var nbytes = unsafe_alloc[Int64](1); var nfaces = unsafe_alloc[Int32](1); var paged = unsafe_alloc[Int32](1)
-    assert_equal(external_call["ptex_packed_size", Int32, _Bytes, Pointer[Int64, MutUntrackedOrigin], Pointer[Int32, MutUntrackedOrigin],
-                               Pointer[Int32, MutUntrackedOrigin]](name, nbytes, nfaces, paged), Int32(1))
-    var nb = Int(nbytes[unsafe_offset=0])
+    assert_equal(external_call["ptex_packed_size", Int32, _Bytes, Ptr[Int64], Ptr[Int32],
+                               Ptr[Int32]](name, nbytes, nfaces, paged), Int32(1))
+    var nb = Int(nbytes[])
     var blob = unsafe_alloc[UInt8](nb)
     _ = external_call["ptex_packed_take", Int32, _Bytes, _Bytes](name, blob)
-    var n = Int(nfaces[unsafe_offset=0])
+    var n = Int(nfaces[])
     nbytes.unsafe_free(); nfaces.unsafe_free(); paged.unsafe_free()
     return (blob, n, nb)
 
@@ -50,7 +51,7 @@ def test_gpu_tiles_match_the_full_face() raises:
         px[unsafe_offset=3 * k + 1] = Float32(k // SIDE) / Float32(SIDE)
         px[unsafe_offset=3 * k + 2] = pcg.next_float()
     var path = _cstr("/tmp/gonzales_tile_gpu_test.1001.exr")
-    assert_equal(external_call["write_image_rgb", Int32, _Bytes, Pointer[Float32, MutUntrackedOrigin], Int32, Int32, Int32, Int32](
+    assert_equal(external_call["write_image_rgb", Int32, _Bytes, Ptr[Float32], Int32, Int32, Int32, Int32](
         path, px, Int32(SIDE), Int32(SIDE), Int32(0), Int32(0)), Int32(1))
     path.unsafe_free(); px.unsafe_free()
     var name = _cstr("udim:raw:1:1:/tmp/gonzales_tile_gpu_test.<UDIM>.exr")
@@ -66,7 +67,7 @@ def test_gpu_tiles_match_the_full_face() raises:
     var tc = TileCache(1 << 30)
     _ = tc.add_file(name, tiled, n_faces)
     var info = tiled.unsafe_offset(n_faces * 8)
-    var first = Int(info.unsafe_bitcast[UInt32]()[unsafe_offset=0])
+    var first = Int(info.unsafe_bitcast[UInt32]()[])
     var n_pages = (tiled_bytes - first) // 4
     var staging = unsafe_alloc[UInt8](n_pages * PTEX_SLOT_BYTES)
     var level = unsafe_alloc[UInt8](((1 << 7) + 2) * ((1 << 7) + 2) * 3)
@@ -87,10 +88,10 @@ def test_gpu_tiles_match_the_full_face() raises:
     var pool_bytes = slots_off + n_pages * PTEX_SLOT_BYTES
     var hdr = unsafe_alloc[UInt8](slots_off)
     for i in range(slots_off): hdr[unsafe_offset=i] = UInt8(0)
-    hdr.unsafe_offset(TILE_REQ_CAP).unsafe_bitcast[UInt32]()[unsafe_offset=0] = UInt32(64)
-    hdr.unsafe_offset(TILE_USED_OFF).unsafe_bitcast[UInt64]()[unsafe_offset=0] = UInt64(TILE_REQS)
-    hdr.unsafe_offset(TILE_SLOTS).unsafe_bitcast[UInt32]()[unsafe_offset=0] = UInt32(n_pages)
-    hdr.unsafe_offset(TILE_SLOTS_OFF).unsafe_bitcast[UInt64]()[unsafe_offset=0] = UInt64(slots_off)
+    hdr.unsafe_offset(TILE_REQ_CAP).unsafe_bitcast[UInt32]()[] = UInt32(64)
+    hdr.unsafe_offset(TILE_USED_OFF).unsafe_bitcast[UInt64]()[] = UInt64(TILE_REQS)
+    hdr.unsafe_offset(TILE_SLOTS).unsafe_bitcast[UInt32]()[] = UInt32(n_pages)
+    hdr.unsafe_offset(TILE_SLOTS_OFF).unsafe_bitcast[UInt64]()[] = UInt64(slots_off)
     var lut = unsafe_alloc[Float32](256)
     for i in range(256): lut[unsafe_offset=i] = Float32(i) / Float32(255)
     var uvf = unsafe_alloc[Float32](3 * N)
@@ -121,18 +122,18 @@ def test_gpu_tiles_match_the_full_face() raises:
     ctx.enqueue_copy(d_uvf, uvf)
     var d_res = ctx.enqueue_create_buffer[DType.float32](3 * N)
     comptime W = PTEX_SLOT_BYTES // 4
-    ctx.enqueue_function[tile_copy_gpu](d_pool.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-                                        d_stage.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-                                        d_slots.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](), Int64(slots_off), Int64(n_pages),
+    ctx.enqueue_function[tile_copy_gpu](untracked(d_pool.unsafe_ptr()),
+                                        untracked(d_stage.unsafe_ptr()),
+                                        untracked(d_slots.unsafe_ptr()), Int64(slots_off), Int64(n_pages),
                                         grid_dim=ceildiv(n_pages * W, 256), block_dim=256)
-    ctx.enqueue_function[tile_patch_gpu](d_tables.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-                                         d_patch.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](), Int64(n_pages),
+    ctx.enqueue_function[tile_patch_gpu](untracked(d_tables.unsafe_ptr()),
+                                         untracked(d_patch.unsafe_ptr()), Int64(n_pages),
                                          grid_dim=ceildiv(n_pages, 256), block_dim=256)
-    ctx.enqueue_function[ptex_sample_batch_gpu](d_blob.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-                                           d_lut.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-                                           d_pool.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](), Int64(n_faces), Int32(1),
-                                           d_uvf.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-                                           d_res.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](), Int64(N),
+    ctx.enqueue_function[ptex_sample_batch_gpu](untracked(d_blob.unsafe_ptr()),
+                                           untracked(d_lut.unsafe_ptr()),
+                                           untracked(d_pool.unsafe_ptr()), Int64(n_faces), Int32(1),
+                                           untracked(d_uvf.unsafe_ptr()),
+                                           untracked(d_res.unsafe_ptr()), Int64(N),
                                            grid_dim=ceildiv(N, 64), block_dim=64)
     ctx.synchronize()
     var cpu = GpuTexture(full, lut, hdr, Int32(n_faces), Int32(-1), Int32(-1), Int32(3), Int32(GpuTexture.FORMAT_PTEX), GpuTexture.UV_IDENTITY)
@@ -147,7 +148,7 @@ def test_gpu_tiles_match_the_full_face() raises:
                 bad += 1
     var asked = 0
     with d_pool.create_sub_buffer[DType.uint8](0, 16).map_to_host() as h:
-        asked = Int(h.unsafe_ptr().unsafe_offset(TILE_REQ_COUNT).unsafe_bitcast[UInt32]()[unsafe_offset=0])
+        asked = Int(h.unsafe_ptr().unsafe_offset(TILE_REQ_COUNT).unsafe_bitcast[UInt32]()[])
     print("tiled lookups on the GPU:", N, "mismatches", bad, "requests", asked)
     assert_equal(bad, 0)
     assert_equal(asked, 0)

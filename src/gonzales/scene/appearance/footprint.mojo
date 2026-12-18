@@ -11,6 +11,7 @@
 #     would see at p, from the minimum per-pixel direction differential.
 # Both are scaled by max(1/8, 1/sqrt(spp)): the filter width a sample needs is
 # the sample spacing, not the whole pixel.
+from gonzales.core.ptr import Ptr
 from std.math import sqrt, abs, max, min
 from gonzales.core.geometry import Vec3f, Point3f, dot, cross, _is_real_ptr, Resolution
 from gonzales.scene.shapes.primitives import TriangleMesh, Instance, mesh_uv, mesh_has_uvs, mesh_normal
@@ -67,7 +68,7 @@ struct TriWorld(TrivialRegisterPassable):
 @always_inline
 def tri_world(
     mesh: TriangleMesh, v0: Int, v1: Int, v2: Int,
-    instance_idx: Int32, instances: Pointer[Instance, MutUntrackedOrigin],
+    instance_idx: Int32, instances: Ptr[Instance],
     motion: MotionTable,
 ) -> TriWorld:
     var p0 = mesh_pos(mesh, v0)

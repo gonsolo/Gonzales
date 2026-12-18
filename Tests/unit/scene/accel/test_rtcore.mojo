@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr, untracked
 from std.memory.alloc import unsafe_alloc
 from std.sys import has_accelerator
 from std.os.path import exists
@@ -54,15 +55,15 @@ def test_rtcore_matches_vulkan_ray_query() raises:
             idx[unsafe_offset=k + 3] = b; idx[unsafe_offset=k + 4] = d; idx[unsafe_offset=k + 5] = c
             k += 6
     var meshes = unsafe_alloc[TriangleMesh](1)
-    meshes[unsafe_offset=0] = TriangleMesh(
-        pts, Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), idx,
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+    meshes[] = TriangleMesh(
+        pts, Ptr[Int32].unsafe_dangling(), idx,
+        Ptr[Float32].unsafe_dangling(),
+        Ptr[Float32].unsafe_dangling(),
     )
     var point_counts = unsafe_alloc[Int64](1)
-    point_counts[unsafe_offset=0] = Int64(nv)
+    point_counts[] = Int64(nv)
     var idx_counts = unsafe_alloc[Int64](1)
-    idx_counts[unsafe_offset=0] = Int64(3 * nt)
+    idx_counts[] = Int64(3 * nt)
 
     var scene = vulkanrt_build_scene(meshes, Int64(1), point_counts, idx_counts)
     assert_true(Int(scene) != 0)
@@ -95,13 +96,13 @@ def test_rtcore_matches_vulkan_ray_query() raises:
 
     # The acceleration structure's bytes.
     var as_address = unsafe_alloc[UInt64](1)
-    var as_size = vulkanrt_debug_read_as(scene, Int32(0), Int32(0), Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(), Int64(0), as_address)
+    var as_size = vulkanrt_debug_read_as(scene, Int32(0), Int32(0), Ptr[UInt8].unsafe_dangling(), Int64(0), as_address)
     assert_true(as_size > 0)
     var as_bytes = unsafe_alloc[UInt8](Int(as_size))
     _ = vulkanrt_debug_read_as(scene, Int32(0), Int32(0), as_bytes, as_size, as_address)
 
     var ctx = DeviceContext()
-    var rt = rtcore_create(cubin.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), as_bytes, as_size, as_address[unsafe_offset=0])
+    var rt = rtcore_create(untracked(cubin.unsafe_ptr()), as_bytes, as_size, as_address[])
     if Int(rt) == 0:
         print("SKIP: rtcore unavailable (CUDA-less stub or load failure)")
         vulkanrt_destroy_scene(scene)

@@ -1,4 +1,5 @@
 """The path tracer on the CPU: tiles and their threads."""
+from gonzales.core.ptr import Ptr
 from std.math import ceildiv, max
 from std.memory.alloc import unsafe_alloc
 from max.algorithm import parallelize
@@ -37,7 +38,7 @@ def _tri_slot(inter: Intersection) -> Tuple[Int, Int]:
 
 
 @always_inline
-def _prefetch_hit_indices(inter: Intersection, meshes: Pointer[TriangleMesh, MutUntrackedOrigin]):
+def _prefetch_hit_indices(inter: Intersection, meshes: Ptr[TriangleMesh]):
     """Software prefetch, stage 1: the hit triangle's vertex indices (shading reads them first)."""
     var (mi, bv) = _tri_slot(inter)
     if mi >= 0:
@@ -46,7 +47,7 @@ def _prefetch_hit_indices(inter: Intersection, meshes: Pointer[TriangleMesh, Mut
 
 
 @always_inline
-def _prefetch_hit_vertices(inter: Intersection, meshes: Pointer[TriangleMesh, MutUntrackedOrigin]):
+def _prefetch_hit_vertices(inter: Intersection, meshes: Ptr[TriangleMesh]):
     """Stage 2 (indices already prefetched): the triangle's positions, uvs and shading normals."""
     var (mi, bv) = _tri_slot(inter)
     if mi >= 0:
@@ -64,8 +65,8 @@ def render_tile[Osp: Origin[mut=True]](
     camera: Camera,
     tileMinX: Int32, tileMinY: Int32, tileMaxX: Int32, tileMaxY: Int32,
     samplerParamsPtr: Pointer[TileSamplerParams, Osp],
-    scenePtr: Pointer[SceneView, MutUntrackedOrigin],
-    resultsPtr: Pointer[TileResult, MutUntrackedOrigin],
+    scenePtr: Ptr[SceneView],
+    resultsPtr: Ptr[TileResult],
     maxDepth: Int32,
     guide_read: GuideGrid,
     guide_write: GuideGrid,
@@ -109,8 +110,8 @@ def render_tile[Osp: Origin[mut=True]](
     # whole reuse path off.
     vol_io: VolReservoirIO = vol_reservoir_io_null(),
 ):
-    var sp = samplerParamsPtr[unsafe_offset=0]
-    var scene = scenePtr[unsafe_offset=0]
+    var sp = samplerParamsPtr[]
+    var scene = scenePtr[]
     # `maxD` (the outer loop's iteration budget) is padded beyond the scene's
     # own `maxDepth` -- see the deactivation check inside the loop for why.
     # Cheap and safe for a scene with no participating media: a null
@@ -173,7 +174,7 @@ def render_tile[Osp: Origin[mut=True]](
     # init; otherwise a path that never reaches bounce 1 (miss, RR kill, or
     # a non-diffuse x2) would leave garbage that a later stray read could
     # misinterpret as a real pending snapshot.
-    var gi_pending_buf = Pointer[GIPendingX1, MutUntrackedOrigin].unsafe_dangling()
+    var gi_pending_buf = Ptr[GIPendingX1].unsafe_dangling()
     if use_gi:
         gi_pending_buf = unsafe_alloc[GIPendingX1](n)
         for gi_i in range(n):
@@ -379,12 +380,12 @@ def render_all_tiles[Osp: Origin[mut=True], Ores: Origin[mut=True]](
     min_x: Int32, min_y: Int32, max_x: Int32, max_y: Int32,
     tile_w: Int32, tile_h: Int32,
     sampler_params: Pointer[TileSamplerParams, Osp],
-    scene: Pointer[SceneView, MutUntrackedOrigin],
+    scene: Ptr[SceneView],
     results: Pointer[TileResult, Ores],
     max_depth: Int32,
     quiet: Bool = False,
     guide_read: GuideGrid = null_guide(),
-    write_guides: Pointer[GuideGrid, MutUntrackedOrigin] = Pointer[GuideGrid, MutUntrackedOrigin].unsafe_dangling(),
+    write_guides: Ptr[GuideGrid] = Ptr[GuideGrid].unsafe_dangling(),
     n_write_guides: Int = 0,
     use_restir: Bool = False,
     frame_w: Int32 = Int32(0),
@@ -409,7 +410,7 @@ def render_all_tiles[Osp: Origin[mut=True], Ores: Origin[mut=True]](
 
     # Progress counter — incremented after each tile (racy, display-only).
     var done_ptr = unsafe_alloc[Int32](1)
-    done_ptr[unsafe_offset=0] = Int32(0)
+    done_ptr[] = Int32(0)
     var prog = Progress(n_tiles, "tiles", quiet=quiet)
     # Print every ~5% of tiles (at least every 1 tile).
     var print_step = max(n_tiles // 20, 1)
@@ -442,8 +443,8 @@ def render_all_tiles[Osp: Origin[mut=True], Ores: Origin[mut=True]](
                 var src = iy * tw_actual + ix
                 var dst = (ty + iy - Int(min_y)) * res_x + (tx + ix - Int(min_x))
                 results[unsafe_offset=dst] = tile_buf[unsafe_offset=src]
-        done_ptr[unsafe_offset=0] += Int32(1)
-        var d = Int(done_ptr[unsafe_offset=0])
+        done_ptr[] += Int32(1)
+        var d = Int(done_ptr[])
         if d % print_step == 0 or d == n_tiles:
             prog.update(d)
 
@@ -471,7 +472,7 @@ def render_all_tiles[Osp: Origin[mut=True], Ores: Origin[mut=True]](
         parallelize(render_one, n_tiles)
     else:
         var next_tile = unsafe_alloc[Int32](1)
-        next_tile[unsafe_offset=0] = Int32(0)
+        next_tile[] = Int32(0)
 
         def tile_worker(_worker_idx: Int) {imm}:
             while True:
@@ -487,7 +488,7 @@ def render_all_tiles[Osp: Origin[mut=True], Ores: Origin[mut=True]](
     # Merge per-tile-group write guides into [0] so caller gets unified result.
     if n_write_guides > 1:
         for i in range(1, n_write_guides):
-            guide_merge(write_guides[unsafe_offset=0], write_guides[unsafe_offset=i])
+            guide_merge(write_guides[], write_guides[unsafe_offset=i])
     _ = prog.finish()
     done_ptr.unsafe_free()
     tile_bufs.unsafe_free()

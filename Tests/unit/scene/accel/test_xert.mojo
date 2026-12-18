@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr, untracked
 from std.memory import bitcast
 from std.memory.alloc import unsafe_alloc
 from std.sys import has_accelerator
@@ -29,7 +30,7 @@ def test_xert_quad() raises:
     for k in range(18):
         tv[unsafe_offset=k] = corners[k]
     var size = Int64(0)
-    var rtas = xert_build_blas(tv, 2, Pointer(to=size).unsafe_origin_cast[MutUntrackedOrigin]())
+    var rtas = xert_build_blas(tv, 2, untracked(Pointer(to=size)))
     assert_true(Int(rtas) != 0, "xert_build_blas failed")
     var ctx = DeviceContext()
     var accel = ctx.enqueue_create_buffer[DType.uint8](Int(size))
@@ -89,14 +90,14 @@ def test_xert_instances() raises:
     var tv = unsafe_alloc[Float32](18)
     for k in range(18):
         tv[unsafe_offset=k] = corners[k]
-    var geoms = unsafe_alloc[Pointer[Float32, MutUntrackedOrigin]](2)
-    geoms[unsafe_offset=0] = tv
+    var geoms = unsafe_alloc[Ptr[Float32]](2)
+    geoms[] = tv
     geoms[unsafe_offset=1] = tv.unsafe_offset(9)
     var idx = unsafe_alloc[UInt32](3)
     for k in range(3):
         idx[unsafe_offset=k] = UInt32(k)
-    var tris = unsafe_alloc[Pointer[UInt32, MutUntrackedOrigin]](2)
-    tris[unsafe_offset=0] = idx
+    var tris = unsafe_alloc[Ptr[UInt32]](2)
+    tris[] = idx
     tris[unsafe_offset=1] = idx
     var n_verts = unsafe_alloc[Int64](2)
     var n_tris = unsafe_alloc[Int64](2)
@@ -105,12 +106,12 @@ def test_xert_instances() raises:
         n_tris[unsafe_offset=g] = 1
     var bounds = unsafe_alloc[Float32](18)
     var sizes = List[Int]()
-    var ptrs = List[Pointer[UInt8, MutUntrackedOrigin]]()
+    var ptrs = List[Ptr[UInt8]]()
     for b in range(3):    # the template, then mesh 7 (triangle 0) and mesh 9 (triangle 1)
         var size = Int64(0)
         var r = xert_build_blas_geoms(Int32(2 if b == 0 else 1), geoms.unsafe_offset(max(b - 1, 0)), n_verts, tris, n_tris, 0,
-                                      Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-                                      Pointer(to=size).unsafe_origin_cast[MutUntrackedOrigin](), bounds.unsafe_offset(6 * b))
+                                      Ptr[Float32].unsafe_dangling(),
+                                      untracked(Pointer(to=size)), bounds.unsafe_offset(6 * b))
         assert_true(Int(r) != 0, "xert_build_blas_geoms failed")
         ptrs.append(r); sizes.append((Int(size) + align - 1) // align * align)
     var ctx = DeviceContext()
@@ -135,7 +136,7 @@ def test_xert_instances() raises:
         xf[unsafe_offset=12 * k + 9] = shift[k]
         blas_of[unsafe_offset=k] = Int32(max(k - 1, 0))
     var tlas_size = Int64(0)
-    var tlas = xert_build_tlas(4, xf, blas_of, addr, bounds, Pointer(to=tlas_size).unsafe_origin_cast[MutUntrackedOrigin]())
+    var tlas = xert_build_tlas(4, xf, blas_of, addr, bounds, untracked(Pointer(to=tlas_size)))
     assert_true(Int(tlas) != 0, "xert_build_tlas failed")
     var tlas_buf = ctx.enqueue_create_buffer[DType.uint8](Int(tlas_size) + align)
     var tpad = (align - Int(UInt(Int(tlas_buf.unsafe_ptr())) % UInt(align))) % align
@@ -162,12 +163,12 @@ def test_xert_instances() raises:
     heat.enqueue_fill(0)
     ctx.enqueue_function[xert_trace_interop_gpu](tlas_buf.unsafe_ptr().unsafe_offset(tpad), rays.unsafe_ptr(), results.unsafe_ptr(),
                                                  Int64(NX * NY), UInt32(0), Int64(N_MESHES), Int64(2), ord_mesh.unsafe_ptr(),
-                                                 Pointer[Curve, MutUntrackedOrigin].unsafe_dangling(), Pointer[PrimId, MutUntrackedOrigin].unsafe_dangling(),
-                                                 Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-                                                 Pointer[Material, MutUntrackedOrigin].unsafe_dangling(),
-                                                 Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Int32.max,
-                                                 Pointer[TriangleMesh, MutUntrackedOrigin].unsafe_dangling(), Int32(Int(xert_proc_table(8))), heat.unsafe_ptr(),
-                                                 Pointer[Int32, MutUntrackedOrigin](unsafe_from_address=Int(xert_proc_table(9))) if Int(xert_proc_table(9)) != 0 else Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+                                                 Ptr[Curve].unsafe_dangling(), Ptr[PrimId].unsafe_dangling(),
+                                                 Ptr[Int32].unsafe_dangling(), Ptr[Int32].unsafe_dangling(),
+                                                 Ptr[Material].unsafe_dangling(),
+                                                 Ptr[Int32].unsafe_dangling(), Int32.max,
+                                                 Ptr[TriangleMesh].unsafe_dangling(), Int32(Int(xert_proc_table(8))), heat.unsafe_ptr(),
+                                                 Ptr[Int32](unsafe_from_address=Int(xert_proc_table(9))) if Int(xert_proc_table(9)) != 0 else Ptr[Int32].unsafe_dangling(),
                                                  grid_dim=(NX * NY + 63) // 64, block_dim=64)
     var hits = 0; var expected = 0; var bad = 0
     with results.map_to_host() as h:

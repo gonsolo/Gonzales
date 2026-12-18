@@ -4,6 +4,7 @@ A program is Int32 words: the output register, then instructions of SHADER_STRID
 [op, dst, a, b, c, d, i0, i1] (a..d registers, i0/i1 immediates; CONST keeps its four floats in a..d).
 RAMP and CURVES are followed by i0 RGBA table entries. Registers hold four floats; a float value fills all lanes.
 The Blender add-on compiles node trees to it (src/hdgonzales/blender/shader.py)."""
+from gonzales.core.ptr import Ptr
 from std.math import sqrt, floor, ceil, sin, cos, exp, log, abs, min, max
 from std.memory import bitcast
 from gonzales.core.geometry import _atan2f, Vec3f
@@ -91,7 +92,7 @@ def shader_texture_name(code: List[Int32]) -> String:
     return s^
 
 
-def is_shader_name(name: Pointer[UInt8, MutUntrackedOrigin]) -> Bool:
+def is_shader_name(name: Ptr[UInt8]) -> Bool:
     var p = SHADER_PREFIX.unsafe_ptr()
     for k in range(SHADER_PREFIX.byte_length()):
         if name[unsafe_offset=k] != p[unsafe_offset=k]:
@@ -99,7 +100,7 @@ def is_shader_name(name: Pointer[UInt8, MutUntrackedOrigin]) -> Bool:
     return True
 
 
-def shader_words(name: Pointer[UInt8, MutUntrackedOrigin]) -> List[Int32]:
+def shader_words(name: Ptr[UInt8]) -> List[Int32]:
     """The program a shader texture name holds; empty when it is malformed."""
     var out = List[Int32]()
     var i = SHADER_PREFIX.byte_length()
@@ -390,7 +391,7 @@ def _mapping(mode: Int, v: F4, loc: F4, rot: F4, scale: F4) -> F4:
 
 
 @always_inline
-def _table(data: Pointer[Int32, MutUntrackedOrigin], n: Int, x: Float32, lane: Int, interpolate: Bool) -> Float32:
+def _table(data: Ptr[Int32], n: Int, x: Float32, lane: Int, interpolate: Bool) -> Float32:
     var f = min(max(x, Float32(0)), Float32(1)) * Float32(n - 1)
     var i = min(Int(f), n - 1)
     var a = _f(data[unsafe_offset=4 * i + lane])
@@ -400,7 +401,7 @@ def _table(data: Pointer[Int32, MutUntrackedOrigin], n: Int, x: Float32, lane: I
     return a
 
 
-def _image(textures: Pointer[GpuTexture, MutUntrackedOrigin], n_textures: Int, ti: Int, flags: Int32, uv: F4,
+def _image(textures: Ptr[GpuTexture], n_textures: Int, ti: Int, flags: Int32, uv: F4,
            fp_width: Float32, p: Vec3f) -> F4:
     if ti < 0 or ti >= n_textures:
         return F4(0)
@@ -441,8 +442,8 @@ def _set_reg(mut regs: RegFile, i: Int, v: F4):
 
 
 @no_inline   # one copy per kernel; inlined at every texture lookup it would multiply the shading kernels' size
-def eval_shader(code: Pointer[Int32, MutUntrackedOrigin], n_words: Int, u: Float32, v: Float32, fp_width: Float32,
-                textures: Pointer[GpuTexture, MutUntrackedOrigin], n_textures: Int, p: Vec3f = Vec3f(0, 0, 0)) -> F4:
+def eval_shader(code: Ptr[Int32], n_words: Int, u: Float32, v: Float32, fp_width: Float32,
+                textures: Ptr[GpuTexture], n_textures: Int, p: Vec3f = Vec3f(0, 0, 0)) -> F4:
     """Runs a program at texture coordinates (u, v) and world point p; returns its output register."""
     var regs = RegFile(0)
     var pc = 1
@@ -533,11 +534,11 @@ def eval_shader(code: Pointer[Int32, MutUntrackedOrigin], n_words: Int, u: Float
             r = F4((a[0] + a[1] + a[2]) * Float32(1.0 / 3.0))
         _set_reg(regs, dst, r)
         pc += instruction_words(op, i0)
-    return _reg(regs, code[unsafe_offset=0])
+    return _reg(regs, code[])
 
 
 @always_inline
 def sample_shader(tex: GpuTexture, u: Float32, v: Float32, fp_width: Float32,
-                  textures: Pointer[GpuTexture, MutUntrackedOrigin], n_textures: Int, p: Vec3f = Vec3f(0, 0, 0)) -> F4:
+                  textures: Ptr[GpuTexture], n_textures: Int, p: Vec3f = Vec3f(0, 0, 0)) -> F4:
     """A shader texture at (u, v): Blender's convention, v up."""
     return eval_shader(tex.data.unsafe_bitcast[Int32](), Int(tex.width), u, v, fp_width, textures, n_textures, p)

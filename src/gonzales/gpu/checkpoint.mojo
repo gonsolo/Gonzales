@@ -7,6 +7,7 @@ synced and renamed over <file>, so a crash while writing keeps the last good one
 A resume compares the header line by line and refuses on any difference. A driver reads its sections with the same
 `io` calls that wrote them (`Checkpoint.writing` picks the direction), so the order cannot drift.
 """
+from gonzales.core.ptr import Ptr, untracked
 from std.ffi import external_call
 from std.memory.alloc import unsafe_alloc
 from std.sys.info import size_of
@@ -15,7 +16,7 @@ from std.os.path import realpath
 from max.gpu.host import DeviceBuffer, DeviceContext
 from gonzales.scene.description.pbrt_parser import ParsedScene_Mojo
 
-comptime _P = Pointer[UInt8, MutUntrackedOrigin]
+comptime _P = Ptr[UInt8]
 comptime _MAGIC = "GZCKPT01"
 comptime _END = "GZCKEND1"
 
@@ -69,7 +70,7 @@ struct CheckpointConfig(Copyable, Movable):
         return self.path.byte_length() > 0 or self.resume.byte_length() > 0
 
 
-def checkpoint_adopt_seed(cfg: CheckpointConfig, psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]) raises:
+def checkpoint_adopt_seed(cfg: CheckpointConfig, psc: Ptr[ParsedScene_Mojo]) raises:
     """Without --seed a render's seed comes from the clock: a resume takes the checkpoint's."""
     if cfg.resume.byte_length() == 0 or cfg.seed_given:
         return
@@ -78,7 +79,7 @@ def checkpoint_adopt_seed(cfg: CheckpointConfig, psc: Pointer[ParsedScene_Mojo, 
     c._close()
     for ref l in lines:
         if l.startswith("seed="):
-            psc[unsafe_offset=0].rng_seed = UInt64(atol(String(l).removeprefix("seed=")))
+            psc[].rng_seed = UInt64(atol(String(l).removeprefix("seed=")))
 
 
 struct Checkpoint(Movable):
@@ -90,13 +91,13 @@ struct Checkpoint(Movable):
     var last_ns: Int
     var bytes: Int
 
-    def __init__(out self, cfg: CheckpointConfig, psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], integrator: String):
+    def __init__(out self, cfg: CheckpointConfig, psc: Ptr[ParsedScene_Mojo], integrator: String):
         self.cfg = cfg.copy()
         self.keys = List[String](); self.vals = List[String]()
         self.writing = False; self.f = 0; self.last_ns = perf_counter_ns(); self.bytes = 0
         if not cfg.active():
             return
-        ref s = psc[unsafe_offset=0]
+        ref s = psc[]
         # The scene file's bytes and what the parser built from them (includes and meshes show up in the counts).
         var h = UInt64(0xCBF29CE484222325)
         var size = 0
@@ -153,19 +154,19 @@ struct Checkpoint(Movable):
 
     def _int(mut self, v: Int = 0) raises -> Int:
         var p = unsafe_alloc[Int](1)
-        p[unsafe_offset=0] = v
+        p[] = v
         if self.writing:
             self._put(p.unsafe_bitcast[UInt8](), size_of[Int]())
         else:
             self._get(p.unsafe_bitcast[UInt8](), size_of[Int]())
-        var r = p[unsafe_offset=0]
+        var r = p[]
         p.unsafe_free()
         return r
 
     def _str(mut self, s: String = String("")) raises -> String:
         var n = self._int(s.byte_length())
         if self.writing:
-            self._put(s.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), n)
+            self._put(untracked(s.unsafe_ptr()), n)
             return s
         if n < 0 or n > (1 << 24):
             raise Error("checkpoint " + self.cfg.resume + " is not a checkpoint")
@@ -273,7 +274,7 @@ struct Checkpoint(Movable):
             raise Error("checkpoint " + self.cfg.resume + ": section '" + got_name + "' (" + String(got_n)
                         + " bytes) where this render expects '" + name + "' (" + String(n) + " bytes)")
 
-    def io[T: AnyType](mut self, name: String, p: Pointer[T, MutUntrackedOrigin], n: Int) raises:
+    def io[T: AnyType](mut self, name: String, p: Ptr[T], n: Int) raises:
         """n host values, written or read back."""
         var nb = n * size_of[T]()
         self._section(name, nb)
@@ -297,14 +298,14 @@ struct Checkpoint(Movable):
 
     def flag(mut self, name: String, mut v: Bool) raises:
         var p = unsafe_alloc[Int32](1)
-        p[unsafe_offset=0] = Int32(1) if v else Int32(0)
+        p[] = Int32(1) if v else Int32(0)
         self.io(name, p, 1)
-        v = p[unsafe_offset=0] != Int32(0)
+        v = p[] != Int32(0)
         p.unsafe_free()
 
     def scalar(mut self, name: String, mut v: Float32) raises:
         var p = unsafe_alloc[Float32](1)
-        p[unsafe_offset=0] = v
+        p[] = v
         self.io(name, p, 1)
-        v = p[unsafe_offset=0]
+        v = p[]
         p.unsafe_free()

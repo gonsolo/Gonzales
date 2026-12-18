@@ -37,6 +37,7 @@
 # _sample_medium_core, next to the medium sampler that owns the ray -- exactly
 # as DI's generation half lives in shading.mojo.
 
+from gonzales.core.ptr import Ptr
 from std.collections import Array
 from std.math import sqrt, abs
 from gonzales.core.geometry import RGB, dot, _is_real_ptr, Vec3f, restir_jitter_pixel, Resolution
@@ -317,20 +318,20 @@ struct VolReservoirIO(TrivialRegisterPassable):
     All pointers default to `.unsafe_dangling()` and frame_w/frame_h to 0;
     vol_temporal_spatial_combine checks `_is_real_ptr`/`> 0` before touching
     them, the same null-safety contract the other two follow."""
-    var read:  Pointer[VolReservoir, MutUntrackedOrigin]
-    var write: Pointer[VolReservoir, MutUntrackedOrigin]
-    var gbuf_depth:       Pointer[Float32, MutUntrackedOrigin]
-    var gbuf_world_pos:   Pointer[Float32, MutUntrackedOrigin]
+    var read:  Ptr[VolReservoir]
+    var write: Ptr[VolReservoir]
+    var gbuf_depth:       Ptr[Float32]
+    var gbuf_world_pos:   Ptr[Float32]
     var frame_w: Int32
     var frame_h: Int32
 
 @always_inline
 def vol_reservoir_io_null() -> VolReservoirIO:
     return VolReservoirIO(
-        read=Pointer[VolReservoir, MutUntrackedOrigin].unsafe_dangling(),
-        write=Pointer[VolReservoir, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_depth=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_world_pos=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+        read=Ptr[VolReservoir].unsafe_dangling(),
+        write=Ptr[VolReservoir].unsafe_dangling(),
+        gbuf_depth=Ptr[Float32].unsafe_dangling(),
+        gbuf_world_pos=Ptr[Float32].unsafe_dangling(),
         frame_w=Int32(0), frame_h=Int32(0),
     )
 

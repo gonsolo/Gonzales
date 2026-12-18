@@ -3,6 +3,7 @@
 # and an evaluator that disagree are the drift that put VCM's diffusetransmission
 # connections out of MIS (8fcd6be0) and made pbrt's LayeredBxDF::f() disagree
 # with its own Sample_f() (mmp/pbrt-v4#551).
+from gonzales.core.ptr import Ptr
 from std.math import abs, sqrt, cos, sin
 from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, TestSuite
@@ -14,8 +15,8 @@ from gonzales.core.rng import PCG32
 from gonzales.core.spectrum import sample_wavelengths, SpectralContext, spectral_handle, SpectralHandle
 from gonzales.core.rgb2spec import build_spectrum_table, build_cie_xyz_tables, SpectrumTable
 
-comptime _curves = Pointer[Curve, MutUntrackedOrigin].unsafe_dangling()
-comptime _mbrdfs = Pointer[MeasuredBRDF, MutUntrackedOrigin].unsafe_dangling()
+comptime _curves = Ptr[Curve].unsafe_dangling()
+comptime _mbrdfs = Ptr[MeasuredBRDF].unsafe_dangling()
 comptime TEST_RES = 16
 
 comptime MAT_DT = 0
@@ -43,7 +44,7 @@ def _tables() -> LobeTables:
     # coateddiffuse: eta in .emission.r, thickness in .emission.g, coat alpha in roughU/V
     mats[unsafe_offset=MAT_COAT_ROUGH] = _material(MatKind.coated_diffuse, RGB(Float32(0.8)), RGB(Float32(1.5), Float32(0.01), Float32(0)), Float32(0.3))
     mats[unsafe_offset=MAT_COAT_SMOOTH] = _material(MatKind.coated_diffuse, RGB(Float32(0.8)), RGB(Float32(1.5), Float32(0.01), Float32(0)), Float32(0))
-    var none = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
+    var none = Ptr[Float32].unsafe_dangling()
     return LobeTables(mats, _curves, _mbrdfs, SpectralHandle(none, 0, none, none, none, none))   # set per test
 
 

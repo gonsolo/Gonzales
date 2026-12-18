@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr, untracked
 from max.gpu import MAX_THREADS_PER_BLOCK_METADATA
 from gonzales.core.env import env_str, env_on
 from std.time import perf_counter_ns
@@ -46,7 +47,7 @@ from gonzales.scene.appearance.materials import MatKind
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def reset_shadow_tasks_gpu(
-    shadow_tasks: Pointer[ShadowTask, MutUntrackedOrigin],
+    shadow_tasks: Ptr[ShadowTask],
     count_dp: Int64,
     slots_dp: Int64 = Int64(1),
     usable_dp: Int64 = Int64(1),
@@ -62,7 +63,7 @@ def reset_shadow_tasks_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def reset_restir_reservoirs_gpu(
-    reservoirs: Pointer[DIReservoir, MutUntrackedOrigin],
+    reservoirs: Ptr[DIReservoir],
     count_dp: Int64,
 ):
     """Clear ReSTIR DI reservoirs to "no candidate yet". Needed at scene
@@ -80,7 +81,7 @@ def reset_restir_reservoirs_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def reset_restir_vol_reservoirs_gpu(
-    reservoirs: Pointer[VolReservoir, MutUntrackedOrigin],
+    reservoirs: Ptr[VolReservoir],
     count_dp: Int64,
 ):
     """Clear volume ReSTIR reservoirs to "no candidate yet" -- the same
@@ -96,7 +97,7 @@ def reset_restir_vol_reservoirs_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def reset_vol_used_gpu(
-    used: Pointer[Int8, MutUntrackedOrigin],
+    used: Ptr[Int8],
     count_dp: Int64,
 ):
     """Zero the per-pixel "already combined this frame" guard -- called once
@@ -136,18 +137,18 @@ def _clamp_sample_rgb(r: Float32, g: Float32, b: Float32, lim: Float32
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def accumulate_film_gpu(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    film: Pointer[Float32, MutUntrackedOrigin],
-    albedo_film: Pointer[Float32, MutUntrackedOrigin],
-    film_sq: Pointer[Float32, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    film: Ptr[Float32],
+    albedo_film: Ptr[Float32],
+    film_sq: Ptr[Float32],
     count_dp: Int64,
     sample_clamp: Float32 = Float32(0.0),
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+    spectral_coeffs: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
     spectral_res_dp: Int64 = Int64(0),
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+    spectral_cie_x: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
+    spectral_cie_y: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
+    spectral_cie_z: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
+    spectral_d65: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
 ):
     var count = Int(count_dp)
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
@@ -170,7 +171,7 @@ def accumulate_film_gpu(
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
-def clear_film_gpu(film: Pointer[Float32, MutUntrackedOrigin], n_pixels_dp: Int64):
+def clear_film_gpu(film: Ptr[Float32], n_pixels_dp: Int64):
     var n_pixels = Int(n_pixels_dp)
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
     if tid >= n_pixels:
@@ -182,7 +183,7 @@ def clear_film_gpu(film: Pointer[Float32, MutUntrackedOrigin], n_pixels_dp: Int6
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
-def clear_scalar_film_gpu(film: Pointer[Float32, MutUntrackedOrigin], n_pixels_dp: Int64):
+def clear_scalar_film_gpu(film: Ptr[Float32], n_pixels_dp: Int64):
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
     if tid >= Int(n_pixels_dp):
         return
@@ -194,23 +195,23 @@ def clear_scalar_film_gpu(film: Pointer[Float32, MutUntrackedOrigin], n_pixels_d
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def accumulate_film_wavefront_gpu(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    film: Pointer[Float32, MutUntrackedOrigin],
-    albedo_film: Pointer[Float32, MutUntrackedOrigin],
-    film_sq: Pointer[Float32, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    film: Ptr[Float32],
+    albedo_film: Ptr[Float32],
+    film_sq: Ptr[Float32],
     n_pixels_dp: Int64, actual_batch_dp: Int64,
     sample_clamp: Float32 = Float32(0.0),
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+    spectral_coeffs: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
     spectral_res_dp: Int64 = Int64(0),
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+    spectral_cie_x: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
+    spectral_cie_y: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
+    spectral_cie_z: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
+    spectral_d65: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
     # Ptex demand paging (ptex_mode != 0): redo_mask[sample] = 1 for the samples withheld here, to render again.
-    redo_mask: Pointer[UInt8, MutUntrackedOrigin] = Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(),
+    redo_mask: Ptr[UInt8] = Ptr[UInt8].unsafe_dangling(),
     ptex_mode: Int32 = Int32(0),
-    aux_film: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-    px_active: Pointer[UInt8, MutUntrackedOrigin] = Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(),
+    aux_film: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
+    px_active: Ptr[UInt8] = Ptr[UInt8].unsafe_dangling(),
     si_start: Int32 = Int32(0),
 ):
     var n_pixels = Int(n_pixels_dp)
@@ -260,10 +261,10 @@ def accumulate_film_wavefront_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def gen_primary_rays_wavefront_gpu(
-    sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
-    r2c: Pointer[Float32, MutUntrackedOrigin],
-    c2w: Pointer[Float32, MutUntrackedOrigin],
-    paths: Pointer[PathState, MutUntrackedOrigin],
+    sobol_matrices: Ptr[UInt32],
+    r2c: Ptr[Float32],
+    c2w: Ptr[Float32],
+    paths: Ptr[PathState],
     fw_dp: Int64, fh_dp: Int64,
     si_start: Int32, log2spp: Int32, n_base4: Int32,
     rng_seed_lo: UInt32, rng_seed_hi: UInt32,
@@ -271,13 +272,13 @@ def gen_primary_rays_wavefront_gpu(
     filter_norm_y: Float32, filter_support_y: Float32,
     filter_type: Int32,
     count_dp: Int64, n_pixels_dp: Int64,
-    filter_lut: Pointer[Float32, MutUntrackedOrigin],
+    filter_lut: Ptr[Float32],
     lens_radius: Float32, focal_distance: Float32, shutter_open: Float32, shutter_close: Float32, timed: Int32, camera_medium: Int32,
     motion: MotionTable,   # moves the camera
     # Ptex demand paging, ptex_mode 2: slot ti renders sample redo_si[ti] of its pixel, or nothing if that is < 0.
-    redo_si: Pointer[Int32, MutUntrackedOrigin] = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+    redo_si: Ptr[Int32] = Ptr[Int32].unsafe_dangling(),
     ptex_mode: Int32 = Int32(0),
-    px_active: Pointer[UInt8, MutUntrackedOrigin] = Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(),   # adaptive sampling
+    px_active: Ptr[UInt8] = Ptr[UInt8].unsafe_dangling(),   # adaptive sampling
 ):
     var fw = Int(fw_dp)
     var count = Int(count_dp)
@@ -339,10 +340,10 @@ def gen_primary_rays_wavefront_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def compact_active_paths_gpu(
-    paths: Pointer[PathState, MutUntrackedOrigin],
+    paths: Ptr[PathState],
     count_dp: Int64,
-    idx: Pointer[Int32, MutUntrackedOrigin],
-    counter: Pointer[Int32, MutUntrackedOrigin],
+    idx: Ptr[Int32],
+    counter: Ptr[Int32],
 ):
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
     var act = tid < Int(count_dp) and paths[unsafe_offset=tid].active != 0
@@ -354,17 +355,17 @@ def compact_active_paths_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def compact_by_kind_gpu(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    src_idx: Pointer[Int32, MutUntrackedOrigin],
-    src_count: Pointer[Int32, MutUntrackedOrigin],
-    idx: Pointer[Int32, MutUntrackedOrigin],
-    counter: Pointer[Int32, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    src_idx: Ptr[Int32],
+    src_count: Ptr[Int32],
+    idx: Ptr[Int32],
+    counter: Ptr[Int32],
     kind: Int32,
 ):
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
     var p = 0
     var act = False
-    if i < Int(src_count[unsafe_offset=0]):
+    if i < Int(src_count[]):
         p = Int(src_idx[unsafe_offset=i])
         act = Int32(paths[unsafe_offset=p].pending_mat.index()) == kind
     var pos = warp_append(counter, act)
@@ -375,16 +376,16 @@ def compact_by_kind_gpu(
 # each warp waited for its longest walk.
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 def compact_walking_gpu(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    src_idx: Pointer[Int32, MutUntrackedOrigin],
-    src_count: Pointer[Int32, MutUntrackedOrigin],
-    idx: Pointer[Int32, MutUntrackedOrigin],
-    counter: Pointer[Int32, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    src_idx: Ptr[Int32],
+    src_count: Ptr[Int32],
+    idx: Ptr[Int32],
+    counter: Ptr[Int32],
 ):
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
     var p = 0
     var act = False
-    if i < Int(src_count[unsafe_offset=0]):
+    if i < Int(src_count[]):
         p = Int(src_idx[unsafe_offset=i])
         act = paths[unsafe_offset=p].active != 0 and paths[unsafe_offset=p].sss.mesh >= Int32(0)
     var pos = warp_append(counter, act)
@@ -393,14 +394,14 @@ def compact_walking_gpu(
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 def sss_walk_gpu(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    intersections: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    intersections: Ptr[Intersection],
     sd: SceneView,
-    idx: Pointer[Int32, MutUntrackedOrigin],
-    count: Pointer[Int32, MutUntrackedOrigin],
+    idx: Ptr[Int32],
+    count: Ptr[Int32],
 ):
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if i >= Int(count[unsafe_offset=0]):
+    if i >= Int(count[]):
         return
     _sss_walk_step(paths, intersections, Int(idx[unsafe_offset=i]), sd)
 
@@ -410,19 +411,19 @@ def sss_walk_gpu(
 struct XeWalkTracer(WalkTracer, DevicePassable):
     comptime device_type: AnyType = Self
     var sc: XeScene
-    var mesh_material_idx: Pointer[Int64, MutUntrackedOrigin]
-    var mesh_al_idx: Pointer[Int32, MutUntrackedOrigin]
+    var mesh_material_idx: Ptr[Int64]
+    var mesh_al_idx: Ptr[Int32]
     var n_meshes: Int64
-    var instance_base_mesh: Pointer[Int32, MutUntrackedOrigin]
+    var instance_base_mesh: Ptr[Int32]
 
     @always_inline
-    def trace(self, ref sd: SceneView, walk: SssWalk, ray: Ray, store: Pointer[Intersection, MutUntrackedOrigin], motion: MotionTable):
+    def trace(self, ref sd: SceneView, walk: SssWalk, ray: Ray, store: Ptr[Intersection], motion: MotionTable):
         var r = SIMD[DType.float32, 8](ray.origin.x, ray.origin.y, ray.origin.z, 0,
                                        ray.direction.x, ray.direction.y, ray.direction.z, 1.0e8)
         var res = bitcast[DType.float32](xert_trace_interop_one(self.sc, r, UInt32(0)))
-        _unpack_rt_result(Pointer(to=res).unsafe_bitcast[Float32]().unsafe_origin_cast[MutUntrackedOrigin](), 0, 0, store,
+        _unpack_rt_result(untracked(Pointer(to=res).unsafe_bitcast[Float32]()), 0, 0, store,
                           self.mesh_material_idx, self.mesh_al_idx, Int(self.n_meshes), self.instance_base_mesh,
-                          Pointer[PathState, MutUntrackedOrigin].unsafe_dangling(), sd.meshes)
+                          Ptr[PathState].unsafe_dangling(), sd.meshes)
         _ = res
         if motion.n_moving > Int32(0):
             var h = trace_moving(sd.meshes, sd.blasNodesArr, sd.blasPrimIdsArr, sd.instances, sd.curves,
@@ -441,15 +442,15 @@ struct XeWalkTracer(WalkTracer, DevicePassable):
 # sss_walk_gpu with its segments traced on the Intel RT cores.
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 def sss_walk_xe_gpu(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    intersections: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    intersections: Ptr[Intersection],
     sd: SceneView,
-    idx: Pointer[Int32, MutUntrackedOrigin],
-    count: Pointer[Int32, MutUntrackedOrigin],
+    idx: Ptr[Int32],
+    count: Ptr[Int32],
     tracer: XeWalkTracer,
 ):
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if i >= Int(count[unsafe_offset=0]):
+    if i >= Int(count[]):
         return
     _sss_walk_step[256](paths, intersections, Int(idx[unsafe_offset=i]), sd, tracer)
 
@@ -457,39 +458,39 @@ def sss_walk_xe_gpu(
 # with their next segment in `rays`, the RT-core layout, for rtcore_sss_walk_gpu to trace.
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 def sss_walk_rt_step_gpu[unpack: Bool](
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    intersections: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    intersections: Ptr[Intersection],
     sd: SceneView,
-    idx: Pointer[Int32, MutUntrackedOrigin],
-    count: Pointer[Int32, MutUntrackedOrigin],
-    next_idx: Pointer[Int32, MutUntrackedOrigin],
-    next_count: Pointer[Int32, MutUntrackedOrigin],
-    rays: Pointer[Float32, MutUntrackedOrigin],
+    idx: Ptr[Int32],
+    count: Ptr[Int32],
+    next_idx: Ptr[Int32],
+    next_count: Ptr[Int32],
+    rays: Ptr[Float32],
     # unpack: walker i's segment is RT result slot i (traced after the last step), not yet in `intersections`
-    results: Pointer[Float32, MutUntrackedOrigin],
-    mesh_material_idx: Pointer[Int64, MutUntrackedOrigin],
-    mesh_al_idx: Pointer[Int32, MutUntrackedOrigin],
+    results: Ptr[Float32],
+    mesh_material_idx: Ptr[Int64],
+    mesh_al_idx: Ptr[Int32],
     n_meshes_dp: Int64,
-    instance_base_mesh: Pointer[Int32, MutUntrackedOrigin],
-    clear: Pointer[Int32, MutUntrackedOrigin],   # the next step's walker count, zeroed here instead of by a memset
+    instance_base_mesh: Ptr[Int32],
+    clear: Ptr[Int32],   # the next step's walker count, zeroed here instead of by a memset
 ):
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
     if i == 0:
-        clear[unsafe_offset=0] = Int32(0)
+        clear[] = Int32(0)
     var p = 0
     var pending = False
-    if i < Int(count[unsafe_offset=0]):
+    if i < Int(count[]):
         p = Int(idx[unsafe_offset=i])
         comptime if unpack:
             _unpack_rt_result(results, i, p, intersections, mesh_material_idx, mesh_al_idx, Int(n_meshes_dp),
-                              instance_base_mesh, Pointer[PathState, MutUntrackedOrigin].unsafe_dangling(), sd.meshes)
+                              instance_base_mesh, Ptr[PathState].unsafe_dangling(), sd.meshes)
         _sss_walk_step[1](paths, intersections, p, sd)
         pending = paths[unsafe_offset=p].active != 0 and paths[unsafe_offset=p].sss.mesh >= Int32(0)
     var pos = warp_append(next_count, pending)
     if pending:
         var ray = paths[unsafe_offset=p].ray
         var r = rays.unsafe_offset(8 * pos)
-        r[unsafe_offset=0] = ray.origin.x; r[unsafe_offset=1] = ray.origin.y; r[unsafe_offset=2] = ray.origin.z
+        r[] = ray.origin.x; r[unsafe_offset=1] = ray.origin.y; r[unsafe_offset=2] = ray.origin.z
         r[unsafe_offset=3] = Float32(0)
         r[unsafe_offset=4] = ray.direction.x; r[unsafe_offset=5] = ray.direction.y; r[unsafe_offset=6] = ray.direction.z
         r[unsafe_offset=7] = Float32(1.0e8)
@@ -499,9 +500,9 @@ def sss_walk_rt_step_gpu[unpack: Bool](
 # its samples and twice every other one, over the square root of its intensity, falls under the threshold.
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 def adaptive_converge_gpu(
-    film: Pointer[Float32, MutUntrackedOrigin],
-    aux_film: Pointer[Float32, MutUntrackedOrigin],
-    px_active: Pointer[UInt8, MutUntrackedOrigin],
+    film: Ptr[Float32],
+    aux_film: Ptr[Float32],
+    px_active: Ptr[UInt8],
     n_pixels_dp: Int64, spp: Int32, threshold: Float32,
 ):
     var px = Int(block_idx.x * block_dim.x + thread_idx.x)
@@ -521,8 +522,8 @@ def adaptive_converge_gpu(
 # Cycles' film_adaptive_sampling_filter_x/_y: a pixel next to one still sampling samples too.
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 def adaptive_dilate_gpu(
-    src: Pointer[UInt8, MutUntrackedOrigin],
-    dst: Pointer[UInt8, MutUntrackedOrigin],
+    src: Ptr[UInt8],
+    dst: Ptr[UInt8],
     width_dp: Int64, height_dp: Int64, vertical: Int32,
 ):
     var res = Resolution(Int(width_dp), Int(height_dp))
@@ -545,18 +546,18 @@ def adaptive_dilate_gpu(
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(MINCTA_TRAVERSE))
 def traverse_paths_gpu[rare_on: Bool, alpha_on: Bool, count_on: Bool = False](
     sd: SceneView,
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    results: Pointer[Intersection, MutUntrackedOrigin],
-    curve_cand_prim: Pointer[Int32, MutUntrackedOrigin],
-    curve_cand_count: Pointer[Int32, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    results: Ptr[Intersection],
+    curve_cand_prim: Ptr[Int32],
+    curve_cand_count: Ptr[Int32],
     count_dp: Int64,
     max_depth: Int32, fuse_cone: Int32,
-    live_idx: Pointer[Int32, MutUntrackedOrigin],
-    live_count: Pointer[Int32, MutUntrackedOrigin],
+    live_idx: Ptr[Int32],
+    live_count: Ptr[Int32],
 ):
     var n_spheres = Int(sd.sphereCount)
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if tid >= Int(live_count[unsafe_offset=0]):
+    if tid >= Int(live_count[]):
         return
     tid = Int(live_idx[unsafe_offset=tid])
     if paths[unsafe_offset=tid].active == 0:
@@ -599,8 +600,8 @@ def traverse_paths_gpu[rare_on: Bool, alpha_on: Bool, count_on: Bool = False](
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def vulkaninterop_pack_rays_kernel(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    rays: Pointer[Float32, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    rays: Ptr[Float32],
     count_dp: Int64,
 ):
     var count = Int(count_dp)
@@ -640,25 +641,25 @@ def vulkaninterop_pack_rays_kernel(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def vulkaninterop_unpack_results_kernel(
-    results: Pointer[Float32, MutUntrackedOrigin],
-    inter: Pointer[Intersection, MutUntrackedOrigin],
-    mesh_material_idx: Pointer[Int64, MutUntrackedOrigin],
-    mesh_al_idx: Pointer[Int32, MutUntrackedOrigin],
+    results: Ptr[Float32],
+    inter: Ptr[Intersection],
+    mesh_material_idx: Ptr[Int64],
+    mesh_al_idx: Ptr[Int32],
     n_meshes_dp: Int64,
     count_dp: Int64,
-    instance_base_mesh: Pointer[Int32, MutUntrackedOrigin] = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+    instance_base_mesh: Ptr[Int32] = Ptr[Int32].unsafe_dangling(),
     # --rt-hardware: `results` holds only the listed (live) rays; ids maps slot -> path, and paths (if real) gets the cone growth fused in.
-    ids: Pointer[Int32, MutUntrackedOrigin] = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-    paths: Pointer[PathState, MutUntrackedOrigin] = Pointer[PathState, MutUntrackedOrigin].unsafe_dangling(),
+    ids: Ptr[Int32] = Ptr[Int32].unsafe_dangling(),
+    paths: Ptr[PathState] = Ptr[PathState].unsafe_dangling(),
     # A merged template mesh keeps a material a triangle in the mesh itself; real pointer = look it up there.
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin] = Pointer[TriangleMesh, MutUntrackedOrigin].unsafe_dangling(),
+    meshes: Ptr[TriangleMesh] = Ptr[TriangleMesh].unsafe_dangling(),
     # The live count on the device, when count_dp is only an upper bound (rays past it are stale).
-    count_dev: Pointer[Int32, MutUntrackedOrigin] = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+    count_dev: Ptr[Int32] = Ptr[Int32].unsafe_dangling(),
 ):
     var n_meshes = Int(n_meshes_dp)
     var count = Int(count_dp)
     if _is_real_ptr(count_dev):
-        count = min(count, Int(count_dev[unsafe_offset=0]))
+        count = min(count, Int(count_dev[]))
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
     if tid >= count:
         return
@@ -668,16 +669,16 @@ def vulkaninterop_unpack_results_kernel(
 
 @always_inline
 def _unpack_rt_result(
-    results: Pointer[Float32, MutUntrackedOrigin],
+    results: Ptr[Float32],
     tid: Int,
     ot: Int,
-    inter: Pointer[Intersection, MutUntrackedOrigin],
-    mesh_material_idx: Pointer[Int64, MutUntrackedOrigin],
-    mesh_al_idx: Pointer[Int32, MutUntrackedOrigin],
+    inter: Ptr[Intersection],
+    mesh_material_idx: Ptr[Int64],
+    mesh_al_idx: Ptr[Int32],
     n_meshes: Int,
-    instance_base_mesh: Pointer[Int32, MutUntrackedOrigin],
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
+    instance_base_mesh: Ptr[Int32],
+    paths: Ptr[PathState],
+    meshes: Ptr[TriangleMesh],
 ):
     """RT result slot `tid` into the intersection of path `ot`."""
     var idx = tid * 8
@@ -761,9 +762,9 @@ def _unpack_rt_result(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def vulkaninterop_test_spheres_gpu(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    inter: Pointer[Intersection, MutUntrackedOrigin],
-    spheres: Pointer[Sphere, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    inter: Ptr[Intersection],
+    spheres: Ptr[Sphere],
     n_spheres_dp: Int64,
     count_dp: Int64,
     motion: MotionTable,
@@ -792,8 +793,8 @@ def vulkaninterop_test_spheres_gpu(
 # scene's docstring for how curves are represented).
 @always_inline
 def _grow_cone(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    results: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    results: Ptr[Intersection],
     tid: Int,
 ):
     if results[unsafe_offset=tid].hit == Int8(0):
@@ -817,8 +818,8 @@ def _grow_cone(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def accumulate_cone_gpu(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    results: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    results: Ptr[Intersection],
     count_dp: Int64,
 ):
     """Grow each path's texture-footprint cone by the segment just traced.
@@ -853,13 +854,13 @@ comptime RT_ALPHA_PASSES = 32
 
 @always_inline
 def _alpha_rejects(
-    rays: Pointer[Float32, MutUntrackedOrigin],
+    rays: Ptr[Float32],
     ridx: Int,
-    src: Pointer[Float32, MutUntrackedOrigin],
+    src: Ptr[Float32],
     sidx: Int,
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
+    meshes: Ptr[TriangleMesh],
     n_meshes: Int,
-    instance_base_mesh: Pointer[Int32, MutUntrackedOrigin],
+    instance_base_mesh: Ptr[Int32],
 ) -> Bool:
     var isrc = src.unsafe_bitcast[Int32]()
     if isrc[unsafe_offset=sidx + 6] != Int32(1):
@@ -884,7 +885,7 @@ def _alpha_rejects(
 # Appends to a list through ONE global atomic per block of 256 threads (a same-address atomic costs ~15 ns, so one per warp
 # was already the bottleneck): every thread of the block must call this (no early return before it). Returns -1 if !live.
 @always_inline
-def warp_append(counter: Pointer[Int32, MutUntrackedOrigin], live: Bool) -> Int:
+def warp_append(counter: Ptr[Int32], live: Bool) -> Int:
     var warp_counts = stack_allocation[256 // WARP_SIZE, Scalar[DType.int32], address_space=AddressSpace.shared]()   # one per warp of the 256-thread block
     var block_base = stack_allocation[1, Scalar[DType.int32], address_space=AddressSpace.shared]()
     comptime MaskT = DType.uint32 if WARP_SIZE == 32 else DType.uint64
@@ -900,34 +901,34 @@ def warp_append(counter: Pointer[Int32, MutUntrackedOrigin], live: Bool) -> Int:
             var c = warp_counts[unsafe_offset=w]
             warp_counts[unsafe_offset=w] = total
             total += c
-        block_base[unsafe_offset=0] = Atomic.fetch_add(counter, total) if total > Int32(0) else Int32(0)
+        block_base[] = Atomic.fetch_add(counter, total) if total > Int32(0) else Int32(0)
     barrier()
     if not live:
         return -1
-    return Int(block_base[unsafe_offset=0]) + Int(warp_counts[unsafe_offset=warp]) + Int(pop_count(mask & ((Scalar[MaskT](1) << Scalar[MaskT](lane)) - Scalar[MaskT](1))))
+    return Int(block_base[]) + Int(warp_counts[unsafe_offset=warp]) + Int(pop_count(mask & ((Scalar[MaskT](1) << Scalar[MaskT](lane)) - Scalar[MaskT](1))))
 
-def rt_no_ids() -> Pointer[Int32, MutUntrackedOrigin]:
-    return Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
-
-@always_inline
-def rt_no_paths() -> Pointer[PathState, MutUntrackedOrigin]:
-    return Pointer[PathState, MutUntrackedOrigin].unsafe_dangling()
+def rt_no_ids() -> Ptr[Int32]:
+    return Ptr[Int32].unsafe_dangling()
 
 @always_inline
-def rt_no_meshes() -> Pointer[TriangleMesh, MutUntrackedOrigin]:
-    return Pointer[TriangleMesh, MutUntrackedOrigin].unsafe_dangling()
+def rt_no_paths() -> Ptr[PathState]:
+    return Ptr[PathState].unsafe_dangling()
+
+@always_inline
+def rt_no_meshes() -> Ptr[TriangleMesh]:
+    return Ptr[TriangleMesh].unsafe_dangling()
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def rtcore_alpha_first_kernel(
-    rays: Pointer[Float32, MutUntrackedOrigin],
-    results: Pointer[Float32, MutUntrackedOrigin],
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
+    rays: Ptr[Float32],
+    results: Ptr[Float32],
+    meshes: Ptr[TriangleMesh],
     n_meshes_dp: Int64,
-    instance_base_mesh: Pointer[Int32, MutUntrackedOrigin],
+    instance_base_mesh: Ptr[Int32],
     count_dp: Int64,
-    list_out: Pointer[Int32, MutUntrackedOrigin],
-    counter: Pointer[Int32, MutUntrackedOrigin],
+    list_out: Ptr[Int32],
+    counter: Ptr[Int32],
 ):
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
     var idx = tid * 8
@@ -944,9 +945,9 @@ def rtcore_alpha_first_kernel(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def rtcore_alpha_gather_kernel(
-    rays: Pointer[Float32, MutUntrackedOrigin],
-    rays_c: Pointer[Float32, MutUntrackedOrigin],
-    list_in: Pointer[Int32, MutUntrackedOrigin],
+    rays: Ptr[Float32],
+    rays_c: Ptr[Float32],
+    list_in: Ptr[Int32],
     m_dp: Int64,
 ):
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
@@ -960,17 +961,17 @@ def rtcore_alpha_gather_kernel(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def rtcore_alpha_retest_kernel(
-    rays: Pointer[Float32, MutUntrackedOrigin],
-    rays_c: Pointer[Float32, MutUntrackedOrigin],
-    results: Pointer[Float32, MutUntrackedOrigin],
-    results_c: Pointer[Float32, MutUntrackedOrigin],
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
+    rays: Ptr[Float32],
+    rays_c: Ptr[Float32],
+    results: Ptr[Float32],
+    results_c: Ptr[Float32],
+    meshes: Ptr[TriangleMesh],
     n_meshes_dp: Int64,
-    instance_base_mesh: Pointer[Int32, MutUntrackedOrigin],
-    list_in: Pointer[Int32, MutUntrackedOrigin],
+    instance_base_mesh: Ptr[Int32],
+    list_in: Ptr[Int32],
     m_dp: Int64,
-    list_out: Pointer[Int32, MutUntrackedOrigin],
-    counter: Pointer[Int32, MutUntrackedOrigin],
+    list_out: Ptr[Int32],
+    counter: Ptr[Int32],
 ):
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
     var killed = False
@@ -990,8 +991,8 @@ def rtcore_alpha_retest_kernel(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def rtcore_alpha_finish_kernel(
-    results: Pointer[Float32, MutUntrackedOrigin],
-    list_in: Pointer[Int32, MutUntrackedOrigin],
+    results: Ptr[Float32],
+    list_in: Ptr[Int32],
     m_dp: Int64,
 ):
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
@@ -1001,9 +1002,9 @@ def rtcore_alpha_finish_kernel(
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
-def rtcore_zero_counters_kernel(counters: Pointer[Int32, MutUntrackedOrigin]):
+def rtcore_zero_counters_kernel(counters: Ptr[Int32]):
     if thread_idx.x == 0:
-        counters[unsafe_offset=0] = Int32(0)
+        counters[] = Int32(0)
         counters[unsafe_offset=1] = Int32(0)
 
 # Reads a small device counter buffer back (one pageable 16-byte copy; this synchronizes the stream).
@@ -1021,24 +1022,24 @@ def rtcore_alpha_passes(
     rays_buf: DeviceBuffer[DType.float32],
     results_buf: DeviceBuffer[DType.float32],
     scratch_buf: DeviceBuffer[DType.uint8],
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
+    meshes: Ptr[TriangleMesh],
     n_meshes: Int,
-    instance_base_mesh: Pointer[Int32, MutUntrackedOrigin],
+    instance_base_mesh: Ptr[Int32],
     n_total: Int,
 ) raises:
     comptime block_size = 256
     var grid = ceildiv(n_total, block_size)
     var n_cap = len(scratch_buf) // 32
     var chunk = max(n_cap // 4, 1)
-    var base = scratch_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+    var base = untracked(scratch_buf.unsafe_ptr())
     var results_c = base.unsafe_bitcast[Float32]()
     var rays_c = base.unsafe_offset(8 * n_cap).unsafe_bitcast[Float32]()
     var list_a = base.unsafe_offset(16 * n_cap).unsafe_bitcast[Int32]()
     var list_b = base.unsafe_offset(20 * n_cap).unsafe_bitcast[Int32]()
     var counters = base.unsafe_offset(24 * n_cap).unsafe_bitcast[Int32]()
     var counter_buf = scratch_buf.create_sub_buffer[DType.uint8](24 * n_cap, 8)
-    var rays = rays_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
-    var results = results_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+    var rays = untracked(rays_buf.unsafe_ptr())
+    var results = untracked(results_buf.unsafe_ptr())
     ctx.enqueue_function[rtcore_zero_counters_kernel](counters, grid_dim=1, block_dim=32)
     ctx.enqueue_function[rtcore_alpha_first_kernel](
         rays, results, meshes, Int64(n_meshes), instance_base_mesh, Int64(n_total), list_a, counters,
@@ -1082,12 +1083,12 @@ def rtcore_alpha_passes(
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def rtcore_alpha_fallback_gpu(
     sd: SceneView,
-    rays: Pointer[Float32, MutUntrackedOrigin],
-    interop_results: Pointer[Float32, MutUntrackedOrigin],
-    inter: Pointer[Intersection, MutUntrackedOrigin],
+    rays: Ptr[Float32],
+    interop_results: Ptr[Float32],
+    inter: Ptr[Intersection],
     count_dp: Int64,
-    ids: Pointer[Int32, MutUntrackedOrigin] = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-    paths: Pointer[PathState, MutUntrackedOrigin] = Pointer[PathState, MutUntrackedOrigin].unsafe_dangling(),
+    ids: Ptr[Int32] = Ptr[Int32].unsafe_dangling(),
+    paths: Ptr[PathState] = Ptr[PathState].unsafe_dangling(),
 ):
     var count = Int(count_dp)
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
@@ -1102,7 +1103,7 @@ def rtcore_alpha_fallback_gpu(
     # Alpha scenes are triangle-only here (curves are not eligible), so the curve candidate buffers are never touched.
     traverse_bvh2_core_defer_curves(
         sd.bvh2Nodes, sd.primIds, sd.meshes, sd.curves, ray, Float32(1.0e38), inter.unsafe_offset(ot),
-        Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[Int32].unsafe_dangling(), Ptr[Int32].unsafe_dangling(),
         sd.blasNodesArr, sd.blasPrimIdsArr, sd.instances, motion=MotionTable.none()
     )
     if _is_real_ptr(paths):
@@ -1112,13 +1113,13 @@ def rtcore_alpha_fallback_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def rtcore_spheres_from_rays_gpu(
-    rays: Pointer[Float32, MutUntrackedOrigin],
-    inter: Pointer[Intersection, MutUntrackedOrigin],
-    spheres: Pointer[Sphere, MutUntrackedOrigin],
+    rays: Ptr[Float32],
+    inter: Ptr[Intersection],
+    spheres: Ptr[Sphere],
     n_spheres_dp: Int64,
     count_dp: Int64,
     motion: MotionTable,
-    time0: Pointer[Float32, MutUntrackedOrigin], stride: Int64, ids: Pointer[Int32, MutUntrackedOrigin], div: Int64, fixed_time: Float32,
+    time0: Ptr[Float32], stride: Int64, ids: Ptr[Int32], div: Int64, fixed_time: Float32,
 ):
     var count = Int(count_dp)
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
@@ -1144,8 +1145,8 @@ def _curves_apart(sd: SceneView) -> Bool:
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def rtcore_curve_clip_gpu[clusters: Bool](
     sd: SceneView,
-    rays: Pointer[Float32, MutUntrackedOrigin],
-    results: Pointer[Float32, MutUntrackedOrigin],
+    rays: Ptr[Float32],
+    results: Ptr[Float32],
     count_dp: Int64,
 ):
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
@@ -1201,15 +1202,15 @@ def rtcore_trace_unpack_gpu(
     comptime block_size = 256
     var grid = ceildiv(n_total, block_size)
     hw_trace_interop(ctx, Int(rays_buf.unsafe_ptr()), Int(results_buf.unsafe_ptr()), n_total)
-    var instance_base_mesh_ptr = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
+    var instance_base_mesh_ptr = Ptr[Int32].unsafe_dangling()
     if instance_base_mesh_buf:
-        instance_base_mesh_ptr = instance_base_mesh_buf.value().unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+        instance_base_mesh_ptr = untracked(instance_base_mesh_buf.value().unsafe_ptr().unsafe_bitcast[Int32]())
     var alpha = hw_alpha()
     if alpha:
         rtcore_alpha_passes(ctx, rays_buf, results_buf, scratch_buf, sd.meshes, n_meshes, instance_base_mesh_ptr, n_total)
     if Int(sd.curveCount) > 0 and not hw_curves():
-        var rp = rays_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
-        var sp = results_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+        var rp = untracked(rays_buf.unsafe_ptr())
+        var sp = untracked(results_buf.unsafe_ptr())
         var ox = oxc_active()
         if Int(ox) != 0:
             _ = oxc_trace_closest(ox, UInt64(Int(rp)), UInt64(Int(sp)), n_total, CUDA(ctx.stream()))
@@ -1219,22 +1220,22 @@ def rtcore_trace_unpack_gpu(
             ctx.enqueue_function[rtcore_curve_clip_gpu[False]](sd, rp, sp, Int64(n_total), grid_dim=grid, block_dim=block_size)
     hw_motion_pass(ctx, sd, Int(rays_buf.unsafe_ptr()), Int(results_buf.unsafe_ptr()), times, instance_base_mesh_ptr, n_meshes, False, n_total)
     ctx.enqueue_function[vulkaninterop_unpack_results_kernel](
-        results_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-        inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-        mesh_material_idx_buf.unsafe_ptr().unsafe_bitcast[Int64]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-        mesh_al_idx_buf.unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+        untracked(results_buf.unsafe_ptr()),
+        untracked(inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
+        untracked(mesh_material_idx_buf.unsafe_ptr().unsafe_bitcast[Int64]()),
+        untracked(mesh_al_idx_buf.unsafe_ptr().unsafe_bitcast[Int32]()),
         Int64(n_meshes),
         Int64(n_total),
         instance_base_mesh_ptr,
-        rt_no_ids(), rt_no_paths(), sd.meshes, Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+        rt_no_ids(), rt_no_paths(), sd.meshes, Ptr[Int32].unsafe_dangling(),
         grid_dim=grid, block_dim=block_size,
     )
     if alpha:
         ctx.enqueue_function[rtcore_alpha_fallback_gpu](
             sd,
-            rays_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            results_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(rays_buf.unsafe_ptr()),
+            untracked(results_buf.unsafe_ptr()),
+            untracked(inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
             Int64(n_total), rt_no_ids(), rt_no_paths(),
             grid_dim=grid, block_dim=block_size,
         )
@@ -1244,22 +1245,22 @@ def rtcore_trace_unpack_gpu(
 # Most paths are dead after a few bounces and most shadow slots are empty, yet every full-grid pack/trace/convert/unpack
 # pass touched all n_pixels * WAVEFRONT_BATCH slots. These kernels list only the live rays (one atomic per warp) so every
 # later pass runs over a short dense array; the host reads the count back once per stage.
-def path_times(paths: Pointer[PathState, MutUntrackedOrigin], ids: Pointer[Int32, MutUntrackedOrigin]) -> RayTimes:
+def path_times(paths: Ptr[PathState], ids: Ptr[Int32]) -> RayTimes:
     """The paths' shutter times behind ray slots (ids[i], or i when ids dangles)."""
-    return RayTimes(Pointer(to=paths[unsafe_offset=0].time).unsafe_origin_cast[MutUntrackedOrigin](),
+    return RayTimes(untracked(Pointer(to=paths[].time)),
                     Int64(size_of[PathState]() // 4), ids, Int64(1), Float32(0))
 
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def rt_pack_compact_kernel(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    rays: Pointer[Float32, MutUntrackedOrigin],
-    ids: Pointer[Int32, MutUntrackedOrigin],
-    counter: Pointer[Int32, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    rays: Ptr[Float32],
+    ids: Ptr[Int32],
+    counter: Ptr[Int32],
     count_dp: Int64,
     max_depth: Int32,
-    src_ids: Pointer[Int32, MutUntrackedOrigin],
+    src_ids: Ptr[Int32],
 ):
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
     var tid = i
@@ -1295,9 +1296,9 @@ def _ray_dump(ctx: DeviceContext, rays_buf: DeviceBuffer[DType.float32], results
     for k in range(path.byte_length()): c[unsafe_offset=k] = path.unsafe_ptr()[unsafe_offset=k]
     c[unsafe_offset=path.byte_length()] = UInt8(0)
     c[unsafe_offset=path.byte_length() + 1] = UInt8(119); c[unsafe_offset=path.byte_length() + 2] = UInt8(0)
-    var f = external_call["fopen", Int, Pointer[UInt8, MutUntrackedOrigin], Pointer[UInt8, MutUntrackedOrigin]](c, c.unsafe_offset(path.byte_length() + 1))
+    var f = external_call["fopen", Int, Ptr[UInt8], Ptr[UInt8]](c, c.unsafe_offset(path.byte_length() + 1))
     if f != 0:
-        _ = external_call["fwrite", Int, Pointer[Float32, MutUntrackedOrigin], Int, Int, Int](host, 32, m, f)
+        _ = external_call["fwrite", Int, Ptr[Float32], Int, Int, Int](host, 32, m, f)
         _ = external_call["fclose", Int32, Int](f)
     c.unsafe_free()
     hw_trace_interop(ctx, Int(rays_buf.unsafe_ptr()), Int(results_buf.unsafe_ptr()), m)
@@ -1341,40 +1342,40 @@ def rtcore_closest_hit_gpu(
     n_total: Int,
     max_depth: Int32,
     instance_base_mesh_buf: Optional[DeviceBuffer[DType.uint8]],
-    spheres: Pointer[Sphere, MutUntrackedOrigin],
+    spheres: Ptr[Sphere],
     n_spheres: Int,
     round: Int,
     prev_live: Int,
-    bench: Pointer[Int, MutUntrackedOrigin],
+    bench: Ptr[Int],
 ) raises -> Int:
     comptime block_size = 256
     var grid = ceildiv(n_total, block_size)
-    var paths = path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
-    var rays = rays_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
-    var results = results_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
-    var inter = inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+    var paths = untracked(path_buf.unsafe_ptr().unsafe_bitcast[PathState]())
+    var rays = untracked(rays_buf.unsafe_ptr())
+    var results = untracked(results_buf.unsafe_ptr())
+    var inter = untracked(inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]())
     # ids_buf holds three lists of n_total entries: live paths of even rounds, of odd rounds, and the shadow tasks.
-    var ids_base = ids_buf.unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+    var ids_base = untracked(ids_buf.unsafe_ptr().unsafe_bitcast[Int32]())
     var ids = ids_base.unsafe_offset((round % 2) * n_total)
     var src_ids = ids_base.unsafe_offset(((round + 1) % 2) * n_total) if round > 0 else rt_no_ids()
     var n_scan = prev_live if round > 0 else n_total
     ctx.enqueue_memset(counter_buf, UInt8(0))
     if n_scan > 0:
         ctx.enqueue_function[rt_pack_compact_kernel](
-            paths, rays, ids, counter_buf.unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), Int64(n_scan), max_depth, src_ids,
+            paths, rays, ids, untracked(counter_buf.unsafe_ptr().unsafe_bitcast[Int32]()), Int64(n_scan), max_depth, src_ids,
             grid_dim=ceildiv(n_scan, block_size), block_dim=block_size,
         )
     var m = read_counter(ctx, counter_buf)
     if m == 0:
         return 0
-    bench[unsafe_offset=0] += m
+    bench[] += m
     if bench[unsafe_offset=7] != 0:
         _ray_dump(ctx, rays_buf, results_buf, m, "c" + String(round))
     var t0 = perf_counter_ns()
     var gm = ceildiv(m, block_size)
-    var instance_base_mesh_ptr = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
+    var instance_base_mesh_ptr = Ptr[Int32].unsafe_dangling()
     if instance_base_mesh_buf:
-        instance_base_mesh_ptr = instance_base_mesh_buf.value().unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+        instance_base_mesh_ptr = untracked(instance_base_mesh_buf.value().unsafe_ptr().unsafe_bitcast[Int32]())
     hw_trace_interop(ctx, Int(rays_buf.unsafe_ptr()), Int(results_buf.unsafe_ptr()), m)
     var alpha = hw_alpha()
     if alpha:
@@ -1388,12 +1389,12 @@ def rtcore_closest_hit_gpu(
         else:
             ctx.enqueue_function[rtcore_curve_clip_gpu[False]](sd, rays, results, Int64(m), grid_dim=ceildiv(m, CURVE_BLOCK), block_dim=CURVE_BLOCK)
     hw_motion_pass(ctx, sd, Int(rays), Int(results), path_times(paths, ids), instance_base_mesh_ptr, n_meshes, False, m)
-    var fuse_paths = paths if n_spheres == 0 else Pointer[PathState, MutUntrackedOrigin].unsafe_dangling()
+    var fuse_paths = paths if n_spheres == 0 else Ptr[PathState].unsafe_dangling()
     ctx.enqueue_function[vulkaninterop_unpack_results_kernel](
         results, inter,
-        mesh_material_idx_buf.unsafe_ptr().unsafe_bitcast[Int64]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-        mesh_al_idx_buf.unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-        Int64(n_meshes), Int64(m), instance_base_mesh_ptr, ids, fuse_paths, sd.meshes, Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+        untracked(mesh_material_idx_buf.unsafe_ptr().unsafe_bitcast[Int64]()),
+        untracked(mesh_al_idx_buf.unsafe_ptr().unsafe_bitcast[Int32]()),
+        Int64(n_meshes), Int64(m), instance_base_mesh_ptr, ids, fuse_paths, sd.meshes, Ptr[Int32].unsafe_dangling(),
         grid_dim=gm, block_dim=block_size,
     )
     if alpha:
@@ -1421,16 +1422,16 @@ def rtcore_closest_hit_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def sw_pack_shadow_tasks_gpu(
-    tasks: Pointer[ShadowTask, MutUntrackedOrigin],
-    live_idx: Pointer[Int32, MutUntrackedOrigin],
-    live_count: Pointer[Int32, MutUntrackedOrigin],
-    ids: Pointer[Int32, MutUntrackedOrigin],
-    counter: Pointer[Int32, MutUntrackedOrigin],
+    tasks: Ptr[ShadowTask],
+    live_idx: Ptr[Int32],
+    live_count: Ptr[Int32],
+    ids: Ptr[Int32],
+    counter: Ptr[Int32],
 ):
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
     var t = 0
     var has = False
-    if i < Int(live_count[unsafe_offset=0]) * SHADOW_SLOTS:
+    if i < Int(live_count[]) * SHADOW_SLOTS:
         t = Int(live_idx[unsafe_offset=i // SHADOW_SLOTS]) * SHADOW_SLOTS + i % SHADOW_SLOTS
         has = tasks[unsafe_offset=t].active != Int32(0)
     var pos = warp_append(counter, has)
@@ -1441,13 +1442,13 @@ def sw_pack_shadow_tasks_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def sw_add_shadow_gpu(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    tasks: Pointer[ShadowTask, MutUntrackedOrigin],
-    live_idx: Pointer[Int32, MutUntrackedOrigin],
-    live_count: Pointer[Int32, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    tasks: Ptr[ShadowTask],
+    live_idx: Ptr[Int32],
+    live_count: Ptr[Int32],
 ):
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if i >= Int(live_count[unsafe_offset=0]):
+    if i >= Int(live_count[]):
         return
     var p = Int(live_idx[unsafe_offset=i])
     comptime for s in range(SHADOW_SLOTS):
@@ -1577,12 +1578,12 @@ def any_hit_bvh2_gpu[curves_on: Bool, inst_on: Bool, alpha_on: Bool](
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(MINCTA_TRAVERSE))
 def sw_resolve_shadow_gpu[rare_on: Bool, alpha_on: Bool](
     sd: SceneView,
-    tasks: Pointer[ShadowTask, MutUntrackedOrigin],
-    ids: Pointer[Int32, MutUntrackedOrigin],
-    counter: Pointer[Int32, MutUntrackedOrigin],
+    tasks: Ptr[ShadowTask],
+    ids: Ptr[Int32],
+    counter: Ptr[Int32],
 ):
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if i >= Int(counter[unsafe_offset=0]):
+    if i >= Int(counter[]):
         return
     var t = Int(ids[unsafe_offset=i])
     var task = tasks[unsafe_offset=t]
@@ -1593,13 +1594,13 @@ def sw_resolve_shadow_gpu[rare_on: Bool, alpha_on: Bool](
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def rt_pack_shadow_compact_kernel(
-    tasks: Pointer[ShadowTask, MutUntrackedOrigin],
-    rays: Pointer[Float32, MutUntrackedOrigin],
-    ids: Pointer[Int32, MutUntrackedOrigin],
-    counter: Pointer[Int32, MutUntrackedOrigin],
+    tasks: Ptr[ShadowTask],
+    rays: Ptr[Float32],
+    ids: Ptr[Int32],
+    counter: Ptr[Int32],
     count_dp: Int64,
     cap_dp: Int64,
-    live_ids: Pointer[Int32, MutUntrackedOrigin],
+    live_ids: Ptr[Int32],
 ):
     # One thread per (live path, slot): only paths that were live this round can have queued a task.
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
@@ -1629,15 +1630,15 @@ def rt_pack_shadow_compact_kernel(
 # alpha hits for the RT-core passes, the software BVH decides.
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 def shadow_survivors_kernel(
-    tasks: Pointer[ShadowTask, MutUntrackedOrigin],
-    raw: Pointer[UInt32, MutUntrackedOrigin],
-    ids: Pointer[Int32, MutUntrackedOrigin],
+    tasks: Ptr[ShadowTask],
+    raw: Ptr[UInt32],
+    ids: Ptr[Int32],
     sd: SceneView,
     n_spheres_dp: Int64,
     count_dp: Int64,
     converted_dp: Int64,
-    lists: Pointer[Int32, MutUntrackedOrigin],
-    counts: Pointer[Int32, MutUntrackedOrigin],
+    lists: Ptr[Int32],
+    counts: Ptr[Int32],
     cap_dp: Int64,
 ):
     comptime assert SHADOW_SLOTS <= 2, "a list per slot, from either end"
@@ -1673,16 +1674,16 @@ def shadow_survivors_kernel(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def shadow_curves_kernel(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    tasks: Pointer[ShadowTask, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    tasks: Ptr[ShadowTask],
     sd: SceneView,
     n_spheres_dp: Int64,
-    ids: Pointer[Int32, MutUntrackedOrigin],
-    lists: Pointer[Int32, MutUntrackedOrigin],
-    counts: Pointer[Int32, MutUntrackedOrigin],
+    ids: Ptr[Int32],
+    lists: Ptr[Int32],
+    counts: Ptr[Int32],
     slot_dp: Int64,
     cap_dp: Int64,
-    blocked: Pointer[UInt8, MutUntrackedOrigin],               # the OptiX curves' verdicts per ray, else dangling
+    blocked: Ptr[UInt8],               # the OptiX curves' verdicts per ray, else dangling
     hw_curves_dp: Int64,                                       # the hardware trace tested the curves too
 ):
     var j = Int(block_idx.x * block_dim.x + thread_idx.x)
@@ -1719,8 +1720,8 @@ comptime SSS_RT_SYNC = get_defined_int["SSS_RT_SYNC", 8]()           # steps bet
 
 def rtcore_sss_walk_gpu(
     ctx: DeviceContext,
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    inter: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    inter: Ptr[Intersection],
     sd: SceneView,
     rays_buf: DeviceBuffer[DType.float32],
     results_buf: DeviceBuffer[DType.float32],
@@ -1729,7 +1730,7 @@ def rtcore_sss_walk_gpu(
     mesh_material_idx_buf: DeviceBuffer[DType.uint8],
     mesh_al_idx_buf: DeviceBuffer[DType.uint8],
     n_meshes: Int,
-    instance_base_mesh: Pointer[Int32, MutUntrackedOrigin],
+    instance_base_mesh: Ptr[Int32],
     walkers: Int,                  # counter slot of the walker list at 3 n_total (compact_walking_gpu's)
     n_total: Int,
 ) raises:
@@ -1737,17 +1738,17 @@ def rtcore_sss_walk_gpu(
     are full warps and no lane waits on another's long walk; the few walks still going after SSS_RT_STEPS steps, or
     once fewer than SSS_RT_MIN remain, finish in software (sss_walk_gpu). On Intel each walk runs in one kernel."""
     comptime block_size = 256
-    var rays = rays_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
-    var results = results_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
-    var ids_base = ids_buf.unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
-    var counts = counter_buf.unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+    var rays = untracked(rays_buf.unsafe_ptr())
+    var results = untracked(results_buf.unsafe_ptr())
+    var ids_base = untracked(ids_buf.unsafe_ptr().unsafe_bitcast[Int32]())
+    var counts = untracked(counter_buf.unsafe_ptr().unsafe_bitcast[Int32]())
     var lists = [ids_base.unsafe_offset(3 * n_total), ids_base.unsafe_offset(2 * n_total)]   # the shadow ids' room, free now
     var slots = [walkers, SSS_RT_COUNTS]
     # m bounds the live walkers from above (a step only drops them); the host reads the true count only every
     # SSS_RT_SYNC steps, the kernels read it on the device, and rays past it are traced but never unpacked.
     var m = n_total
-    var mm = mesh_material_idx_buf.unsafe_ptr().unsafe_bitcast[Int64]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
-    var mal = mesh_al_idx_buf.unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+    var mm = untracked(mesh_material_idx_buf.unsafe_ptr().unsafe_bitcast[Int64]())
+    var mal = untracked(mesh_al_idx_buf.unsafe_ptr().unsafe_bitcast[Int32]())
     ctx.enqueue_memset(DeviceBuffer[DType.int32](ctx, counts.unsafe_offset(SSS_RT_COUNTS), 1, owning=False), Int32(0))
     if xert_active():   # Intel traces inside the kernel: each walk in one loop, as Cycles, no launch per step
         ctx.enqueue_function[sss_walk_xe_gpu](paths, inter, sd, lists[0], counts.unsafe_offset(walkers),
@@ -1795,23 +1796,23 @@ def rtcore_shadow_rays_compact_gpu(
     n_spheres: Int,
     scratch_buf: DeviceBuffer[DType.uint8],
     n_meshes: Int,
-    instance_base_mesh: Pointer[Int32, MutUntrackedOrigin],
+    instance_base_mesh: Ptr[Int32],
     round: Int,
     n_live: Int,
-    bench: Pointer[Int, MutUntrackedOrigin],
+    bench: Ptr[Int],
 ) raises:
     comptime block_size = 256
     var n_tasks = n_live * SHADOW_SLOTS
     var alpha = hw_alpha()
-    var tasks = shadow_buf.unsafe_ptr().unsafe_bitcast[ShadowTask]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
-    var rays = interop_rays_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
-    var ids_base = ids_buf.unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+    var tasks = untracked(shadow_buf.unsafe_ptr().unsafe_bitcast[ShadowTask]())
+    var rays = untracked(interop_rays_buf.unsafe_ptr())
+    var ids_base = untracked(ids_buf.unsafe_ptr().unsafe_bitcast[Int32]())
     var live_ids = ids_base.unsafe_offset((round % 2) * n_total)
     var ids = ids_base.unsafe_offset(2 * n_total)
     while True:
         ctx.enqueue_memset(counter_buf, UInt8(0))
         ctx.enqueue_function[rt_pack_shadow_compact_kernel](
-            tasks, rays, ids, counter_buf.unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), Int64(n_tasks), Int64(n_total), live_ids,
+            tasks, rays, ids, untracked(counter_buf.unsafe_ptr().unsafe_bitcast[Int32]()), Int64(n_tasks), Int64(n_total), live_ids,
             grid_dim=ceildiv(n_tasks, block_size), block_dim=block_size,
         )
         var found = read_counter(ctx, counter_buf)
@@ -1831,27 +1832,27 @@ def rtcore_shadow_rays_compact_gpu(
             converted = hw_trace_shadow(ctx, Int(interop_rays_buf.unsafe_ptr()), Int(interop_results_buf.unsafe_ptr()), m)
         if converted:
             hw_motion_pass(ctx, sd, Int(interop_rays_buf.unsafe_ptr()), Int(interop_results_buf.unsafe_ptr()),
-                           RayTimes(Pointer(to=tasks[unsafe_offset=0].time).unsafe_origin_cast[MutUntrackedOrigin](),
+                           RayTimes(untracked(Pointer(to=tasks[].time)),
                                     Int64(size_of[ShadowTask]() // 4), ids, Int64(1), Float32(0)),
                            instance_base_mesh, n_meshes, True, m)
-        var counts = counter_buf.unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]().unsafe_offset(SHADOW_COUNTS)
+        var counts = untracked(counter_buf.unsafe_ptr().unsafe_bitcast[Int32]()).unsafe_offset(SHADOW_COUNTS)
         var lists = ids_base.unsafe_offset(3 * n_total)          # the shading kinds' list, done with by now
         ctx.enqueue_function[shadow_survivors_kernel](
-            tasks, interop_results_buf.unsafe_ptr().unsafe_bitcast[UInt32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            tasks, untracked(interop_results_buf.unsafe_ptr().unsafe_bitcast[UInt32]()),
             ids, sd, Int64(n_spheres), Int64(m), Int64(1 if converted else 0), lists, counts, Int64(n_total),
             grid_dim=ceildiv(m, block_size), block_dim=block_size,
         )
         var ox = oxc_active()
-        var blocked = Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling()
+        var blocked = Ptr[UInt8].unsafe_dangling()
         if Int(ox) != 0 and Int(sd.curveCount) > 0:
             var b = oxc_scratch(ox, m)
             if b != UInt64(0):
-                blocked = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(b))
+                blocked = Ptr[UInt8](unsafe_from_address=Int(b))
                 for s in range(SHADOW_SLOTS):
                     _ = oxc_trace_shadow(ox, UInt64(Int(rays)), UInt64(Int(lists)), UInt64(Int(counts)), n_total, s, b, m, CUDA(ctx.stream()))
         for s in range(SHADOW_SLOTS):
             ctx.enqueue_function[shadow_curves_kernel](
-                path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+                untracked(path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
                 tasks, sd, Int64(n_spheres), ids, lists, counts, Int64(s), Int64(n_total), blocked, Int64(1 if hw_curves() else 0),
                 grid_dim=ceildiv(m, CURVE_BLOCK), block_dim=CURVE_BLOCK,
             )
@@ -1868,8 +1869,8 @@ def rtcore_shadow_rays_compact_gpu(
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def vk_alpha_retrace_gpu(
     sd: SceneView,
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    inter: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    inter: Ptr[Intersection],
     count_dp: Int64,
 ):
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
@@ -1903,7 +1904,7 @@ def vulkaninterop_rt_traverse_paths_gpu(
     n_meshes: Int,
     n_total: Int,
     instance_base_mesh_buf: Optional[DeviceBuffer[DType.uint8]] = None,
-    spheres: Pointer[Sphere, MutUntrackedOrigin] = Pointer[Sphere, MutUntrackedOrigin].unsafe_dangling(),
+    spheres: Ptr[Sphere] = Ptr[Sphere].unsafe_dangling(),
     n_spheres: Int = 0,
     # --rt-hardware with alpha cutouts (see rtcore_alpha_passes).
     rt_scratch_buf: Optional[DeviceBuffer[DType.uint8]] = None,
@@ -1912,8 +1913,8 @@ def vulkaninterop_rt_traverse_paths_gpu(
     comptime block_size = 256
     var grid = ceildiv(n_total, block_size)
     ctx.enqueue_function[vulkaninterop_pack_rays_kernel](
-        path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-        interop_rays_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+        untracked(path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+        untracked(interop_rays_buf.unsafe_ptr()),
         Int64(n_total),
         grid_dim=grid, block_dim=block_size,
     )
@@ -1923,28 +1924,28 @@ def vulkaninterop_rt_traverse_paths_gpu(
     if hw_rt_active() and rt_scratch_buf:
         rtcore_trace_unpack_gpu(ctx, inter_buf, sd, interop_rays_buf, interop_results_buf, rt_scratch_buf.value(),
                                 mesh_material_idx_buf, mesh_al_idx_buf, n_meshes, n_total, instance_base_mesh_buf,
-                                path_times(path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), rt_no_ids()))
+                                path_times(untracked(path_buf.unsafe_ptr().unsafe_bitcast[PathState]()), rt_no_ids()))
     else:
         _ = vulkaninterop_rt_trace(interop_scene, Int32(n_total), CUDA(ctx.stream()))
-        var instance_base_mesh_ptr = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
+        var instance_base_mesh_ptr = Ptr[Int32].unsafe_dangling()
         if instance_base_mesh_buf:
-            instance_base_mesh_ptr = instance_base_mesh_buf.value().unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+            instance_base_mesh_ptr = untracked(instance_base_mesh_buf.value().unsafe_ptr().unsafe_bitcast[Int32]())
         ctx.enqueue_function[vulkaninterop_unpack_results_kernel](
-            interop_results_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            mesh_material_idx_buf.unsafe_ptr().unsafe_bitcast[Int64]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            mesh_al_idx_buf.unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(interop_results_buf.unsafe_ptr()),
+            untracked(inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
+            untracked(mesh_material_idx_buf.unsafe_ptr().unsafe_bitcast[Int64]()),
+            untracked(mesh_al_idx_buf.unsafe_ptr().unsafe_bitcast[Int32]()),
             Int64(n_meshes),
             Int64(n_total),
             instance_base_mesh_ptr,
-            rt_no_ids(), rt_no_paths(), rt_no_meshes(), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+            rt_no_ids(), rt_no_paths(), rt_no_meshes(), Ptr[Int32].unsafe_dangling(),
             grid_dim=grid, block_dim=block_size,
         )
         if alpha:
             ctx.enqueue_function[vk_alpha_retrace_gpu](
                 sd,
-                path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-                inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+                untracked(path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+                untracked(inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
                 Int64(n_total),
                 grid_dim=grid, block_dim=block_size,
             )
@@ -1956,8 +1957,8 @@ def vulkaninterop_rt_traverse_paths_gpu(
 
     if n_spheres > 0:
         ctx.enqueue_function[vulkaninterop_test_spheres_gpu](
-            path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+            untracked(inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
             spheres,
             Int64(n_spheres),
             Int64(n_total),
@@ -1982,9 +1983,9 @@ def vulkaninterop_rt_traverse_paths_gpu(
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
-def reset_curve_counter_gpu(counter: Pointer[Int32, MutUntrackedOrigin]):
+def reset_curve_counter_gpu(counter: Ptr[Int32]):
     if block_idx.x == 0 and thread_idx.x == 0:
-        counter[unsafe_offset=0] = Int32(0)
+        counter[] = Int32(0)
 
 # The CUDA-native path (traverse_bvh2_core_defer_curves) always writes
 # curve candidates at tid*CURVE_DEFER_K -- this reproduces that formula once
@@ -1998,10 +1999,10 @@ def reset_curve_counter_gpu(counter: Pointer[Int32, MutUntrackedOrigin]):
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def compact_curve_paths_gpu(
-    curve_cand_count: Pointer[Int32, MutUntrackedOrigin],
+    curve_cand_count: Ptr[Int32],
     n_dp: Int64,
-    compact_pathIds: Pointer[Int32, MutUntrackedOrigin],
-    compact_counter: Pointer[Int32, MutUntrackedOrigin],
+    compact_pathIds: Ptr[Int32],
+    compact_counter: Ptr[Int32],
 ):
     var n = Int(n_dp)
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
@@ -2014,21 +2015,21 @@ def compact_curve_paths_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def resolve_curve_candidates_gpu(
-    compact_pathIds: Pointer[Int32, MutUntrackedOrigin],
-    compact_counter: Pointer[Int32, MutUntrackedOrigin],
-    curve_cand_prim: Pointer[Int32, MutUntrackedOrigin],
-    curve_cand_count: Pointer[Int32, MutUntrackedOrigin],
-    curve_cand_offset: Pointer[Int32, MutUntrackedOrigin],
+    compact_pathIds: Ptr[Int32],
+    compact_counter: Ptr[Int32],
+    curve_cand_prim: Ptr[Int32],
+    curve_cand_count: Ptr[Int32],
+    curve_cand_offset: Ptr[Int32],
     sd: SceneView,
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    results: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    results: Ptr[Intersection],
     n_dp: Int64,
 ):
     var n = Int(n_dp)
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
     if tid >= n:
         return
-    if tid >= Int(compact_counter[unsafe_offset=0]):
+    if tid >= Int(compact_counter[]):
         return
     var pathId = Int(compact_pathIds[unsafe_offset=tid])
     var n_cand = Int(curve_cand_count[unsafe_offset=pathId])
@@ -2066,10 +2067,10 @@ def resolve_curve_candidates_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def gen_primary_rays_gpu(
-    sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
-    r2c: Pointer[Float32, MutUntrackedOrigin],
-    c2w: Pointer[Float32, MutUntrackedOrigin],
-    paths: Pointer[PathState, MutUntrackedOrigin],
+    sobol_matrices: Ptr[UInt32],
+    r2c: Ptr[Float32],
+    c2w: Ptr[Float32],
+    paths: Ptr[PathState],
     fw_dp: Int64, fh_dp: Int64,
     si: Int32, log2spp: Int32, n_base4: Int32,
     rng_seed_lo: UInt32, rng_seed_hi: UInt32,
@@ -2128,9 +2129,9 @@ def gen_primary_rays_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def pack_center_rays_gpu(
-    r2c: Pointer[Float32, MutUntrackedOrigin],
-    c2w: Pointer[Float32, MutUntrackedOrigin],
-    rays: Pointer[Float32, MutUntrackedOrigin],
+    r2c: Ptr[Float32],
+    c2w: Ptr[Float32],
+    rays: Ptr[Float32],
     fw_dp: Int64, fh_dp: Int64,
     motion: MotionTable,
 ):
@@ -2155,24 +2156,24 @@ def pack_center_rays_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def gen_aux_buffers_gpu(
-    r2c: Pointer[Float32, MutUntrackedOrigin],
-    c2w: Pointer[Float32, MutUntrackedOrigin],
-    bvh2Nodes: Pointer[BVH2Node, MutUntrackedOrigin],
-    primIds: Pointer[PrimId, MutUntrackedOrigin],
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    curves: Pointer[Curve, MutUntrackedOrigin],
-    blasNodesArr: Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin],
-    blasPrimIdsArr: Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin],
-    instances: Pointer[Instance, MutUntrackedOrigin],
-    spheres: Pointer[Sphere, MutUntrackedOrigin],
+    r2c: Ptr[Float32],
+    c2w: Ptr[Float32],
+    bvh2Nodes: Ptr[BVH2Node],
+    primIds: Ptr[PrimId],
+    meshes: Ptr[TriangleMesh],
+    curves: Ptr[Curve],
+    blasNodesArr: Ptr[Ptr[BVH2Node]],
+    blasPrimIdsArr: Ptr[Ptr[PrimId]],
+    instances: Ptr[Instance],
+    spheres: Ptr[Sphere],
     n_spheres_dp: Int64,
     motion: MotionTable,   # placed at the middle of the shutter
-    isects_tmp: Pointer[Intersection, MutUntrackedOrigin],
-    normals_out: Pointer[Float32, MutUntrackedOrigin],
-    depth_out: Pointer[Float32, MutUntrackedOrigin],
-    curve_mask_out: Pointer[Float32, MutUntrackedOrigin],
-    world_pos_out: Pointer[Float32, MutUntrackedOrigin],
-    material_id_out: Pointer[Int32, MutUntrackedOrigin],
+    isects_tmp: Ptr[Intersection],
+    normals_out: Ptr[Float32],
+    depth_out: Ptr[Float32],
+    curve_mask_out: Ptr[Float32],
+    world_pos_out: Ptr[Float32],
+    material_id_out: Ptr[Int32],
     fw_dp: Int64, fh_dp: Int64,
     hits_traced: Int32 = Int32(0),   # isects_tmp already holds this ray's hit (traced on the RT cores)
 ):
@@ -2248,7 +2249,7 @@ def gen_aux_buffers_gpu(
 
 
 def gpu_gen_aux_buffers(
-    handlePtr: Pointer[GpuSceneHandle, MutUntrackedOrigin],
+    handlePtr: Ptr[GpuSceneHandle],
     camera: Camera,
     n: Int64,
     # --rt-hardware: the center rays are traced on the RT cores, the CUDA BVH does not hold the scene.
@@ -2274,7 +2275,7 @@ def gpu_gen_aux_buffers(
                 handle[].ctx.enqueue_function[pack_center_rays_gpu](
                     handle[].r2c_buf.unsafe_ptr().unsafe_bitcast[Float32](),
                     handle[].c2w_buf.unsafe_ptr().unsafe_bitcast[Float32](),
-                    rt_rays.value().unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+                    untracked(rt_rays.value().unsafe_ptr()),
                     Int64(handle[].film.width), Int64(handle[].film.height),
                     handle[].scene_descriptor().motion.at(handle[].scene_descriptor().lens.mid_time()),
                     grid_dim=grid_n, block_dim=block_size,
@@ -2297,7 +2298,7 @@ def gpu_gen_aux_buffers(
                 handle[].spheres_buf.unsafe_ptr().unsafe_bitcast[Sphere](),
                 Int64(handle[].n_spheres),
                 handle[].scene_descriptor().motion.at(handle[].lens.mid_time()),
-                handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+                untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
                 handle[].atrous_normals_buf.unsafe_ptr().unsafe_bitcast[Float32](),
                 handle[].atrous_depth_buf.unsafe_ptr().unsafe_bitcast[Float32](),
                 handle[].atrous_curve_mask_buf.unsafe_ptr().unsafe_bitcast[Float32](),
@@ -2322,7 +2323,7 @@ def gpu_gen_aux_buffers(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def deactivate_paths_past_maxdepth_gpu(
-    paths: Pointer[PathState, MutUntrackedOrigin],
+    paths: Ptr[PathState],
     n_dp: Int64, max_depth: Int32,
 ):
     """A NULL INTERFACE crossing (entering/leaving a medium) does not

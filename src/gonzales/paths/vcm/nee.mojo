@@ -1,6 +1,7 @@
 # BDPT/VCM next-event estimation: shadow-ray transmittance and simple lights (MNEE: bdpt_eval._vcm_mnee).
 # Part of the BDPT/VCM machinery that used to be one file (bdpt_*.mojo).
 
+from gonzales.core.ptr import Ptr
 from std.collections import Array
 from std.math import abs
 from gonzales.scene.appearance.lights import point_light_at, distant_light_at
@@ -28,7 +29,7 @@ def _visible_transmittance(
     a: Point3f, b: Point3f,
     med_idx: Int32,
     ref sd:      SceneView,
-    scratch: Pointer[Intersection, MutUntrackedOrigin],
+    scratch: Ptr[Intersection],
     wl:      SampledWavelengths,
     *, motion: MotionTable,
 ) -> SpectralSample:
@@ -58,28 +59,28 @@ def _visible_transmittance(
     for _ in range(8):
         if remaining < Float32(1e-4): break
         var ray = Ray(org, Vec3f(dir[0], dir[1], dir[2]))
-        inter_mem[unsafe_offset=0].hit = Int8(0)
+        inter_mem[].hit = Int8(0)
         traverse_dispatch(sd.bvh4, sd.bvh2Nodes, sd.primIds, sd.meshes, sd.curves, ray, remaining * Float32(0.9995), inter_mem,
                            sd.blasNodesArr, sd.blasPrimIdsArr, sd.instances, motion=motion)
         # test_spheres (analytic spheres, e.g. the caustic sphere) aren't part of
         # the BVH — traverse_bvh2_core only tests triangles/curves — so they need
-        var had_bvh_hit = inter_mem[unsafe_offset=0].hit != Int8(0)
+        var had_bvh_hit = inter_mem[].hit != Int8(0)
         if not had_bvh_hit:
-            inter_mem[unsafe_offset=0].hit = Int8(1)
-            inter_mem[unsafe_offset=0].tHit = remaining * Float32(0.9995)
+            inter_mem[].hit = Int8(1)
+            inter_mem[].tHit = remaining * Float32(0.9995)
             # Clear the primId along with the sentinel. `scratch` is a
             # caller-owned slot reused across bounces, samples and (on GPU)
-            inter_mem[unsafe_offset=0].primId.type = PrimKind.triangle
+            inter_mem[].primId.type = PrimKind.triangle
         test_spheres(sd.spheres, Int(sd.sphereCount), ray, inter_mem, motion=motion)
-        if not had_bvh_hit and inter_mem[unsafe_offset=0].primId.type != PrimKind.sphere:
-            inter_mem[unsafe_offset=0].hit = Int8(0)
-        if inter_mem[unsafe_offset=0].hit == Int8(0):
+        if not had_bvh_hit and inter_mem[].primId.type != PrimKind.sphere:
+            inter_mem[].hit = Int8(0)
+        if inter_mem[].hit == Int8(0):
             # Nothing between here and destination: apply remaining Beer-Lambert
             if Int(cur_med) >= 0:
                 Tr *= segment_transmittance(sd.mediums[unsafe_offset=Int(cur_med)], org.to_simd(), dir, remaining, sd.grids, sd.nvdbGrids, sd.spectral, wl, pcg)
             break
 
-        var inter = inter_mem[unsafe_offset=0]
+        var inter = inter_mem[]
         var t_hit = inter.tHit
         var mat_idx = Int(inter.primId.materialIndex)
         var mat = sd.materials[unsafe_offset=mat_idx]
@@ -154,7 +155,7 @@ def _bdpt_nee_contribute(
     gn: Vec3f,
     cur_med_idx: Int32,
     ref sd: SceneView,
-    scratch: Pointer[Intersection, MutUntrackedOrigin],
+    scratch: Ptr[Intersection],
     wl: SampledWavelengths,
     eps: Float32 = Float32(0.0001),
     two_sided: Bool = False,
@@ -174,7 +175,7 @@ def _bdpt_nee_transmittance(
     gn: Vec3f,
     cur_med_idx: Int32,
     ref sd: SceneView,
-    scratch: Pointer[Intersection, MutUntrackedOrigin],
+    scratch: Ptr[Intersection],
     wl: SampledWavelengths,
     eps: Float32 = Float32(0.0001),
     two_sided: Bool = False,

@@ -15,26 +15,27 @@
 # a faithful port rather than a reconstruction from memory. See bxdf.mojo's
 # bxdf_eval_measured/bxdf_sample_measured/bxdf_pdf_measured (Stage 2) for the
 # consumers of the MeasuredBRDF this returns.
+from gonzales.core.ptr import Ptr
 from std.memory.alloc import unsafe_alloc
 from gonzales.scene.appearance.materials import MeasuredBRDF
 
 @always_inline
-def _mbsdf_u16(buf: Pointer[UInt8, MutUntrackedOrigin], pos: Int) -> Int:
-    return Int((buf.unsafe_offset(pos)).unsafe_bitcast[UInt16]()[unsafe_offset=0])
+def _mbsdf_u16(buf: Ptr[UInt8], pos: Int) -> Int:
+    return Int((buf.unsafe_offset(pos)).unsafe_bitcast[UInt16]()[])
 
 @always_inline
-def _mbsdf_u32(buf: Pointer[UInt8, MutUntrackedOrigin], pos: Int) -> Int:
-    return Int((buf.unsafe_offset(pos)).unsafe_bitcast[UInt32]()[unsafe_offset=0])
+def _mbsdf_u32(buf: Ptr[UInt8], pos: Int) -> Int:
+    return Int((buf.unsafe_offset(pos)).unsafe_bitcast[UInt32]()[])
 
 @always_inline
-def _mbsdf_u64(buf: Pointer[UInt8, MutUntrackedOrigin], pos: Int) -> Int:
-    return Int((buf.unsafe_offset(pos)).unsafe_bitcast[UInt64]()[unsafe_offset=0])
+def _mbsdf_u64(buf: Ptr[UInt8], pos: Int) -> Int:
+    return Int((buf.unsafe_offset(pos)).unsafe_bitcast[UInt64]()[])
 
 @always_inline
-def _mbsdf_f32(buf: Pointer[UInt8, MutUntrackedOrigin], pos: Int) -> Float32:
-    return (buf.unsafe_offset(pos)).unsafe_bitcast[Float32]()[unsafe_offset=0]
+def _mbsdf_f32(buf: Ptr[UInt8], pos: Int) -> Float32:
+    return (buf.unsafe_offset(pos)).unsafe_bitcast[Float32]()[]
 
-def _mbsdf_field_eq(buf: Pointer[UInt8, MutUntrackedOrigin], pos: Int, length: Int, literal: StringLiteral) -> Bool:
+def _mbsdf_field_eq(buf: Ptr[UInt8], pos: Int, length: Int, literal: StringLiteral) -> Bool:
     var lp = literal.ptr()
     var j = 0
     while lp[unsafe_offset=j] != UInt8(0):
@@ -49,7 +50,7 @@ comptime MEASURED_BSDF_DTYPE_FLOAT32 = 10
 def load_measured_bsdf_reflectance(path: String) -> Tuple[Bool, Float32]:
     """Returns (ok, mean_luminance) — ok=False on any parse/format failure,
     in which case the caller should keep its existing diffuse fallback."""
-    var file_buf: Pointer[UInt8, MutUntrackedOrigin]
+    var file_buf: Ptr[UInt8]
     var file_size: Int
     try:
         var bytes = open(path, "r").read_bytes()
@@ -156,7 +157,7 @@ struct _MbsdfFields(Movable):
         self.spectra = _MbsdfFieldInfo()
         self.jacobian = _MbsdfFieldInfo()
 
-def _mbsdf_scan_fields(file_buf: Pointer[UInt8, MutUntrackedOrigin], file_size: Int) -> _MbsdfFields:
+def _mbsdf_scan_fields(file_buf: Ptr[UInt8], file_size: Int) -> _MbsdfFields:
     var out = _MbsdfFields()
     var n_fields = _mbsdf_u32(file_buf, 14)
     var pos = 18
@@ -208,7 +209,7 @@ def _mbsdf_scan_fields(file_buf: Pointer[UInt8, MutUntrackedOrigin], file_size: 
             out.jacobian = info.copy()
     return out^
 
-def _mbsdf_copy_f32(file_buf: Pointer[UInt8, MutUntrackedOrigin], offset: Int, count: Int) -> Pointer[Float32, MutUntrackedOrigin]:
+def _mbsdf_copy_f32(file_buf: Ptr[UInt8], offset: Int, count: Int) -> Ptr[Float32]:
     var out = unsafe_alloc[Float32](max(count, 1))
     for i in range(count):
         out[unsafe_offset=i] = _mbsdf_f32(file_buf, offset + i * 4)
@@ -223,8 +224,8 @@ def _mbsdf_copy_f32(file_buf: Pointer[UInt8, MutUntrackedOrigin], offset: Int, c
 # util/sampling.h:1412-1436 directly if this looks surprising.
 
 def _pl2d_build_cdf(
-    raw: Pointer[Float32, MutUntrackedOrigin], xs: Int, ys: Int, slices: Int
-) -> Tuple[Pointer[Float32, MutUntrackedOrigin], Pointer[Float32, MutUntrackedOrigin], Pointer[Float32, MutUntrackedOrigin]]:
+    raw: Ptr[Float32], xs: Int, ys: Int, slices: Int
+) -> Tuple[Ptr[Float32], Ptr[Float32], Ptr[Float32]]:
     """Returns (data_out, marginal_cdf, conditional_cdf) for a
     build_cdf=true,normalize=true PiecewiseLinear2D (vndf/luminance).
     Per-slice: conditional CDF is a running trapezoidal integral across x for
@@ -263,8 +264,8 @@ def _pl2d_build_cdf(
     return (data_out, marginal, conditional)
 
 def _pl2d_build_scaled_verbatim(
-    raw: Pointer[Float32, MutUntrackedOrigin], xs: Int, ys: Int, slices: Int
-) -> Pointer[Float32, MutUntrackedOrigin]:
+    raw: Ptr[Float32], xs: Int, ys: Int, slices: Int
+) -> Ptr[Float32]:
     """build_cdf=false,normalize=false PiecewiseLinear2D data (ndf/sigma/
     spectra): scaled by 1/((xs-1)*(ys-1)), not a verbatim copy -- see the
     module-level note above."""
@@ -310,7 +311,7 @@ def load_measured_brdf_full(path: String) -> Tuple[Bool, MeasuredBRDF]:
     when ok=False."""
 
     def _fail() -> Tuple[Bool, MeasuredBRDF]:
-        var dangling = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
+        var dangling = Ptr[Float32].unsafe_dangling()
         return (False, MeasuredBRDF(
             Int32(0), Int32(0), Int32(0), Int32(0),
             dangling, dangling, dangling,
@@ -323,7 +324,7 @@ def load_measured_brdf_full(path: String) -> Tuple[Bool, MeasuredBRDF]:
             Int32(0), Int32(0), Int32(0),
         ))
 
-    var file_buf: Pointer[UInt8, MutUntrackedOrigin]
+    var file_buf: Ptr[UInt8]
     var file_size: Int
     try:
         var bytes = open(path, "r").read_bytes()

@@ -1,4 +1,5 @@
 # pbrt-v4's AnimatedTransform for moving instances: matrices are 16 floats, column-major (flat[col*4 + row]).
+from gonzales.core.ptr import Ptr
 from std.memory import MutOpaquePointer
 from std.math import sqrt, sin, cos, asin, abs, min, max
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
@@ -164,12 +165,12 @@ struct MotionTable(TrivialRegisterPassable, DevicePassable):
     """The scene's moving instances (`index`: instance -> record, -1 static), the camera's record (-1 static), pbrt's
     TransformTimes [t0, t1] and the time a path places them at. count == 0: nothing moves."""
     comptime device_type: AnyType = Self
-    var index: Pointer[Int32, MutUntrackedOrigin]
-    var sphere_index: Pointer[Int32, MutUntrackedOrigin]   # sphere -> record, -1 static
-    var point_index: Pointer[Int32, MutUntrackedOrigin]    # point light -> record, -1 static
-    var distant_index: Pointer[Int32, MutUntrackedOrigin]  # distant light -> record, -1 static
-    var records: Pointer[InstanceMotion, MutUntrackedOrigin]
-    var moving: Pointer[Int32, MutUntrackedOrigin]   # the moving instances, for the software pass after an RT-hardware trace
+    var index: Ptr[Int32]
+    var sphere_index: Ptr[Int32]   # sphere -> record, -1 static
+    var point_index: Ptr[Int32]    # point light -> record, -1 static
+    var distant_index: Ptr[Int32]  # distant light -> record, -1 static
+    var records: Ptr[InstanceMotion]
+    var moving: Ptr[Int32]   # the moving instances, for the software pass after an RT-hardware trace
     var n_moving: Int32
     var count: Int32
     var camera: Int32
@@ -186,12 +187,12 @@ struct MotionTable(TrivialRegisterPassable, DevicePassable):
 
     @staticmethod
     def none() -> MotionTable:
-        return MotionTable(Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-                           Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-                           Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-                           Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-                           Pointer[InstanceMotion, MutUntrackedOrigin].unsafe_dangling(),
-                           Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Int32(0),
+        return MotionTable(Ptr[Int32].unsafe_dangling(),
+                           Ptr[Int32].unsafe_dangling(),
+                           Ptr[Int32].unsafe_dangling(),
+                           Ptr[Int32].unsafe_dangling(),
+                           Ptr[InstanceMotion].unsafe_dangling(),
+                           Ptr[Int32].unsafe_dangling(), Int32(0),
                            Int32(0), Int32(-1), Float32(0), Float32(1), Float32(0))
 
     @always_inline
@@ -211,7 +212,7 @@ struct MotionTable(TrivialRegisterPassable, DevicePassable):
         return Float32(0)
 
     @always_inline
-    def sphere(self, spheres: Pointer[Sphere, MutUntrackedOrigin], k: Int) -> Sphere:
+    def sphere(self, spheres: Ptr[Sphere], k: Int) -> Sphere:
         """Sphere k placed at this table's time."""
         var sph = spheres[unsafe_offset=k]
         if self.count == Int32(0):
@@ -227,7 +228,7 @@ struct MotionTable(TrivialRegisterPassable, DevicePassable):
         return sph
 
     @always_inline
-    def placement(self, index: Pointer[Int32, MutUntrackedOrigin], k: Int) -> Tuple[Bool, M32]:
+    def placement(self, index: Ptr[Int32], k: Int) -> Tuple[Bool, M32]:
         """Whether item k of `index` (-1 static) moves, and its motion relative to the start at this table's time."""
         if self.count == Int32(0):
             return (False, M32(0))
@@ -260,7 +261,7 @@ struct MotionTable(TrivialRegisterPassable, DevicePassable):
         return Ray(mo, md * (Float32(1) / sqrt(md.x * md.x + md.y * md.y + md.z * md.z)))
 
     @always_inline
-    def instance(self, instances: Pointer[Instance, MutUntrackedOrigin], k: Int) -> Instance:
+    def instance(self, instances: Ptr[Instance], k: Int) -> Instance:
         """Instance k placed at this table's time."""
         var inst = instances[unsafe_offset=k]
         if self.count == Int32(0):

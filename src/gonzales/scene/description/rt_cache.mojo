@@ -3,13 +3,14 @@
 GONZALES_RT_CACHE=<file> (default: the scene cache's name plus .rt). The key hashes everything the structures depend on
 (triangle counts, instance matrices); a different key means the file is rebuilt.
 """
+from gonzales.core.ptr import Ptr
 from std.memory.alloc import unsafe_alloc
 from gonzales.scene.description.scene_cache import _fopen, _fclose, _put, _get, _Ptr
 
 comptime _RT_MAGIC: Int = 0x435452544E5A4A
-comptime PB = Pointer[UInt8, MutUntrackedOrigin]
-comptime PBP = Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin]
-comptime PIP = Pointer[Pointer[Int32, MutUntrackedOrigin], MutUntrackedOrigin]
+comptime PB = Ptr[UInt8]
+comptime PBP = Ptr[Ptr[UInt8]]
+comptime PIP = Ptr[Ptr[Int32]]
 
 
 def _c_path(path: String) -> _Ptr:
@@ -21,15 +22,15 @@ def _c_path(path: String) -> _Ptr:
 
 
 def rt_cache_save(
-    path: String, key: Int, n_blas: Int, blas_bytes: PBP, blas_sizes: Pointer[Int64, MutUntrackedOrigin],
-    blas_box: Pointer[Float64, MutUntrackedOrigin], blas_gid: PIP, blas_ngid: Pointer[Int, MutUntrackedOrigin],
-    tlas_bytes: PB, tlas_size: Int, rec_off: Int, n_records: Int, inst_of_record: Pointer[Int32, MutUntrackedOrigin],
+    path: String, key: Int, n_blas: Int, blas_bytes: PBP, blas_sizes: Ptr[Int64],
+    blas_box: Ptr[Float64], blas_gid: PIP, blas_ngid: Ptr[Int],
+    tlas_bytes: PB, tlas_size: Int, rec_off: Int, n_records: Int, inst_of_record: Ptr[Int32],
 ) -> Bool:
     var cp = _c_path(path)
     var old = _fopen(cp, False)
     if old != 0:
         var oh = _get[Int](old, 2)
-        var other = oh[unsafe_offset=0] == _RT_MAGIC and oh[unsafe_offset=1] != key
+        var other = oh[] == _RT_MAGIC and oh[unsafe_offset=1] != key
         oh.unsafe_free()
         _fclose(old)
         if other:
@@ -41,7 +42,7 @@ def rt_cache_save(
     if f == 0:
         return False
     var head = unsafe_alloc[Int](6)
-    head[unsafe_offset=0] = _RT_MAGIC; head[unsafe_offset=1] = key; head[unsafe_offset=2] = n_blas
+    head[] = _RT_MAGIC; head[unsafe_offset=1] = key; head[unsafe_offset=2] = n_blas
     head[unsafe_offset=3] = tlas_size; head[unsafe_offset=4] = rec_off; head[unsafe_offset=5] = n_records
     _put[Int](f, head, 6)
     head.unsafe_free()
@@ -61,9 +62,9 @@ struct RtCacheTlas(Movable):
     var size: Int
     var rec_off: Int
     var n_records: Int
-    var inst_of_record: Pointer[Int32, MutUntrackedOrigin]     # record -> instance index of the build order
+    var inst_of_record: Ptr[Int32]     # record -> instance index of the build order
 
-    def __init__(out self, bytes: PB, size: Int, rec_off: Int, n_records: Int, inst_of_record: Pointer[Int32, MutUntrackedOrigin]):
+    def __init__(out self, bytes: PB, size: Int, rec_off: Int, n_records: Int, inst_of_record: Ptr[Int32]):
         self.bytes = bytes
         self.size = size
         self.rec_off = rec_off
@@ -72,8 +73,8 @@ struct RtCacheTlas(Movable):
 
 
 def rt_cache_load(
-    path: String, key: Int, n_blas: Int, blas_bytes: PBP, blas_sizes: Pointer[Int64, MutUntrackedOrigin],
-    blas_box: Pointer[Float64, MutUntrackedOrigin], blas_gid: PIP, blas_ngid: Pointer[Int, MutUntrackedOrigin],
+    path: String, key: Int, n_blas: Int, blas_bytes: PBP, blas_sizes: Ptr[Int64],
+    blas_box: Ptr[Float64], blas_gid: PIP, blas_ngid: Ptr[Int],
 ) -> RtCacheTlas:
     var none = RtCacheTlas(unsafe_alloc[UInt8](1), 0, 0, 0, unsafe_alloc[Int32](1))
     var cp = _c_path(path)
@@ -82,7 +83,7 @@ def rt_cache_load(
     if f == 0:
         return none^
     var head = _get[Int](f, 6)
-    var ok = head[unsafe_offset=0] == _RT_MAGIC and head[unsafe_offset=1] == key and head[unsafe_offset=2] == n_blas
+    var ok = head[] == _RT_MAGIC and head[unsafe_offset=1] == key and head[unsafe_offset=2] == n_blas
     var tlas_size = head[unsafe_offset=3]; var rec_off = head[unsafe_offset=4]; var n_records = head[unsafe_offset=5]
     head.unsafe_free()
     if not ok:

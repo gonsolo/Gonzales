@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr, untracked
 from max.gpu import MAX_THREADS_PER_BLOCK_METADATA
 from std.utils import StaticTuple
 from std.sys import get_defined_int
@@ -27,10 +28,10 @@ from max.gpu import block_dim, block_idx, thread_idx
 
 def shared_shade_context(
     sd: SceneView,
-    sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
-    paths_base: Pointer[PathState, MutUntrackedOrigin],
+    sobol_matrices: Ptr[UInt32],
+    paths_base: Ptr[PathState],
     use_restir: Bool,
-    shadow_tasks: Pointer[ShadowTask, MutUntrackedOrigin],
+    shadow_tasks: Ptr[ShadowTask],
 ) -> ShadeContext:
     """The context of _shade_context with the per-thread path index replaced by the base of the path array."""
     var ctx = _shade_context(sd, sobol_matrices, use_restir=use_restir, shadow_tasks=shadow_tasks)
@@ -41,17 +42,17 @@ def shared_shade_context(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(MINCTA_NEE))
 def shade_nee_preamble_gpu(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    intersections: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    intersections: Ptr[Intersection],
     sd: SceneView,
-    sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
+    sobol_matrices: Ptr[UInt32],
     count_dp: Int64,
-    live_idx: Pointer[Int32, MutUntrackedOrigin],
-    live_count: Pointer[Int32, MutUntrackedOrigin],
-    suppress_tasks: Pointer[SuppressTask, MutUntrackedOrigin] = Pointer[SuppressTask, MutUntrackedOrigin].unsafe_dangling(),
+    live_idx: Ptr[Int32],
+    live_count: Ptr[Int32],
+    suppress_tasks: Ptr[SuppressTask] = Ptr[SuppressTask].unsafe_dangling(),
 ):
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if tid >= Int(live_count[unsafe_offset=0]):
+    if tid >= Int(live_count[]):
         return
     tid = Int(live_idx[unsafe_offset=tid])
     var path_ptr = paths.unsafe_offset(tid)
@@ -69,17 +70,17 @@ def shade_nee_preamble_gpu(
 # in the kernel every path runs through each bounce.
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 def resolve_suppress_gpu(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    intersections: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    intersections: Ptr[Intersection],
     sd: SceneView,
-    sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
-    tasks: Pointer[SuppressTask, MutUntrackedOrigin],
+    sobol_matrices: Ptr[UInt32],
+    tasks: Ptr[SuppressTask],
     count_dp: Int64,
-    live_idx: Pointer[Int32, MutUntrackedOrigin],
-    live_count: Pointer[Int32, MutUntrackedOrigin],
+    live_idx: Ptr[Int32],
+    live_count: Ptr[Int32],
 ):
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if tid >= Int(live_count[unsafe_offset=0]):
+    if tid >= Int(live_count[]):
         return
     tid = Int(live_idx[unsafe_offset=tid])
     var kind = tasks[unsafe_offset=tid].active
@@ -110,13 +111,13 @@ def resolve_suppress_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(MINCTA_DIFFUSE))
 def shade_diffuse_gpu[mnee: Bool, defer_only: Bool = False](
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    intersections: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    intersections: Ptr[Intersection],
     sd: SceneView,
-    sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
+    sobol_matrices: Ptr[UInt32],
     count_dp: Int64,
-    live_idx: Pointer[Int32, MutUntrackedOrigin],
-    live_count: Pointer[Int32, MutUntrackedOrigin],
+    live_idx: Ptr[Int32],
+    live_count: Ptr[Int32],
     # ReSTIR DI (Phase 2, --restir). Only gpu_render_sample ever passes
     # use_restir=True here -- gpu_render_wavefront has no ReSTIR concept at
     # all (see its own docstring: batch --restir renders via
@@ -126,22 +127,22 @@ def shade_diffuse_gpu[mnee: Bool, defer_only: Bool = False](
     # Int32 rather than Bool: GPU kernel arguments must be DevicePassable and
     # Bool is not, which the compiler only reports at the enqueue site.
     use_restir: Int32 = Int32(0),
-    restir_read: Pointer[DIReservoir, MutUntrackedOrigin] = Pointer[DIReservoir, MutUntrackedOrigin].unsafe_dangling(),
-    restir_write: Pointer[DIReservoir, MutUntrackedOrigin] = Pointer[DIReservoir, MutUntrackedOrigin].unsafe_dangling(),
-    gbuf_normal: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-    gbuf_depth: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-    gbuf_material_id: Pointer[Int32, MutUntrackedOrigin] = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-    gbuf_world_pos: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+    restir_read: Ptr[DIReservoir] = Ptr[DIReservoir].unsafe_dangling(),
+    restir_write: Ptr[DIReservoir] = Ptr[DIReservoir].unsafe_dangling(),
+    gbuf_normal: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
+    gbuf_depth: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
+    gbuf_material_id: Ptr[Int32] = Ptr[Int32].unsafe_dangling(),
+    gbuf_world_pos: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
     frame_w: Int32 = Int32(0),
     frame_h: Int32 = Int32(0),
     # Deferred shadow rays (--rt-hardware); a dangling pointer keeps every shadow ray inline.
-    shadow_tasks: Pointer[ShadowTask, MutUntrackedOrigin] = Pointer[ShadowTask, MutUntrackedOrigin].unsafe_dangling(),
+    shadow_tasks: Ptr[ShadowTask] = Ptr[ShadowTask].unsafe_dangling(),
     # The one ShadeContext all threads share, built on the host (see shared_shade_context). Building it per thread put
     # its 480 bytes on every thread's stack (~1 GB of local-memory stores per launch).
-    ctx_ptr: Pointer[ShadeContext, MutUntrackedOrigin] = Pointer[ShadeContext, MutUntrackedOrigin].unsafe_dangling(),
+    ctx_ptr: Ptr[ShadeContext] = Ptr[ShadeContext].unsafe_dangling(),
 ):
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if tid >= Int(live_count[unsafe_offset=0]):
+    if tid >= Int(live_count[]):
         return
     tid = Int(live_idx[unsafe_offset=tid])
     var path_ptr = paths.unsafe_offset(tid)
@@ -173,18 +174,18 @@ def shade_diffuse_gpu[mnee: Bool, defer_only: Bool = False](
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(MINCTA_COATED))
 def shade_coated_diffuse_gpu[defer_only: Bool = False](
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    intersections: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    intersections: Ptr[Intersection],
     sd: SceneView,
-    sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
+    sobol_matrices: Ptr[UInt32],
     count_dp: Int64,
-    live_idx: Pointer[Int32, MutUntrackedOrigin],
-    live_count: Pointer[Int32, MutUntrackedOrigin],
-    shadow_tasks: Pointer[ShadowTask, MutUntrackedOrigin],
-    ctx_ptr: Pointer[ShadeContext, MutUntrackedOrigin],
+    live_idx: Ptr[Int32],
+    live_count: Ptr[Int32],
+    shadow_tasks: Ptr[ShadowTask],
+    ctx_ptr: Ptr[ShadeContext],
 ):
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if tid >= Int(live_count[unsafe_offset=0]):
+    if tid >= Int(live_count[]):
         return
     tid = Int(live_idx[unsafe_offset=tid])
     var path_ptr = paths.unsafe_offset(tid)
@@ -200,17 +201,17 @@ def shade_coated_diffuse_gpu[defer_only: Bool = False](
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def shade_diffuse_transmit_gpu(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    intersections: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    intersections: Ptr[Intersection],
     sd: SceneView,
-    sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
+    sobol_matrices: Ptr[UInt32],
     count_dp: Int64,
-    live_idx: Pointer[Int32, MutUntrackedOrigin],
-    live_count: Pointer[Int32, MutUntrackedOrigin],
-    shadow_tasks: Pointer[ShadowTask, MutUntrackedOrigin],
+    live_idx: Ptr[Int32],
+    live_count: Ptr[Int32],
+    shadow_tasks: Ptr[ShadowTask],
 ):
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if tid >= Int(live_count[unsafe_offset=0]):
+    if tid >= Int(live_count[]):
         return
     tid = Int(live_idx[unsafe_offset=tid])
     var path_ptr = paths.unsafe_offset(tid)
@@ -257,15 +258,15 @@ def shade_diffuse_transmit_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def shade_mix_gpu(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    intersections: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    intersections: Ptr[Intersection],
     sd: SceneView,
     count_dp: Int64,
-    live_idx: Pointer[Int32, MutUntrackedOrigin],
-    live_count: Pointer[Int32, MutUntrackedOrigin],
+    live_idx: Ptr[Int32],
+    live_count: Ptr[Int32],
 ):
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if tid >= Int(live_count[unsafe_offset=0]):
+    if tid >= Int(live_count[]):
         return
     tid = Int(live_idx[unsafe_offset=tid])
     var path_ptr = paths.unsafe_offset(tid)
@@ -284,18 +285,18 @@ def shade_mix_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(MINCTA_CONDUCTOR))
 def shade_conductor_gpu(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    intersections: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    intersections: Ptr[Intersection],
     sd: SceneView,
-    sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
+    sobol_matrices: Ptr[UInt32],
     count_dp: Int64,
-    live_idx: Pointer[Int32, MutUntrackedOrigin],
-    live_count: Pointer[Int32, MutUntrackedOrigin],
-    shadow_tasks: Pointer[ShadowTask, MutUntrackedOrigin],
-    gsms_queue: Pointer[UInt8, MutUntrackedOrigin],
+    live_idx: Ptr[Int32],
+    live_count: Ptr[Int32],
+    shadow_tasks: Ptr[ShadowTask],
+    gsms_queue: Ptr[UInt8],
 ):
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if tid >= Int(live_count[unsafe_offset=0]):
+    if tid >= Int(live_count[]):
         return
     tid = Int(live_idx[unsafe_offset=tid])
     var path_ptr = paths.unsafe_offset(tid)
@@ -310,9 +311,9 @@ def shade_conductor_gpu(
     shade_conductor[True, True](path_ptr, inter, ctx, mat)
 
 
-def gsms_queue_reset_gpu(gsms_queue: Pointer[UInt8, MutUntrackedOrigin], cap: Int32):
+def gsms_queue_reset_gpu(gsms_queue: Ptr[UInt8], cap: Int32):
     if Int(block_idx.x) == 0 and Int(thread_idx.x) == 0:
-        gsms_queue.unsafe_bitcast[Int32]()[unsafe_offset=0] = Int32(0)
+        gsms_queue.unsafe_bitcast[Int32]()[] = Int32(0)
         gsms_queue.unsafe_bitcast[Int32]()[unsafe_offset=1] = cap
         gsms_queue.unsafe_bitcast[Int32]()[unsafe_offset=2] = Int32(0)
 
@@ -328,11 +329,11 @@ comptime GSMS_FIRST_ROUNDS = get_defined_int["GSMS_FIRST_ROUNDS", 4]()
 
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(GSMS_GROUP)))
-def resolve_gsms_gpu[long: Bool](sd: SceneView, gsms_queue: Pointer[UInt8, MutUntrackedOrigin]):
+def resolve_gsms_gpu[long: Bool](sd: SceneView, gsms_queue: Ptr[UInt8]):
     var sh = stack_allocation[2, Scalar[DType.int32], address_space=AddressSpace.shared]()
     var lane = Int(thread_idx.x)
     var g = Int(block_idx.x)
-    var ctx = _shade_context(sd, Pointer[UInt32, MutUntrackedOrigin].unsafe_dangling())
+    var ctx = _shade_context(sd, Ptr[UInt32].unsafe_dangling())
     var tab = LobeTables(ctx.materials, ctx.curves, ctx.measured_brdfs, ctx.spectral)
     var head = gsms_queue.unsafe_bitcast[Int32]()
     var long_list = gsms_queue_long(gsms_queue)
@@ -344,8 +345,8 @@ def resolve_gsms_gpu[long: Bool](sd: SceneView, gsms_queue: Pointer[UInt8, MutUn
     while (j < count) if long else (g + j * GSMS_GROUPS < count):
         var t = Int(long_list[unsafe_offset=(g + j) % count]) if long else g + j * GSMS_GROUPS
         var tp = gsms_queue_task(gsms_queue, t)
-        var nxt = Pointer(to=tp[].next).unsafe_origin_cast[MutUntrackedOrigin]()
-        var fst = Pointer(to=tp[].first).unsafe_origin_cast[MutUntrackedOrigin]()
+        var nxt = untracked(Pointer(to=tp[].next))
+        var fst = untracked(Pointer(to=tp[].first))
         if lane == 0:   # the group's next GSMS_GROUP trial indices, or none
             var lim = Atomic.load[ordering=Ordering.relaxed](fst)
             var n_at = Atomic.load[ordering=Ordering.relaxed](nxt)
@@ -355,10 +356,10 @@ def resolve_gsms_gpu[long: Bool](sd: SceneView, gsms_queue: Pointer[UInt8, MutUn
                 base = Atomic.fetch_add[ordering=Ordering.relaxed](nxt, Int32(GSMS_GROUP))
             elif not long and n_at < lim:   # out of first-pass takes, unfinished
                 long_list[unsafe_offset=Int(Atomic.fetch_add[ordering=Ordering.relaxed](head.unsafe_offset(2), Int32(1)))] = Int32(t)
-            sh[unsafe_offset=0] = lim
+            sh[] = lim
             sh[unsafe_offset=1] = base
         barrier()
-        var lim = Int(sh[unsafe_offset=0])
+        var lim = Int(sh[])
         var base = Int(sh[unsafe_offset=1])
         barrier()
         if base >= lim:
@@ -377,16 +378,16 @@ def resolve_gsms_gpu[long: Bool](sd: SceneView, gsms_queue: Pointer[UInt8, MutUn
 
 # Each root's contribution times its trial count, the lowest index that found it plus one (the cap when none did).
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
-def finish_gsms_gpu(paths: Pointer[PathState, MutUntrackedOrigin], sd: SceneView, gsms_queue: Pointer[UInt8, MutUntrackedOrigin]):
+def finish_gsms_gpu(paths: Ptr[PathState], sd: SceneView, gsms_queue: Ptr[UInt8]):
     var t = Int(block_idx.x * block_dim.x + thread_idx.x)
     if t >= gsms_queue_count(gsms_queue):
         return
     var task = gsms_queue_task(gsms_queue, t)[]
     var c = task.c * Float32(min(Int(task.first) + 1, GLOSSY_SMS_MAX_TRIALS))
     if sd.dbg.gsms != Int32(1):
-        c = _clamped(_shade_context(sd, Pointer[UInt32, MutUntrackedOrigin].unsafe_dangling()), c, Int(task.bounce))
+        c = _clamped(_shade_context(sd, Ptr[UInt32].unsafe_dangling()), c, Int(task.bounce))
     # atomic: a path may have parked a root at several bounces
-    var e = Pointer(to=paths.unsafe_offset(Int(task.path))[].estimate).unsafe_bitcast[Float32]().unsafe_origin_cast[MutUntrackedOrigin]()
+    var e = untracked(Pointer(to=paths.unsafe_offset(Int(task.path))[].estimate).unsafe_bitcast[Float32]())
     _ = Atomic[Float32].fetch_add(e, c.v0)
     _ = Atomic[Float32].fetch_add(e.unsafe_offset(1), c.v1)
     _ = Atomic[Float32].fetch_add(e.unsafe_offset(2), c.v2)
@@ -396,17 +397,17 @@ def finish_gsms_gpu(paths: Pointer[PathState, MutUntrackedOrigin], sd: SceneView
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(MINCTA_MEASURED))
 def shade_measured_gpu(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    intersections: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    intersections: Ptr[Intersection],
     sd: SceneView,
-    sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
+    sobol_matrices: Ptr[UInt32],
     count_dp: Int64,
-    live_idx: Pointer[Int32, MutUntrackedOrigin],
-    live_count: Pointer[Int32, MutUntrackedOrigin],
-    shadow_tasks: Pointer[ShadowTask, MutUntrackedOrigin],
+    live_idx: Ptr[Int32],
+    live_count: Ptr[Int32],
+    shadow_tasks: Ptr[ShadowTask],
 ):
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if tid >= Int(live_count[unsafe_offset=0]):
+    if tid >= Int(live_count[]):
         return
     tid = Int(live_idx[unsafe_offset=tid])
     var path_ptr = paths.unsafe_offset(tid)
@@ -423,17 +424,17 @@ def shade_measured_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(MINCTA_DIELECTRIC))
 def shade_dielectric_gpu(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    intersections: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    intersections: Ptr[Intersection],
     sd: SceneView,
-    sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
+    sobol_matrices: Ptr[UInt32],
     count_dp: Int64,
-    live_idx: Pointer[Int32, MutUntrackedOrigin],
-    live_count: Pointer[Int32, MutUntrackedOrigin],
-    shadow_tasks: Pointer[ShadowTask, MutUntrackedOrigin],
+    live_idx: Ptr[Int32],
+    live_count: Ptr[Int32],
+    shadow_tasks: Ptr[ShadowTask],
 ):
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if tid >= Int(live_count[unsafe_offset=0]):
+    if tid >= Int(live_count[]):
         return
     tid = Int(live_idx[unsafe_offset=tid])
     var path_ptr = paths.unsafe_offset(tid)
@@ -455,15 +456,15 @@ def shade_dielectric_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def shade_thin_dielectric_gpu(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    intersections: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    intersections: Ptr[Intersection],
     sd: SceneView,
     count_dp: Int64,
-    live_idx: Pointer[Int32, MutUntrackedOrigin],
-    live_count: Pointer[Int32, MutUntrackedOrigin],
+    live_idx: Ptr[Int32],
+    live_count: Ptr[Int32],
 ):
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if tid >= Int(live_count[unsafe_offset=0]):
+    if tid >= Int(live_count[]):
         return
     tid = Int(live_idx[unsafe_offset=tid])
     var path_ptr = paths.unsafe_offset(tid)
@@ -478,17 +479,17 @@ def shade_thin_dielectric_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def shade_coated_conductor_gpu(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    intersections: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    intersections: Ptr[Intersection],
     sd: SceneView,
-    sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
+    sobol_matrices: Ptr[UInt32],
     count_dp: Int64,
-    live_idx: Pointer[Int32, MutUntrackedOrigin],
-    live_count: Pointer[Int32, MutUntrackedOrigin],
-    shadow_tasks: Pointer[ShadowTask, MutUntrackedOrigin],
+    live_idx: Ptr[Int32],
+    live_count: Ptr[Int32],
+    shadow_tasks: Ptr[ShadowTask],
 ):
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if tid >= Int(live_count[unsafe_offset=0]):
+    if tid >= Int(live_count[]):
         return
     tid = Int(live_idx[unsafe_offset=tid])
     var path_ptr = paths.unsafe_offset(tid)
@@ -506,17 +507,17 @@ def shade_coated_conductor_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def shade_interface_gpu(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    intersections: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    intersections: Ptr[Intersection],
     sd: SceneView,
     count_dp: Int64,
-    live_idx: Pointer[Int32, MutUntrackedOrigin],
-    live_count: Pointer[Int32, MutUntrackedOrigin],
+    live_idx: Ptr[Int32],
+    live_count: Ptr[Int32],
 ):
     """Passthrough (interface) material: advance ray through the surface.
     Medium update is handled by update_medium_gpu which runs after all shaders."""
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if tid >= Int(live_count[unsafe_offset=0]):
+    if tid >= Int(live_count[]):
         return
     tid = Int(live_idx[unsafe_offset=tid])
     var path_ptr = paths.unsafe_offset(tid)
@@ -530,17 +531,17 @@ def shade_interface_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def shade_hair_gpu(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    intersections: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    intersections: Ptr[Intersection],
     sd: SceneView,
-    sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
+    sobol_matrices: Ptr[UInt32],
     count_dp: Int64,
-    live_idx: Pointer[Int32, MutUntrackedOrigin],
-    live_count: Pointer[Int32, MutUntrackedOrigin],
-    shadow_tasks: Pointer[ShadowTask, MutUntrackedOrigin],
+    live_idx: Ptr[Int32],
+    live_count: Ptr[Int32],
+    shadow_tasks: Ptr[ShadowTask],
 ):
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
-    if tid >= Int(live_count[unsafe_offset=0]):
+    if tid >= Int(live_count[]):
         return
     tid = Int(live_idx[unsafe_offset=tid])
     var path_ptr = paths.unsafe_offset(tid)

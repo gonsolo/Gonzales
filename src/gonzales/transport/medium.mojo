@@ -1,4 +1,5 @@
 """A medium as a shading point sees it: free flight, extinction and the phase function, in one place."""
+from gonzales.core.ptr import Ptr
 from gonzales.core.geometry import RGB, Vec3f, dot, Point2f
 from gonzales.core.rng import PCG32
 from gonzales.core.spectrum import SampledWavelengths, SpectralHandle, SpectralSample
@@ -13,8 +14,8 @@ from gonzales.scene.appearance.media import (
 @fieldwise_init
 struct MediumView(TrivialRegisterPassable):
     var med: Medium
-    var grids: Pointer[Grid, MutUntrackedOrigin]
-    var nvdb_grids: Pointer[NvdbGrid, MutUntrackedOrigin]
+    var grids: Ptr[Grid]
+    var nvdb_grids: Ptr[NvdbGrid]
     var spectral: SpectralHandle
 
     @staticmethod

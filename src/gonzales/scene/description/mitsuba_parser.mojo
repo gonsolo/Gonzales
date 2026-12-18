@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.collections import Array
 from std.memory.alloc import unsafe_alloc
 from std.math import tan, atan2, sqrt, cos, sin
@@ -59,7 +60,7 @@ struct MitsubaTag(Copyable, Movable):
         self.is_close = is_close
         self.is_self_close = is_self_close
 
-def _mxml_make_string(buf: Pointer[UInt8, MutUntrackedOrigin], start: Int, end: Int) -> String:
+def _mxml_make_string(buf: Ptr[UInt8], start: Int, end: Int) -> String:
     var n = end - start
     var tmp = unsafe_alloc[UInt8](n + 1)
     for i in range(n):
@@ -129,7 +130,7 @@ def _mit_find_value_tag(tags: List[MitsubaTag], start: Int, end: Int, param_name
         return idx
     return _mit_find_child_by_attr(tags, start, end, "spectrum", "name", param_name)
 
-def tokenize_mitsuba_xml(buf: Pointer[UInt8, MutUntrackedOrigin], length: Int) -> List[MitsubaTag]:
+def tokenize_mitsuba_xml(buf: Ptr[UInt8], length: Int) -> List[MitsubaTag]:
     var tags = List[MitsubaTag]()
     var pos = 0
     while pos < length:
@@ -525,7 +526,7 @@ def _mit_shorter_axis_fov(fov_deg: Float32, fov_axis: String, res: Resolution) -
 # ── Sensor (camera/film/sampler) ─────────────────────────────────────────────
 
 def _mit_process_sensor(tags: List[MitsubaTag], start: Int, end: Int,
-                        s_ptr: Pointer[SceneParseState, MutUntrackedOrigin]):
+                        s_ptr: Ptr[SceneParseState]):
     var tf_idx = _mit_find_transform(tags, start, end)
     if tf_idx >= 0:
         var tf_end = _mit_block_end(tags, tf_idx)
@@ -553,7 +554,7 @@ def _mit_process_sensor(tags: List[MitsubaTag], start: Int, end: Int,
         var w2c = unsafe_alloc[Float32](16)
         _ = matrix_invert(c2w_arr, w2c)
         for k in range(16):
-            s_ptr[unsafe_offset=0].cam2w_raw[k] = w2c[unsafe_offset=k]
+            s_ptr[].cam2w_raw[k] = w2c[unsafe_offset=k]
         c2w_arr.unsafe_free(); w2c.unsafe_free()
 
     var fov_val = Float32(30)
@@ -567,8 +568,8 @@ def _mit_process_sensor(tags: List[MitsubaTag], start: Int, end: Int,
     if axis_idx >= 0:
         fov_axis = _mxml_find_attr(tags[axis_idx], "value")
 
-    var film_w = s_ptr[unsafe_offset=0].film_w
-    var film_h = s_ptr[unsafe_offset=0].film_h
+    var film_w = s_ptr[].film_w
+    var film_h = s_ptr[].film_h
     var film_idx = _mit_find_child(tags, start, end, "film")
     if film_idx >= 0:
         var film_end = _mit_block_end(tags, film_idx)
@@ -591,13 +592,13 @@ def _mit_process_sensor(tags: List[MitsubaTag], start: Int, end: Int,
             var coy = _mit_parse_float(_mxml_find_attr(tags[coy_idx], "value")) if coy_idx >= 0 else Float32(0)
             var cw  = _mit_parse_float(_mxml_find_attr(tags[cw_idx], "value"))  if cw_idx  >= 0 else Float32(film_w)
             var ch  = _mit_parse_float(_mxml_find_attr(tags[ch_idx], "value"))  if ch_idx  >= 0 else Float32(film_h)
-            s_ptr[unsafe_offset=0].crop_x0 = cox / Float32(film_w)
-            s_ptr[unsafe_offset=0].crop_x1 = (cox + cw) / Float32(film_w)
-            s_ptr[unsafe_offset=0].crop_y0 = coy / Float32(film_h)
-            s_ptr[unsafe_offset=0].crop_y1 = (coy + ch) / Float32(film_h)
-    s_ptr[unsafe_offset=0].film_w = film_w
-    s_ptr[unsafe_offset=0].film_h = film_h
-    s_ptr[unsafe_offset=0].camera_fov = _mit_shorter_axis_fov(fov_val, fov_axis, Resolution(film_w, film_h))
+            s_ptr[].crop_x0 = cox / Float32(film_w)
+            s_ptr[].crop_x1 = (cox + cw) / Float32(film_w)
+            s_ptr[].crop_y0 = coy / Float32(film_h)
+            s_ptr[].crop_y1 = (coy + ch) / Float32(film_h)
+    s_ptr[].film_w = film_w
+    s_ptr[].film_h = film_h
+    s_ptr[].camera_fov = _mit_shorter_axis_fov(fov_val, fov_axis, Resolution(film_w, film_h))
     var ai = _mit_find_child_by_attr(tags, start, end, "float", "name", "aperture_radius")
     if ai < 0:
         ai = _mit_find_child_by_attr(tags, start, end, "float", "name", "apertureRadius")
@@ -605,9 +606,9 @@ def _mit_process_sensor(tags: List[MitsubaTag], start: Int, end: Int,
     if fi < 0:
         fi = _mit_find_child_by_attr(tags, start, end, "float", "name", "focusDistance")
     if ai >= 0:
-        s_ptr[unsafe_offset=0].lens_radius = _mit_parse_float(_mxml_find_attr(tags[ai], "value"))
+        s_ptr[].lens_radius = _mit_parse_float(_mxml_find_attr(tags[ai], "value"))
     if fi >= 0:
-        s_ptr[unsafe_offset=0].focal_distance = _mit_parse_float(_mxml_find_attr(tags[fi], "value"))
+        s_ptr[].focal_distance = _mit_parse_float(_mxml_find_attr(tags[fi], "value"))
 
     var sampler_idx = _mit_find_child(tags, start, end, "sampler")
     if sampler_idx >= 0:
@@ -616,13 +617,13 @@ def _mit_process_sensor(tags: List[MitsubaTag], start: Int, end: Int,
         if spp_idx < 0:
             spp_idx = _mit_find_child_by_attr(tags, sampler_idx, sampler_end, "integer", "name", "sample_count")
         if spp_idx >= 0:
-            s_ptr[unsafe_offset=0].samples_per_pixel = Int32(_mit_parse_float(_mxml_find_attr(tags[spp_idx], "value")))
+            s_ptr[].samples_per_pixel = Int32(_mit_parse_float(_mxml_find_attr(tags[spp_idx], "value")))
 
 # ── BSDF -> NamedMaterial ────────────────────────────────────────────────────
 
 def _mit_build_named_material(tags: List[MitsubaTag], open_idx: Int, end: Int,
                               name: String, mtype: String,
-                              s_ptr: Pointer[SceneParseState, MutUntrackedOrigin]) -> NamedMaterial:
+                              s_ptr: Ptr[SceneParseState]) -> NamedMaterial:
     # Wrapper bsdfs (normalmap/bumpmap/twosided) carry the real material as
     # one nested <bsdf> child -- unwrap to it and use ITS type/params.
     # Two-sidedness itself still isn't modeled (v1 scope), same
@@ -637,10 +638,10 @@ def _mit_build_named_material(tags: List[MitsubaTag], open_idx: Int, end: Int,
     if eff_type == "normalmap" or eff_type == "bumpmap":
         var nm_fname_idx = _mit_find_child_by_attr(tags, open_idx, end, "string", "name", "filename")
         if nm_fname_idx >= 0:
-            var nm_file = scene_path(s_ptr[unsafe_offset=0].scene_dir, _mxml_find_attr(tags[nm_fname_idx], "value"), "normal map")
-            normal_tex_idx_for_mat = Int32(len(s_ptr[unsafe_offset=0].tex_names))
-            s_ptr[unsafe_offset=0].tex_names.append(String("__normalmap"))
-            s_ptr[unsafe_offset=0].tex_files.append(nm_file)
+            var nm_file = scene_path(s_ptr[].scene_dir, _mxml_find_attr(tags[nm_fname_idx], "value"), "normal map")
+            normal_tex_idx_for_mat = Int32(len(s_ptr[].tex_names))
+            s_ptr[].tex_names.append(String("__normalmap"))
+            s_ptr[].tex_files.append(nm_file)
         var nested_idx = _mit_find_child(tags, open_idx + 1, end, "bsdf")
         if nested_idx >= 0:
             eff_start = nested_idx
@@ -662,10 +663,10 @@ def _mit_build_named_material(tags: List[MitsubaTag], open_idx: Int, end: Int,
             var refl_end = _mit_block_end(tags, refl_idx)
             var bmp_fname_idx = _mit_find_child_by_attr(tags, refl_idx, refl_end, "string", "name", "filename")
             if bmp_fname_idx >= 0:
-                var bmp_file = scene_path(s_ptr[unsafe_offset=0].scene_dir, _mxml_find_attr(tags[bmp_fname_idx], "value"), "bitmap texture")
-                nm.tex_idx = Int32(len(s_ptr[unsafe_offset=0].tex_names))
-                s_ptr[unsafe_offset=0].tex_names.append(String("__mitsuba_bitmap"))
-                s_ptr[unsafe_offset=0].tex_files.append(bmp_file)
+                var bmp_file = scene_path(s_ptr[].scene_dir, _mxml_find_attr(tags[bmp_fname_idx], "value"), "bitmap texture")
+                nm.tex_idx = Int32(len(s_ptr[].tex_names))
+                s_ptr[].tex_names.append(String("__mitsuba_bitmap"))
+                s_ptr[].tex_files.append(bmp_file)
                 var to_uv_idx = _mit_find_child_by_attr(tags, refl_idx, refl_end, "transform", "name", "to_uv")
                 if to_uv_idx >= 0:
                     var to_uv_end = _mit_block_end(tags, to_uv_idx)
@@ -709,21 +710,21 @@ def _mit_build_named_material(tags: List[MitsubaTag], open_idx: Int, end: Int,
 # ── Shape (serialized / rectangle) ──────────────────────────────────────────
 
 def _mit_resolve_material_idx(tags: List[MitsubaTag], shape_idx: Int, end: Int,
-                              s_ptr: Pointer[SceneParseState, MutUntrackedOrigin]) -> Int32:
+                              s_ptr: Ptr[SceneParseState]) -> Int32:
     var mat_idx_result = Int32(-1)
     var inline_bsdf_idx = _mit_find_child(tags, shape_idx, end, "bsdf")
     if inline_bsdf_idx >= 0:
         var ib_end = _mit_block_end(tags, inline_bsdf_idx)
         var mtype = _mxml_find_attr(tags[inline_bsdf_idx], "type")
         var nm = _mit_build_named_material(tags, inline_bsdf_idx, ib_end, String(""), mtype, s_ptr)
-        s_ptr[unsafe_offset=0].named_materials.append(nm^)
-        mat_idx_result = Int32(len(s_ptr[unsafe_offset=0].named_materials) - 1)
+        s_ptr[].named_materials.append(nm^)
+        mat_idx_result = Int32(len(s_ptr[].named_materials) - 1)
     else:
         var ref_idx = _mit_find_child_by_attr(tags, shape_idx, end, "ref", "name", "bsdf")
         if ref_idx >= 0:
             var ref_id = _mxml_find_attr(tags[ref_idx], "id")
-            for k in range(len(s_ptr[unsafe_offset=0].named_materials)):
-                if s_ptr[unsafe_offset=0].named_materials[k].name == ref_id:
+            for k in range(len(s_ptr[].named_materials)):
+                if s_ptr[].named_materials[k].name == ref_id:
                     mat_idx_result = Int32(k)
                     break
     return mat_idx_result
@@ -744,7 +745,7 @@ def _mit_resolve_emitter(tags: List[MitsubaTag], shape_idx: Int, end: Int) -> Tu
     return (True, rad)
 
 def _mit_process_sphere(tags: List[MitsubaTag], shape_idx: Int, end: Int,
-                        s_ptr: Pointer[SceneParseState, MutUntrackedOrigin]):
+                        s_ptr: Ptr[SceneParseState]):
     """Native analytic Sphere for Mitsuba's built-in `sphere` shape --
     exact intersection and exact shading (see shading.mojo's
     primId.type==4 branches in shade_dielectric/shade_thin_dielectric/
@@ -770,7 +771,7 @@ def _mit_process_sphere(tags: List[MitsubaTag], shape_idx: Int, end: Int,
     if radius_idx >= 0:
         s_radius = _mit_parse_float(_mxml_find_attr(tags[radius_idx], "value"))
 
-    var ctm = s_ptr[unsafe_offset=0].ctm.copy()
+    var ctm = s_ptr[].ctm.copy()
     var ctm_simd = SIMD[DType.float32, 16](
         ctm[0], ctm[1], ctm[2], ctm[3], ctm[4], ctm[5], ctm[6], ctm[7],
         ctm[8], ctm[9], ctm[10], ctm[11], ctm[12], ctm[13], ctm[14], ctm[15])
@@ -786,18 +787,18 @@ def _mit_process_sphere(tags: List[MitsubaTag], shape_idx: Int, end: Int,
     var mat_idx_result = _mit_resolve_material_idx(tags, shape_idx, end, s_ptr)
     var em = _mit_resolve_emitter(tags, shape_idx, end)
 
-    s_ptr[unsafe_offset=0].spheres.add(Point3f(cx, cy, cz), radius, mat_idx_result, Int32(-1), Int32(-1), em[0], em[1])
+    s_ptr[].spheres.add(Point3f(cx, cy, cz), radius, mat_idx_result, Int32(-1), Int32(-1), em[0], em[1])
 
 def _mit_process_shape(tags: List[MitsubaTag], shape_idx: Int, end: Int,
-                       s_ptr: Pointer[SceneParseState, MutUntrackedOrigin]):
+                       s_ptr: Ptr[SceneParseState]):
     var shape_type = _mxml_find_attr(tags[shape_idx], "type")
 
     var tf_idx = _mit_find_transform(tags, shape_idx, end)
     if tf_idx >= 0:
         var tf_end = _mit_block_end(tags, tf_idx)
-        s_ptr[unsafe_offset=0].ctm = _mit_matrix_rowmajor_to_ctm(_mit_parse_transform_block(tags, tf_idx, tf_end))
+        s_ptr[].ctm = _mit_matrix_rowmajor_to_ctm(_mit_parse_transform_block(tags, tf_idx, tf_end))
     else:
-        s_ptr[unsafe_offset=0].ctm = _mit_identity_ctm()
+        s_ptr[].ctm = _mit_identity_ctm()
 
     if shape_type == "sphere":
         # Native analytic Sphere (see _mit_process_sphere) -- appends to
@@ -808,8 +809,8 @@ def _mit_process_shape(tags: List[MitsubaTag], shape_idx: Int, end: Int,
         _mit_process_sphere(tags, shape_idx, end, s_ptr)
         return
 
-    var tmp_f: Pointer[Float32, MutUntrackedOrigin]
-    var tmp_i: Pointer[Int32, MutUntrackedOrigin]
+    var tmp_f: Ptr[Float32]
+    var tmp_i: Ptr[Int32]
     var nv: Int32
     var nt: Int32
     var uvs = List[Float32]()
@@ -820,7 +821,7 @@ def _mit_process_shape(tags: List[MitsubaTag], shape_idx: Int, end: Int,
         if fname_idx < 0:
             print("Warning: Mitsuba 'serialized' shape with no filename -- skipped.")
             return
-        var full_path = scene_path(s_ptr[unsafe_offset=0].scene_dir, _mxml_find_attr(tags[fname_idx], "value"), "Mitsuba mesh")
+        var full_path = scene_path(s_ptr[].scene_dir, _mxml_find_attr(tags[fname_idx], "value"), "Mitsuba mesh")
         var mesh = load_mitsuba_serialized(full_path)
         if mesh.n_verts == Int32(0):
             print("Warning: failed to load Mitsuba mesh:", full_path)
@@ -842,12 +843,12 @@ def _mit_process_shape(tags: List[MitsubaTag], shape_idx: Int, end: Int,
         nv = Int32(4)
         nt = Int32(2)
         tmp_f = unsafe_alloc[Float32](12)
-        tmp_f[unsafe_offset=0]  = Float32(-1); tmp_f[unsafe_offset=1]  = Float32(-1); tmp_f[unsafe_offset=2]  = Float32(0)
+        tmp_f[]  = Float32(-1); tmp_f[unsafe_offset=1]  = Float32(-1); tmp_f[unsafe_offset=2]  = Float32(0)
         tmp_f[unsafe_offset=3]  = Float32(1);  tmp_f[unsafe_offset=4]  = Float32(-1); tmp_f[unsafe_offset=5]  = Float32(0)
         tmp_f[unsafe_offset=6]  = Float32(1);  tmp_f[unsafe_offset=7]  = Float32(1);  tmp_f[unsafe_offset=8]  = Float32(0)
         tmp_f[unsafe_offset=9]  = Float32(-1); tmp_f[unsafe_offset=10] = Float32(1);  tmp_f[unsafe_offset=11] = Float32(0)
         tmp_i = unsafe_alloc[Int32](6)
-        tmp_i[unsafe_offset=0] = Int32(0); tmp_i[unsafe_offset=1] = Int32(1); tmp_i[unsafe_offset=2] = Int32(2)
+        tmp_i[] = Int32(0); tmp_i[unsafe_offset=1] = Int32(1); tmp_i[unsafe_offset=2] = Int32(2)
         tmp_i[unsafe_offset=3] = Int32(0); tmp_i[unsafe_offset=4] = Int32(2); tmp_i[unsafe_offset=5] = Int32(3)
         # Natural unit-square UVs matching the vertex order above -- scaled
         # below (once the material's bitmap `to_uv` scale, if any, is known)
@@ -862,13 +863,13 @@ def _mit_process_shape(tags: List[MitsubaTag], shape_idx: Int, end: Int,
         return
 
     var mat_idx_result = _mit_resolve_material_idx(tags, shape_idx, end, s_ptr)
-    s_ptr[unsafe_offset=0].cur_attr.mat_idx = mat_idx_result
+    s_ptr[].cur_attr.mat_idx = mat_idx_result
     var em = _mit_resolve_emitter(tags, shape_idx, end)
-    s_ptr[unsafe_offset=0].cur_attr.is_alight = em[0]
-    s_ptr[unsafe_offset=0].cur_attr.al_rgb = em[1]
+    s_ptr[].cur_attr.is_alight = em[0]
+    s_ptr[].cur_attr.al_rgb = em[1]
 
     if mat_idx_result >= Int32(0) and len(uvs) > 0:
-        var mnm = s_ptr[unsafe_offset=0].named_materials[Int(mat_idx_result)]
+        var mnm = s_ptr[].named_materials[Int(mat_idx_result)]
         if mnm.tex_uscale != Float32(1) or mnm.tex_vscale != Float32(1):
             for k in range(len(uvs) // 2):
                 uvs[k*2]   *= mnm.tex_uscale
@@ -878,21 +879,21 @@ def _mit_process_shape(tags: List[MitsubaTag], shape_idx: Int, end: Int,
     tmp_f.unsafe_free()
     tmp_i.unsafe_free()
 
-    var last = len(s_ptr[unsafe_offset=0].meshes) - 1
+    var last = len(s_ptr[].meshes) - 1
     if len(uvs) > 0:
-        s_ptr[unsafe_offset=0].meshes[last].uvs.reserve(len(uvs))
+        s_ptr[].meshes[last].uvs.reserve(len(uvs))
         for k in range(len(uvs)):
-            s_ptr[unsafe_offset=0].meshes[last].uvs.append(uvs[k])
+            s_ptr[].meshes[last].uvs.append(uvs[k])
 
     if len(normals) > 0:
         var nrm_obj = unsafe_alloc[Float32](Int(nv) * 3)
         for k in range(Int(nv) * 3):
             nrm_obj[unsafe_offset=k] = normals[k]
         var ctm_inv = unsafe_alloc[Float32](16)
-        _ = matrix_invert(s_ptr[unsafe_offset=0].ctm.unsafe_ptr(), ctm_inv)
+        _ = matrix_invert(s_ptr[].ctm.unsafe_ptr(), ctm_inv)
         var nrm_world = unsafe_alloc[Float32](Int(nv) * 3)
         transform_normals(ctm_inv, nrm_obj, nv, nrm_world)
-        ref last_mesh = s_ptr[unsafe_offset=0].meshes[last]
+        ref last_mesh = s_ptr[].meshes[last]
         last_mesh.normals.reserve(Int(nv) * 3)
         for ni in range(Int(nv)):
             var nx = nrm_world[unsafe_offset=ni * 3 + 0]; var ny = nrm_world[unsafe_offset=ni * 3 + 1]; var nz = nrm_world[unsafe_offset=ni * 3 + 2]
@@ -907,9 +908,9 @@ def _mit_process_shape(tags: List[MitsubaTag], shape_idx: Int, end: Int,
 
 # ── Top-level entry point ────────────────────────────────────────────────────
 
-def mojo_parse_mitsuba_scene(path: Pointer[UInt8, MutUntrackedOrigin],
+def mojo_parse_mitsuba_scene(path: Ptr[UInt8],
                              verbose: Bool = False,
-                            ) -> Pointer[ParsedScene_Mojo, MutUntrackedOrigin]:
+                            ) -> Ptr[ParsedScene_Mojo]:
     # mojo_parse_scene (pbrt_parser.mojo) does this at its own entry --
     # needed once, globally, before any OIIO `texture()` bridge call
     # (shading.mojo's sample_texture CPU branch) or every lookup
@@ -940,7 +941,7 @@ def mojo_parse_mitsuba_scene(path: Pointer[UInt8, MutUntrackedOrigin],
         byte_list = open(path_str, "r").read_bytes()
     except:
         print("Error: cannot open scene file:", path_str)
-        return Pointer[ParsedScene_Mojo, MutUntrackedOrigin].unsafe_dangling()
+        return Ptr[ParsedScene_Mojo].unsafe_dangling()
 
     var n = len(byte_list)
     var buf = unsafe_alloc[UInt8](n)
@@ -957,11 +958,11 @@ def mojo_parse_mitsuba_scene(path: Pointer[UInt8, MutUntrackedOrigin],
             break
     if scene_idx < 0:
         print("Error: no <scene> element found in", path_str)
-        return Pointer[ParsedScene_Mojo, MutUntrackedOrigin].unsafe_dangling()
+        return Ptr[ParsedScene_Mojo].unsafe_dangling()
 
     var s_ptr = unsafe_alloc[SceneParseState](1)
     s_ptr.unsafe_write(SceneParseState())
-    s_ptr[unsafe_offset=0].scene_dir = scene_dir
+    s_ptr[].scene_dir = scene_dir
 
     var scene_end = _mit_block_end(tags, scene_idx)
     var i = scene_idx + 1
@@ -975,7 +976,7 @@ def mojo_parse_mitsuba_scene(path: Pointer[UInt8, MutUntrackedOrigin],
             _mit_process_sensor(tags, i, blk_end, s_ptr)
         elif t.name == "bsdf":
             var nm = _mit_build_named_material(tags, i, blk_end, _mxml_find_attr(t, "id"), _mxml_find_attr(t, "type"), s_ptr)
-            s_ptr[unsafe_offset=0].named_materials.append(nm^)
+            s_ptr[].named_materials.append(nm^)
         elif t.name == "shape":
             _mit_process_shape(tags, i, blk_end, s_ptr)
         i = blk_end

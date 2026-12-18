@@ -1,4 +1,5 @@
 """The path tracer's material shaders."""
+from gonzales.core.ptr import Ptr
 from std.math import sqrt, atan, exp, pow
 from gonzales.scene.shapes.motion import MotionTable
 from gonzales.scene.shapes.primitives import Instance
@@ -36,7 +37,7 @@ from gonzales.scene.shapes.primitives import PrimKind
 # ── DiffuseTransmission branch ────────────────────────────────────────────────
 @always_inline
 def shade_diffuse_transmission[use_gpu: Bool, enqueue_shadow: Bool](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     inter: Intersection,
     ctx: ShadeContext,
 ):
@@ -147,7 +148,7 @@ def shade_diffuse_transmission[use_gpu: Bool, enqueue_shadow: Bool](
 
 @always_inline
 def _shade_principled[enqueue_shadow: Bool, defer_only: Bool](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     ctx: ShadeContext,
     mat: Material,
     inter: Intersection,
@@ -220,7 +221,7 @@ def _shade_principled[enqueue_shadow: Bool, defer_only: Bool](
 
 @always_inline
 def _principled_nee[enqueue_shadow: Bool, defer_only: Bool](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     ctx: ShadeContext,
     hit_point: Vec3f,
     ls: LightSample,
@@ -250,7 +251,7 @@ def _principled_nee[enqueue_shadow: Bool, defer_only: Bool](
 
 
 def _sss_walk_enter(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     ctx: ShadeContext,
     mat: Material,
     inter: Intersection,
@@ -315,7 +316,7 @@ def _sss_walk_enter(
 
 
 def _sss_walk_enter_interior(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin], mat: Material, inter: Intersection, hit: Vec3f, geo_normal: Vec3f,
+    path_ptr: Ptr[PathState], mat: Material, inter: Intersection, hit: Vec3f, geo_normal: Vec3f,
     wi: Vec3f,
     spectral: SpectralHandle,
 ):
@@ -357,7 +358,7 @@ def _cycles_sss_alpha(color: Float32, g: Float32, van_de_hulst: Bool) -> Float32
 
 
 def _shade_sss_exit[enqueue_shadow: Bool](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     inter: Intersection,
     ctx: ShadeContext,
 ):
@@ -394,7 +395,7 @@ def _shade_sss_exit[enqueue_shadow: Bool](
 
 
 def shade_coated_diffuse[use_gpu: Bool, enqueue_shadow: Bool, defer_only: Bool = False](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     inter: Intersection,
     ctx: ShadeContext,
     mat: Material,
@@ -449,7 +450,7 @@ def shade_coated_diffuse[use_gpu: Bool, enqueue_shadow: Bool, defer_only: Bool =
 # ── Dielectric (glass) branch ─────────────────────────────────────────────────
 @always_inline
 def shade_dielectric[use_gpu: Bool, enqueue_shadow: Bool](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     inter: Intersection,
     ctx: ShadeContext,
     mat: Material,
@@ -636,7 +637,7 @@ def shade_dielectric[use_gpu: Bool, enqueue_shadow: Bool](
 # came out clear.
 @always_inline
 def _shade_rough_dielectric[enqueue_shadow: Bool](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     ctx: ShadeContext,
     mat: Material,
     inter: Intersection,
@@ -685,14 +686,14 @@ def _shade_rough_dielectric[enqueue_shadow: Bool](
 # soap bubbles, thin films. IOR stored in mat.albedo.r like regular dielectric.
 @always_inline
 def shade_thin_dielectric(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     inter: Intersection,
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
+    meshes: Ptr[TriangleMesh],
     mat: Material,
-    spheres: Pointer[Sphere, MutUntrackedOrigin],
+    spheres: Ptr[Sphere],
     cycles: SIMD[DType.int32, 4],
-    instances: Pointer[Instance, MutUntrackedOrigin],
-    curves: Pointer[Curve, MutUntrackedOrigin],
+    instances: Ptr[Instance],
+    curves: Ptr[Curve],
     motion: MotionTable,
 ):
     var (ok, _, geom_normal, ray_dir, ray_org, _, _, _, _) = _hit_geom(
@@ -716,7 +717,7 @@ def shade_thin_dielectric(
 
 @always_inline
 def shade_conductor[use_gpu: Bool, enqueue_shadow: Bool](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     inter: Intersection,
     ctx: ShadeContext,
     mat: Material,
@@ -781,7 +782,7 @@ def shade_conductor[use_gpu: Bool, enqueue_shadow: Bool](
 
 @always_inline
 def _lobe_bounce[aov_from_f: Bool](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     ctx: ShadeContext,
     s: LobeSample,
     hit_point: Vec3f,
@@ -834,7 +835,7 @@ def _lobe_bounce[aov_from_f: Bool](
 # anisotropic in this scene corpus).
 @always_inline
 def shade_measured[use_gpu: Bool, enqueue_shadow: Bool](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     inter: Intersection,
     ctx: ShadeContext,
     mat: Material,
@@ -897,7 +898,7 @@ def shade_measured[use_gpu: Bool, enqueue_shadow: Bool](
 
 # ── Marschner/Chiang hair BSDF (3-lobe: R, TT, TRT) ─────────────────────────
 def shade_hair[use_gpu: Bool, enqueue_shadow: Bool](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     inter: Intersection,
     ctx: ShadeContext,
     mat: Material,
@@ -925,7 +926,7 @@ def shade_hair[use_gpu: Bool, enqueue_shadow: Bool](
 
 
 def _shade_diffuse_nee[use_gpu: Bool, enqueue_shadow: Bool, mnee: Bool = True, defer_only: Bool = False](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     ctx: ShadeContext,
     normal: Vec3f,
     hit_point: Vec3f,
@@ -1033,7 +1034,7 @@ def _shade_diffuse_nee[use_gpu: Bool, enqueue_shadow: Bool, mnee: Bool = True, d
 # Texture lookup samples the in-memory GpuTexture table on both backends (OIIO only as the CPU's no-table fallback).
 @always_inline
 def shade_diffuse[use_gpu: Bool, enqueue_shadow: Bool, mnee: Bool = True, defer_only: Bool = False](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     inter: Intersection,
     ctx: ShadeContext,
     mat: Material,
@@ -1170,7 +1171,7 @@ def shade_diffuse[use_gpu: Bool, enqueue_shadow: Bool, mnee: Bool = True, defer_
 
 @always_inline
 def shade_interface(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     inter: Intersection,
 ):
     """Interface (null/passthrough) material: advance the ray through the surface.

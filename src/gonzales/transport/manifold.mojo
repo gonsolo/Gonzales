@@ -1,4 +1,5 @@
 """Solving a specular chain to a light: the probe, the manifold walks, and their geometry term."""
+from gonzales.core.ptr import Ptr
 from std.collections import Array
 from std.math import sqrt, abs
 from gonzales.core.geometry import Point3f, Vec3f, dot, cross, offset_eps, _is_real_ptr
@@ -46,7 +47,7 @@ def _emitter_face_normal(
     bu: Float32, bv: Float32,
     p0: Vec3f, p1: Vec3f, p2: Vec3f,
     instance_idx: Int32 = Int32(-1),
-    instances: Pointer[Instance, MutUntrackedOrigin] = Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(),
+    instances: Ptr[Instance] = Ptr[Instance].unsafe_dangling(),
     *, motion: MotionTable,
 ) -> Vec3f:
     var gn = cross(p1 - p0, p2 - p0)
@@ -92,7 +93,7 @@ def _interp_vertex_normal(
     v0: Int, v1: Int, v2: Int,
     bu: Float32, bv: Float32,
     instance_idx: Int32 = Int32(-1),
-    instances: Pointer[Instance, MutUntrackedOrigin] = Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(),
+    instances: Ptr[Instance] = Ptr[Instance].unsafe_dangling(),
     *, motion: MotionTable,
 ) -> Vec3f:
     """The mesh's own interpolated per-vertex normal N, unit length, in world

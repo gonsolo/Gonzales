@@ -1,12 +1,13 @@
+from gonzales.core.ptr import Ptr
 from std.ffi import external_call
 from std.memory.alloc import unsafe_alloc
 
 # A plain OS thread (pthread), for work that must neither run in the Mojo worker pool (a long task there stalls every
 # parallelize beside it) nor under the pool's flush-denormals mode (it would change float results).
-comptime ThreadArg = Pointer[UInt8, MutUntrackedOrigin]
+comptime ThreadArg = Ptr[UInt8]
 
 struct OsThread(Movable):
-    var tid: Pointer[UInt64, MutUntrackedOrigin]
+    var tid: Ptr[UInt64]
     var started: Bool
 
     def __init__(out self):
@@ -25,6 +26,6 @@ struct OsThread(Movable):
     def join(mut self):
         if self.started:
             var rv = unsafe_alloc[ThreadArg](1)
-            _ = external_call["pthread_join", Int32](self.tid[unsafe_offset=0], rv)
+            _ = external_call["pthread_join", Int32](self.tid[], rv)
             rv.unsafe_free()
             self.started = False

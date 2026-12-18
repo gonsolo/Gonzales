@@ -29,6 +29,7 @@
 # `_bdpt_camera_path_bounce`'s docstring), so their correctness is already
 # covered elsewhere and out of scope for this test.
 
+from gonzales.core.ptr import Ptr
 from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, TestSuite
 from gonzales.scene.appearance.light_tree import light_tree_empty
@@ -77,16 +78,16 @@ def _build_scene() -> SceneView:
     for i in range(n_verts):
         vertex_indices[unsafe_offset=i] = Int32(i)
     var meshes = unsafe_alloc[TriangleMesh](1)
-    meshes[unsafe_offset=0] = TriangleMesh(
-        points, Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), vertex_indices,
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+    meshes[] = TriangleMesh(
+        points, Ptr[Int32].unsafe_dangling(), vertex_indices,
+        Ptr[Float32].unsafe_dangling(),
+        Ptr[Float32].unsafe_dangling(),
     )
 
     var n_tris = 1
     var bounds = unsafe_alloc[Float32](n_tris * 6)
     var p0 = verts[0]; var p1 = verts[1]; var p2 = verts[2]
-    bounds[unsafe_offset=0] = min(p0.x, min(p1.x, p2.x)); bounds[unsafe_offset=1] = min(p0.y, min(p1.y, p2.y)); bounds[unsafe_offset=2] = min(p0.z, min(p1.z, p2.z))
+    bounds[] = min(p0.x, min(p1.x, p2.x)); bounds[unsafe_offset=1] = min(p0.y, min(p1.y, p2.y)); bounds[unsafe_offset=2] = min(p0.z, min(p1.z, p2.z))
     bounds[unsafe_offset=3] = max(p0.x, max(p1.x, p2.x)); bounds[unsafe_offset=4] = max(p0.y, max(p1.y, p2.y)); bounds[unsafe_offset=5] = max(p0.z, max(p1.z, p2.z))
     var max_nodes = n_tris * 2 + 4
     var bvh_nodes = unsafe_alloc[BVH2Node](max_nodes)
@@ -100,7 +101,7 @@ def _build_scene() -> SceneView:
     order.unsafe_free()
 
     var materials = unsafe_alloc[Material](1)
-    materials[unsafe_offset=0] = Material(
+    materials[] = Material(
         MatKind.diffuse, Int8(0), Int8(0), Int8(0),
         RGB(Float32(0.8)), RGB(Float32(0.0)), Int32(-1),
         Float32(0.0), Float32(0.0), Int32(-1), Int32(-1), Float32(1.0), Int32(-1), Int32(-1),
@@ -113,33 +114,33 @@ def _build_scene() -> SceneView:
     return SceneView(
         bvh_nodes, prim_ids, meshes, Int64(1),
         materials, Int64(1),
-        Pointer[AreaLight, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[DistantLight, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[PointLight, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[InfiniteLight, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[Sphere, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[Curve, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[Medium, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[MediumInterface, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[Grid, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[NvdbGrid, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        LightSampler(Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(), Int32(0), light_tree_empty()),
-        Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[AreaLight].unsafe_dangling(), Int64(0),
+        Ptr[Ptr[UInt8]].unsafe_dangling(), Int64(0),
+        Ptr[DistantLight].unsafe_dangling(), Int64(0),
+        Ptr[PointLight].unsafe_dangling(), Int64(0),
+        Ptr[InfiniteLight].unsafe_dangling(), Int64(0),
+        Ptr[Sphere].unsafe_dangling(), Int64(0),
+        Ptr[Curve].unsafe_dangling(), Int64(0),
+        Ptr[Medium].unsafe_dangling(), Int64(0),
+        Ptr[MediumInterface].unsafe_dangling(), Int64(0),
+        Ptr[Grid].unsafe_dangling(), Int64(0),
+        Ptr[NvdbGrid].unsafe_dangling(), Int64(0),
+        LightSampler(Ptr[Float32].unsafe_dangling(), Int32(0), light_tree_empty()),
+        Ptr[Ptr[BVH2Node]].unsafe_dangling(),
+        Ptr[Ptr[PrimId]].unsafe_dangling(),
         Int64(0),
-        Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[MeasuredBRDF, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
+        Ptr[Instance].unsafe_dangling(), Int64(0),
+        Ptr[MeasuredBRDF].unsafe_dangling(), Int64(0),
         null_spectral_handle(),
-        Pointer[GpuTexture, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[NormalSlopeMap, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Float32(0), Float32(1), Int32(9),
+        Ptr[GpuTexture].unsafe_dangling(), Int64(0),
+        Ptr[NormalSlopeMap].unsafe_dangling(),
+        Ptr[Int32].unsafe_dangling(), Float32(0), Float32(1), Int32(9),
         Float32(0), Float32(0), Float32(0), Float32(0), Float32(0), Int32(1),
         CameraFootprint.none(),
         Int64(0),   # sphereLightCount
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),   # lightPickCdf
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),   # vcmStatIn
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),   # vcmStatOut
+        Ptr[Float32].unsafe_dangling(),   # lightPickCdf
+        Ptr[Float32].unsafe_dangling(),   # vcmStatIn
+        Ptr[Float32].unsafe_dangling(),   # vcmStatOut
         Float32(0),   # vcmLambda
         Float32(1),   # vcmShrink
         Int32(0),   # vcmBucketCap
@@ -150,16 +151,16 @@ def _build_scene() -> SceneView:
         SIMD[DType.int32, 4](0),     # cycles
         Int32(-1),   # curveRoot
         CurveBvh.none(),
-        Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[Ptr[BVH2Node]].unsafe_dangling(),
+        Ptr[Ptr[PrimId]].unsafe_dangling(),
+        Ptr[Int32].unsafe_dangling(),
         BVH4.none(),
-        Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[UInt8].unsafe_dangling(),
         MotionTable.none(),
         DebugSwitches.none(),
     )
 
-def _identity_camera_matrices() -> Tuple[Pointer[Float32, MutUntrackedOrigin], Pointer[Float32, MutUntrackedOrigin]]:
+def _identity_camera_matrices() -> Tuple[Ptr[Float32], Ptr[Float32]]:
     # r2c crafted so that at px=py=0 (fX=fY=0.5): cx=cy=0, cz=1, cw=1 --
     # camera-space direction (0,0,1) regardless of fX/fY's exact value
     # (columns 0/1 are all zero), independent of realistic raster-to-camera
@@ -170,7 +171,7 @@ def _identity_camera_matrices() -> Tuple[Pointer[Float32, MutUntrackedOrigin], P
     r2c[unsafe_offset=15] = Float32(1.0)
     var c2w = unsafe_alloc[Float32](16)
     for i in range(16): c2w[unsafe_offset=i] = Float32(0.0)
-    c2w[unsafe_offset=0] = Float32(1.0); c2w[unsafe_offset=5] = Float32(1.0); c2w[unsafe_offset=10] = Float32(1.0); c2w[unsafe_offset=15] = Float32(1.0)
+    c2w[] = Float32(1.0); c2w[unsafe_offset=5] = Float32(1.0); c2w[unsafe_offset=10] = Float32(1.0); c2w[unsafe_offset=15] = Float32(1.0)
     return (r2c, c2w)
 
 # Both subpath halves of a VCM pass share one hero-wavelength set (see
@@ -192,9 +193,9 @@ def test_wavefront_split_matches_original_camera_path_closely() raises:
     var scratch_old = unsafe_alloc[Intersection](1)
     var (total_old, total_merge_old, alb_old, _old_vn, _old_vf, _old_vt) = _bdpt_trace_camera_and_connect[False](
         Camera(r2c, c2w), Point2i(0, 0), sd, pcg_old, False, scratch_old,
-        Pointer[BDPTVertex, MutUntrackedOrigin].unsafe_dangling(), 0, 0,
-        Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[BDPTVertex].unsafe_dangling(), 0, 0,
+        Ptr[Int32].unsafe_dangling(),
+        Ptr[Int32].unsafe_dangling(),
         Float32(0), Float32(0), Float32(0),
         px_scale, Float32(0), Float32(0), n_light_paths_f, _TEST_PASS_WL, _TEST_FILTER, Float32(0),
     )
@@ -220,17 +221,17 @@ def test_wavefront_split_matches_original_camera_path_closely() raises:
     while active == Int8(1) and n_iters < Int(_BDPT_MAX_DEPTH):
         n_iters += 1
         var ray_o = state.ro; var ray_d = state.rd
-        scratch_new[unsafe_offset=0].hit = Int8(0)
+        scratch_new[].hit = Int8(0)
         var ray = Ray(ray_o, ray_d)
         traverse_bvh2_core(sd.bvh2Nodes, sd.primIds, sd.meshes, sd.curves, ray, Float32(1e38), scratch_new, motion=MotionTable.none())
         test_spheres(sd.spheres, Int(sd.sphereCount), ray, scratch_new, motion=MotionTable.none())
-        var inter = scratch_new[unsafe_offset=0]
+        var inter = scratch_new[]
 
         var cont = _bdpt_camera_path_bounce[False](
             sd, pcg_bounce, False, inter, scratch_new,
-            Pointer[BDPTVertex, MutUntrackedOrigin].unsafe_dangling(), 0, 0,
-            Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-            Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+            Ptr[BDPTVertex].unsafe_dangling(), 0, 0,
+            Ptr[Int32].unsafe_dangling(),
+            Ptr[Int32].unsafe_dangling(),
             Float32(0), Float32(0), Float32(0), Float32(0), Float32(0),
             state, visit_naive, visit_footprint, visit_thin,
         )

@@ -1,4 +1,5 @@
 """Material kinds, lobe kinds, the Material record and dielectric Fresnel."""
+from gonzales.core.ptr import Ptr
 from std.math import min, max, sqrt
 from gonzales.core.geometry import RGB, safe_sqrt, fast_div, fast_recip
 from gonzales.core.rng import PCG32
@@ -279,7 +280,7 @@ struct Material(TrivialRegisterPassable):
 
 
 @always_inline
-def resolve_mix(materials: Pointer[Material, MutUntrackedOrigin], mut pcg: PCG32, mut mat: Material, mut mat_idx: Int,
+def resolve_mix(materials: Ptr[Material], mut pcg: PCG32, mut mat: Material, mut mat_idx: Int,
                 amount: Float32):
     """A mix becomes one of its sub-materials, a mix of mixes diffuse; draws only for a mix."""
     if mat.type != MatKind.mix:
@@ -313,29 +314,29 @@ struct MeasuredBRDF(TrivialRegisterPassable):
     var n_theta_i:     Int32
     var n_phi_i:       Int32
     var n_wavelengths: Int32
-    var theta_i:     Pointer[Float32, MutUntrackedOrigin]  # [n_theta_i]
-    var phi_i:       Pointer[Float32, MutUntrackedOrigin]  # [n_phi_i]
-    var wavelengths: Pointer[Float32, MutUntrackedOrigin]  # [n_wavelengths]
+    var theta_i:     Ptr[Float32]  # [n_theta_i]
+    var phi_i:       Ptr[Float32]  # [n_phi_i]
+    var wavelengths: Ptr[Float32]  # [n_wavelengths]
 
     # ndf / sigma: PiecewiseLinear2D<0> — Evaluate-only, no param axes, no CDF.
-    var ndf_data:   Pointer[Float32, MutUntrackedOrigin]  # [ndf_ys * ndf_xs]
+    var ndf_data:   Ptr[Float32]  # [ndf_ys * ndf_xs]
     var ndf_xs:     Int32
     var ndf_ys:     Int32
-    var sigma_data: Pointer[Float32, MutUntrackedOrigin]  # [sigma_ys * sigma_xs]
+    var sigma_data: Ptr[Float32]  # [sigma_ys * sigma_xs]
     var sigma_xs:   Int32
     var sigma_ys:   Int32
 
     # vndf / luminance: PiecewiseLinear2D<2>, param axes (phi_i, theta_i),
     # both Sample+Evaluate-capable (marginal/conditional CDFs built). Both
     # share the same param resolution, hence the same stride2_* pair below.
-    var vndf_data: Pointer[Float32, MutUntrackedOrigin]  # [slices2 * vndf_ys * vndf_xs]
-    var vndf_marg: Pointer[Float32, MutUntrackedOrigin]  # [slices2 * vndf_ys]
-    var vndf_cond: Pointer[Float32, MutUntrackedOrigin]  # [slices2 * vndf_ys * vndf_xs]
+    var vndf_data: Ptr[Float32]  # [slices2 * vndf_ys * vndf_xs]
+    var vndf_marg: Ptr[Float32]  # [slices2 * vndf_ys]
+    var vndf_cond: Ptr[Float32]  # [slices2 * vndf_ys * vndf_xs]
     var vndf_xs:   Int32
     var vndf_ys:   Int32
-    var lum_data: Pointer[Float32, MutUntrackedOrigin]   # [slices2 * lum_ys * lum_xs]
-    var lum_marg: Pointer[Float32, MutUntrackedOrigin]   # [slices2 * lum_ys]
-    var lum_cond: Pointer[Float32, MutUntrackedOrigin]   # [slices2 * lum_ys * lum_xs]
+    var lum_data: Ptr[Float32]   # [slices2 * lum_ys * lum_xs]
+    var lum_marg: Ptr[Float32]   # [slices2 * lum_ys]
+    var lum_cond: Ptr[Float32]   # [slices2 * lum_ys * lum_xs]
     var lum_xs:   Int32
     var lum_ys:   Int32
     var stride2_phi:   Int32  # PiecewiseLinear2D<2>'s per-param-axis stride
@@ -345,7 +346,7 @@ struct MeasuredBRDF(TrivialRegisterPassable):
     # Evaluate-only (no CDF) — its own stride triple (different Dimension
     # than vndf/luminance's, so the strides differ even though phi_i/theta_i
     # are shared).
-    var spectra_data: Pointer[Float32, MutUntrackedOrigin]  # [slices3 * spectra_ys * spectra_xs]
+    var spectra_data: Ptr[Float32]  # [slices3 * spectra_ys * spectra_xs]
     var spectra_xs: Int32
     var spectra_ys: Int32
     var stride3_phi:    Int32
@@ -437,9 +438,9 @@ struct GpuTexture(TrivialRegisterPassable):
     comptime MAP_CYLINDRICAL = 2  # texture-from-world rows in lanes 0..11
     comptime MAP_SPHERICAL = 3
     comptime UV_IDENTITY = SIMD[DType.float32, 16](1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)   # lane 15: the MAP_ kind
-    var data: Pointer[UInt8, MutUntrackedOrigin]    # device pointer: full mip pyramid, contiguous
-    var lut: Pointer[Float32, MutUntrackedOrigin]   # device pointer: 256-entry byte -> linear table (FORMAT_U8 only)
-    var pool: Pointer[UInt8, MutUntrackedOrigin]    # FORMAT_PTEX: the shared page pool (demand-loaded faces)
+    var data: Ptr[UInt8]    # device pointer: full mip pyramid, contiguous
+    var lut: Ptr[Float32]   # device pointer: 256-entry byte -> linear table (FORMAT_U8 only)
+    var pool: Ptr[UInt8]    # FORMAT_PTEX: the shared page pool (demand-loaded faces)
     var width: Int32                                     # level-0 width
     var height: Int32                                    # level-0 height
     var n_levels: Int32                                  # number of mip levels stored in `data` (>=1)
@@ -471,9 +472,9 @@ struct NormalSlopeMap(TrivialRegisterPassable):
     Square, power-of-two maps only (the reference assumes the same).
     `res <= 0` means "this texture has no slope map" -- always test that
     before touching `slopes`, which is dangling in that case."""
-    var slopes: Pointer[Float32, MutUntrackedOrigin]  # 2 floats/texel, row-major
+    var slopes: Ptr[Float32]  # 2 floats/texel, row-major
     var res:    Int32                                      # 0 => absent
 
 @always_inline
 def normal_slope_map_none() -> NormalSlopeMap:
-    return NormalSlopeMap(Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(), Int32(0))
+    return NormalSlopeMap(Ptr[Float32].unsafe_dangling(), Int32(0))

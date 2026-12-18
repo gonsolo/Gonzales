@@ -31,6 +31,7 @@
 # changes concurrently with reads/writes. guide_refine (which does change
 # shape) must only ever run single-threaded, strictly between passes.
 
+from gonzales.core.ptr import Ptr
 from std.atomic import Atomic
 from std.memory import Pointer
 from std.sys.info import size_of
@@ -79,9 +80,9 @@ struct GuideGrid(TrivialRegisterPassable):
     value (matches every other pointer+metadata handle in this codebase);
     see file header for the structural-freeze invariant that makes that
     safe during a render pass."""
-    var snodes:   Pointer[SNode, MutUntrackedOrigin]
+    var snodes:   Ptr[SNode]
     var n_snodes: Int32
-    var dnodes:   Pointer[DNode, MutUntrackedOrigin]
+    var dnodes:   Ptr[DNode]
     var n_dnodes: Int32
     var bounds:   Bounds3f
 
@@ -89,9 +90,9 @@ def null_guide() -> GuideGrid:
     """Sentinel GuideGrid. Guard with guide_is_active(g) to tell an active
     guide from this disabled placeholder."""
     return GuideGrid(
-        snodes=Pointer[SNode, MutUntrackedOrigin].unsafe_dangling(),
+        snodes=Ptr[SNode].unsafe_dangling(),
         n_snodes=Int32(0),
-        dnodes=Pointer[DNode, MutUntrackedOrigin].unsafe_dangling(),
+        dnodes=Ptr[DNode].unsafe_dangling(),
         n_dnodes=Int32(0),
         bounds=Bounds3f(Point3f(Float32(0)), Point3f(Float32(1), Float32(1), Float32(1))),
     )
@@ -107,9 +108,9 @@ def guide_create(bounds: Bounds3f) -> GuideGrid:
     Zero energy/sample_count everywhere -- ready to record into directly."""
     var snodes = unsafe_alloc[SNode](1)
     var dnodes = unsafe_alloc[DNode](1)
-    snodes[unsafe_offset=0] = SNode(split_axis=Int32(-1), split_pos=Float32(0), depth=Int32(0),
+    snodes[] = SNode(split_axis=Int32(-1), split_pos=Float32(0), depth=Int32(0),
                        child0=Int32(-1), child1=Int32(-1), dtree_root=Int32(0), sample_count=Int32(0))
-    dnodes[unsafe_offset=0] = DNode(energy=Float32(0), depth=Int32(0),
+    dnodes[] = DNode(energy=Float32(0), depth=Int32(0),
                        child0=Int32(-1), child1=Int32(-1), child2=Int32(-1), child3=Int32(-1))
     return GuideGrid(snodes=snodes, n_snodes=Int32(1), dnodes=dnodes, n_dnodes=Int32(1), bounds=bounds)
 
@@ -341,7 +342,7 @@ def guide_sample(
 
 # ── Refinement (between training iterations, single-threaded) ──────────────
 
-def _count_dtree_growth(dnodes: Pointer[DNode, MutUntrackedOrigin], node_idx: Int32, root_total: Float32, depth: Int32) -> Int:
+def _count_dtree_growth(dnodes: Ptr[DNode], node_idx: Int32, root_total: Float32, depth: Int32) -> Int:
     var n = dnodes[unsafe_offset=Int(node_idx)]
     if n.child0 >= Int32(0):
         return (_count_dtree_growth(dnodes, n.child0, root_total, depth + Int32(1))
@@ -354,7 +355,7 @@ def _count_dtree_growth(dnodes: Pointer[DNode, MutUntrackedOrigin], node_idx: In
         return 4
     return 0
 
-def _grow_dtree(dnodes: Pointer[DNode, MutUntrackedOrigin], node_idx: Int32, root_total: Float32, depth: Int32, mut next_free: Int32):
+def _grow_dtree(dnodes: Ptr[DNode], node_idx: Int32, root_total: Float32, depth: Int32, mut next_free: Int32):
     """Split leaves whose energy fraction of root_total exceeds
     DIR_SPLIT_FRACTION into 4 fresh children (each seeded with energy/4, an
     inherited estimate -- refined for real once the next iteration's
@@ -405,7 +406,7 @@ def _axis_mid(lo: Point3f, hi: Point3f, axis: Int32) -> Float32:
         return (lo.y + hi.y) * Float32(0.5)
     return (lo.z + hi.z) * Float32(0.5)
 
-def _collect_spatial_splits(snodes: Pointer[SNode, MutUntrackedOrigin], idx: Int32, lo: Point3f, hi: Point3f, mut out: List[_SplitCandidate]):
+def _collect_spatial_splits(snodes: Ptr[SNode], idx: Int32, lo: Point3f, hi: Point3f, mut out: List[_SplitCandidate]):
     var n = snodes[unsafe_offset=Int(idx)]
     if n.child0 >= Int32(0):
         if n.split_axis == Int32(0):
@@ -421,15 +422,15 @@ def _collect_spatial_splits(snodes: Pointer[SNode, MutUntrackedOrigin], idx: Int
     if n.depth < SPATIAL_MAX_DEPTH and n.sample_count > SPATIAL_SPLIT_SAMPLES:
         out.append(_SplitCandidate(leaf_idx=idx, lo=lo, hi=hi))
 
-def _subtree_size(dnodes: Pointer[DNode, MutUntrackedOrigin], idx: Int32) -> Int:
+def _subtree_size(dnodes: Ptr[DNode], idx: Int32) -> Int:
     var n = dnodes[unsafe_offset=Int(idx)]
     if n.child0 < Int32(0):
         return 1
     return 1 + _subtree_size(dnodes, n.child0) + _subtree_size(dnodes, n.child1) + _subtree_size(dnodes, n.child2) + _subtree_size(dnodes, n.child3)
 
 def _copy_dtree_scaled(
-    src: Pointer[DNode, MutUntrackedOrigin], src_idx: Int32,
-    dst: Pointer[DNode, MutUntrackedOrigin], mut next_free: Int32, scale: Float32,
+    src: Ptr[DNode], src_idx: Int32,
+    dst: Ptr[DNode], mut next_free: Int32, scale: Float32,
 ) -> Int32:
     """Deep-copy the quadtree under src_idx into dst (children indices remapped), energies times `scale`. Returns
     the copy's root index."""

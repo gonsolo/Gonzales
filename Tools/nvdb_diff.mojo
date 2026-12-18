@@ -17,6 +17,7 @@ bbox nearly all return background, and a stub that always returns 0 would
 empty space and far-outside-bbox on purpose -- background must be right
 too, and it is the one case a stub gets free.
 """
+from gonzales.core.ptr import Ptr
 from std.sys import argv
 from std.memory.alloc import unsafe_alloc
 from std.ffi import external_call
@@ -26,7 +27,7 @@ from gonzales.scene.appearance.nanovdb import (
 
 
 # NanoVDB's own accessor, what this harness diffs against; nothing else uses it.
-def nvdb_get_value_ref(handle: Pointer[UInt8, MutUntrackedOrigin], i: Int32, j: Int32, k: Int32) -> Float32:
+def nvdb_get_value_ref(handle: Ptr[UInt8], i: Int32, j: Int32, k: Int32) -> Float32:
     """NanoVDB's own C++ accessor. Exists ONLY so `nvdb_sample_index` can be
     diffed against it -- offset/bitmask errors in a tree traversal are
     silent (wrong densities, not crashes). Never call this from rendering
@@ -76,14 +77,14 @@ def main() raises:
     var idx = Int64(0)
     while idx < n_active:
         nvdb_active_coord(h, idx, coord)
-        var expect = nvdb_get_value_ref(h, coord[unsafe_offset=0], coord[unsafe_offset=1], coord[unsafe_offset=2])
-        var got = nvdb_sample_index(blob, coord[unsafe_offset=0], coord[unsafe_offset=1], coord[unsafe_offset=2])
+        var expect = nvdb_get_value_ref(h, coord[], coord[unsafe_offset=1], coord[unsafe_offset=2])
+        var got = nvdb_sample_index(blob, coord[], coord[unsafe_offset=1], coord[unsafe_offset=2])
         checked += 1
         if expect != Float32(0): nonzero_ref += 1
         if expect != got:
             mismatches += 1
             if first_bad_shown < 5:
-                print("    MISMATCH at (", coord[unsafe_offset=0], coord[unsafe_offset=1], coord[unsafe_offset=2], ") ref=", expect, " got=", got)
+                print("    MISMATCH at (", coord[], coord[unsafe_offset=1], coord[unsafe_offset=2], ") ref=", expect, " got=", got)
                 first_bad_shown += 1
         idx += stride
 
@@ -125,7 +126,7 @@ def main() raises:
     while lf_i < n_active:
         nvdb_active_coord(h, lf_i, coord)
         lf_i += lf_stride
-        var lx = coord[unsafe_offset=0]; var ly = coord[unsafe_offset=1]; var lz = coord[unsafe_offset=2]
+        var lx = coord[]; var ly = coord[unsafe_offset=1]; var lz = coord[unsafe_offset=2]
         if (lx & Int32(7)) >= Int32(7) or (ly & Int32(7)) >= Int32(7) or (lz & Int32(7)) >= Int32(7):
             continue
         var lb = nvdb_leaf_base(blob, lx, ly, lz)
@@ -159,7 +160,7 @@ def main() raises:
         var ci = Int64(probe) * (n_active // Int64(400) + Int64(1))
         if ci >= n_active: break
         nvdb_active_coord(h, ci, coord)
-        var bx = coord[unsafe_offset=0]; var by = coord[unsafe_offset=1]; var bz = coord[unsafe_offset=2]
+        var bx = coord[]; var by = coord[unsafe_offset=1]; var bz = coord[unsafe_offset=2]
         var mr = nvdb_majorant_at(blob, bx, by, bz)
         var bound = mr[0]
         var dim = Int32(mr[1])

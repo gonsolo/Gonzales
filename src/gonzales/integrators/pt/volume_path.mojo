@@ -1,4 +1,5 @@
 """The path tracer's volume vertices: free flight, volume NEE and reservoirs."""
+from gonzales.core.ptr import Ptr
 from gonzales.scene.appearance.lights import point_light_at, distant_light_at
 from gonzales.transport.medium import MediumView
 from gonzales.scene.accel.bvh import LightSample, _sample_distant_light_nee, _sample_infinite_light_nee, _sample_point_light_nee, _sample_sphere_light_nee, any_hit_bvh2_core, test_spheres, traverse_bvh2_core, SceneView
@@ -25,7 +26,7 @@ from gonzales.scene.shapes.primitives import PrimKind
 
 
 @always_inline
-def path_medium_after_shading(path_ptr: Pointer[PathState, MutUntrackedOrigin], inter: Intersection, ref sd: SceneView):
+def path_medium_after_shading(path_ptr: Ptr[PathState], inter: Intersection, ref sd: SceneView):
     """The path tracer's medium_after, after the material shaders set the outgoing ray (its origin is the hit)."""
     if inter.hit == 0 or inter.primId.materialIndex < Int64(0):
         return
@@ -48,7 +49,7 @@ def _volume_walk_transmittance(org: Point3f, dir: Vec3f, tmax: Float32, med_idx:
 
 @always_inline
 def _volume_nee_light(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     ls: LightSample,
     scatter_pt_w: Vec3f,
     wo: Vec3f,
@@ -135,7 +136,7 @@ def _volume_nee_light(
 
 @always_inline
 def _volume_area_light_nee(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     ref sd: SceneView,
     i: Int,
     med: Medium,
@@ -148,12 +149,12 @@ def _volume_area_light_nee(
     t_surf: Float32,
     scatter_pt: Point3f,
     mut pcg: PCG32,
-    vol_read: Pointer[VolReservoir, MutUntrackedOrigin],
-    vol_write: Pointer[VolReservoir, MutUntrackedOrigin],
+    vol_read: Ptr[VolReservoir],
+    vol_write: Ptr[VolReservoir],
     pixel_idx: Int,
-    vol_used: Pointer[Int8, MutUntrackedOrigin],
-    vol_gbuf_depth: Pointer[Float32, MutUntrackedOrigin],
-    vol_gbuf_world_pos: Pointer[Float32, MutUntrackedOrigin],
+    vol_used: Ptr[Int8],
+    vol_gbuf_depth: Ptr[Float32],
+    vol_gbuf_world_pos: Ptr[Float32],
     vol_frame_w: Int32,
     vol_frame_h: Int32,
 ):
@@ -428,7 +429,7 @@ def _volume_area_light_nee(
                         PrimId(Int64(-1), Int64(-1), Int64(0), Int32(-1), PrimKind.triangle, Int8(0), Int8(0), Int8(0)),
                         Float32(0), Float32(0), Float32(0), Int8(0), Int8(0), Int8(0), Int8(0)))
                     var exit_ptr = _exit_inter.unsafe_ptr()   # tracked: keeps _exit_inter alive while read
-                    exit_ptr[unsafe_offset=0].hit = Int8(0)
+                    exit_ptr[].hit = Int8(0)
                     traverse_bvh2_core(sd.bvh2Nodes, sd.primIds, sd.meshes, sd.curves, shad_ray,
                                        shad_tmax, exit_ptr, sd.blasNodesArr, sd.blasPrimIdsArr, sd.instances, motion=sd.motion.at(path_ptr[].time))
                     test_spheres(sd.spheres, n_spheres, shad_ray, exit_ptr, motion=sd.motion.at(path_ptr[].time))
@@ -436,8 +437,8 @@ def _volume_area_light_nee(
                     # an already-recorded closer hit), so a sphere past
                     # the light would otherwise set t_med > dist and
                     # over-attenuate instead of under-.
-                    if exit_ptr[unsafe_offset=0].hit != Int8(0) and exit_ptr[unsafe_offset=0].tHit <= shad_tmax:
-                        var exit_mat = sd.materials[unsafe_offset=Int(exit_ptr[unsafe_offset=0].primId.materialIndex)]
+                    if exit_ptr[].hit != Int8(0) and exit_ptr[].tHit <= shad_tmax:
+                        var exit_mat = sd.materials[unsafe_offset=Int(exit_ptr[].primId.materialIndex)]
                         crosses_interface = exit_mat.type == MatKind.interface
                     # Density fields ratio-track every lane up to t_med: a grid's box can reach past the medium's
                     # shape, where it is vacuum. Homogeneous media take Beer-Lambert per lane below.
@@ -532,8 +533,8 @@ def _volume_area_light_nee(
 
 
 def _sample_medium_core(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    intersections: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    intersections: Ptr[Intersection],
     i: Int,
     ref sd: SceneView,
     # Phase 7.3 (docs/A2_restir_migration_plan.md, project_restir_migration
@@ -544,23 +545,23 @@ def _sample_medium_core(
     # only means anything when this call came from gpu_render_sample (one
     # path per pixel); the wavefront batch path always leaves it at -1,
     # which the code below treats identically to "no reuse".
-    vol_read: Pointer[VolReservoir, MutUntrackedOrigin] = Pointer[VolReservoir, MutUntrackedOrigin].unsafe_dangling(),
-    vol_write: Pointer[VolReservoir, MutUntrackedOrigin] = Pointer[VolReservoir, MutUntrackedOrigin].unsafe_dangling(),
+    vol_read: Ptr[VolReservoir] = Ptr[VolReservoir].unsafe_dangling(),
+    vol_write: Ptr[VolReservoir] = Ptr[VolReservoir].unsafe_dangling(),
     pixel_idx: Int = -1,
     # One Int8 per PATH SLOT (indexed by `i`, this call's own index -- NOT
     # by pixel_idx), reset to 0 once at the start of this dispatch/frame by
     # the caller: guards against a single path scattering more than once
     # inside a dense medium within one frame (common -- see the long
     # comment at this buffer's read site for the real bug this fixes).
-    vol_used: Pointer[Int8, MutUntrackedOrigin] = Pointer[Int8, MutUntrackedOrigin].unsafe_dangling(),
+    vol_used: Ptr[Int8] = Ptr[Int8].unsafe_dangling(),
     # Phase 7.3 spatial reuse (2026-09-08): SAME G-buffers DI's own spatial
     # reuse already reads (handle[].atrous_depth_buf/gbuf_worldpos_buf on
     # GPU, depth_int/world_pos_int on CPU) -- harmless to pass unconditionally
     # (mirrors DI's own convention), vol_temporal_spatial_combine's own
     # `_is_real_ptr`/frame_w>0/frame_h>0 checks gate the spatial pass off
     # when they're not real or the caller (batch wavefront) has no G-buffer.
-    vol_gbuf_depth: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-    vol_gbuf_world_pos: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+    vol_gbuf_depth: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
+    vol_gbuf_world_pos: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
     vol_frame_w: Int32 = Int32(0),
     vol_frame_h: Int32 = Int32(0),
 ):

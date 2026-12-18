@@ -3,6 +3,7 @@
 # the same scope test_restir_gi.mojo covers for GI, and possible for the same
 # reason (restir_vol.mojo deliberately holds no dependency on its caller).
 
+from gonzales.core.ptr import Ptr, untracked
 from std.math import abs
 from std.testing import assert_true, assert_false, TestSuite
 from gonzales.core.geometry import RGB, Vec3f
@@ -264,10 +265,10 @@ def test_vol_combine_does_not_clamp_a_legitimately_large_weight() raises:
 def _io_temporal_only(mut prev_buf: List[VolReservoir], mut write_buf: List[VolReservoir]) -> VolReservoirIO:
     # frame_w/frame_h = 0 disables the spatial pass, isolating temporal behaviour.
     return VolReservoirIO(
-        read=prev_buf.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-        write=write_buf.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-        gbuf_depth=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_world_pos=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+        read=untracked(prev_buf.unsafe_ptr()),
+        write=untracked(write_buf.unsafe_ptr()),
+        gbuf_depth=Ptr[Float32].unsafe_dangling(),
+        gbuf_world_pos=Ptr[Float32].unsafe_dangling(),
         frame_w=Int32(0), frame_h=Int32(0),
     )
 

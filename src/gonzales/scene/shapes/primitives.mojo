@@ -5,6 +5,7 @@ intersect_triangle/_alpha_hash/alpha_killed were four separate ranges in
 geometry.mojo; every external dependency is the core
 (Point3f/Vec3f/RGB/_is_real_ptr/cross/dot), confirmed by a symbol-reference
 scan of each block with comments and docstrings stripped before moving it."""
+from gonzales.core.ptr import Ptr
 from std.math import floor, sqrt, abs, fma
 from std.memory import bitcast
 from gonzales.core.geometry import Point3f, Vec3f, RGB, _is_real_ptr, cross, dot
@@ -114,13 +115,13 @@ def affine_inverse(m: SIMD[DType.float32, 16]) -> SIMD[DType.float32, 16]:
 
 
 struct TriangleMesh(TrivialRegisterPassable):
-    var points: Pointer[Float32, MutUntrackedOrigin]
-    var faceIndices: Pointer[Int32, MutUntrackedOrigin]
-    var vertexIndices: Pointer[Int32, MutUntrackedOrigin]
-    var uvs: Pointer[Float32, MutUntrackedOrigin]   # nullable; stride 2 floats per vertex
+    var points: Ptr[Float32]
+    var faceIndices: Ptr[Int32]
+    var vertexIndices: Ptr[Int32]
+    var uvs: Ptr[Float32]   # nullable; stride 2 floats per vertex
     # Shading normals, nullable: one 32-bit word a vertex, an octahedral encoding (encode_normal; read with
     # mesh_normal). The pointer is typed Float32 only so that a mesh without normals constructs as before.
-    var normals: Pointer[Float32, MutUntrackedOrigin]
+    var normals: Ptr[Float32]
     # pbrt `Shape "texture alpha"` / `"float alpha"` cut-out. `alpha` is an
     # alpha_w x alpha_h byte mask (linear alpha * 255, level 0 only -- pbrt
     # evaluates alpha at intersection time with zero filter width), shared
@@ -128,14 +129,14 @@ struct TriangleMesh(TrivialRegisterPassable):
     # when the shape has no alpha texture, and then alpha_const (1 = opaque)
     # is the whole story. Read ONLY by alpha_killed below. vulkanrt.h mirrors
     # this layout field for field.
-    var alpha: Pointer[UInt8, MutUntrackedOrigin]
+    var alpha: Ptr[UInt8]
     var alpha_w: Int32
     var alpha_h: Int32
     var alpha_const: Float32
     var emit_two_sided: Int32   # area-light mesh emits from both faces (pbrt twosided)
     # Material per triangle, for a merged object template (PrimId.type 7, see bvh._traverse_blas_triangles);
     # dangling for every other mesh, whose material is in its PrimIds.
-    var materials: Pointer[Int32, MutUntrackedOrigin]
+    var materials: Ptr[Int32]
     # 1 = a soup of quads whose texture coordinates are each face's own unit square: vertex v is corner v mod 4
     # of (0,0) (1,0) (1,1) (0,1). They are then not stored at all (`uvs` is dangling); read them with mesh_uv.
     var uv_corners: Int32
@@ -144,20 +145,20 @@ struct TriangleMesh(TrivialRegisterPassable):
     # one entry a quad. Read through mesh_vi, mesh_face and mesh_material.
     var quads: Int32
     # Shape-level displacement (scene/shapes/displacement.mojo): its triangles are PrimId.type 9; dangling if none.
-    var disp: Pointer[DisplacedMesh, MutUntrackedOrigin]
+    var disp: Ptr[DisplacedMesh]
     # One Bezier patch a triangle (PrimId.type 10): triangle k stands in for patch k, its barycentrics are the patch's (u, v).
-    var patches: Pointer[BezierPatch, MutUntrackedOrigin]
+    var patches: Ptr[BezierPatch]
     # A Ptex-displaced Catmull-Clark surface (GONZALES_SUBDIV_DISP): the mesh is its cage, two triangles a Ptex face; dangling if none.
-    var subdiv: Pointer[SubdivSurface, MutUntrackedOrigin]
+    var subdiv: Ptr[SubdivSurface]
 
     def __init__(
         out self,
-        points: Pointer[Float32, MutUntrackedOrigin],
-        faceIndices: Pointer[Int32, MutUntrackedOrigin],
-        vertexIndices: Pointer[Int32, MutUntrackedOrigin],
-        uvs: Pointer[Float32, MutUntrackedOrigin],
-        normals: Pointer[Float32, MutUntrackedOrigin],
-        alpha: Pointer[UInt8, MutUntrackedOrigin] = Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(),
+        points: Ptr[Float32],
+        faceIndices: Ptr[Int32],
+        vertexIndices: Ptr[Int32],
+        uvs: Ptr[Float32],
+        normals: Ptr[Float32],
+        alpha: Ptr[UInt8] = Ptr[UInt8].unsafe_dangling(),
         alpha_w: Int32 = 0,
         alpha_h: Int32 = 0,
         alpha_const: Float32 = 1.0,
@@ -171,13 +172,13 @@ struct TriangleMesh(TrivialRegisterPassable):
         self.alpha_w = alpha_w
         self.alpha_h = alpha_h
         self.alpha_const = alpha_const
-        self.materials = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
+        self.materials = Ptr[Int32].unsafe_dangling()
         self.uv_corners = Int32(0)
         self.quads = Int32(0)
         self.emit_two_sided = 0
-        self.disp = Pointer[DisplacedMesh, MutUntrackedOrigin].unsafe_dangling()
-        self.patches = Pointer[BezierPatch, MutUntrackedOrigin].unsafe_dangling()
-        self.subdiv = Pointer[SubdivSurface, MutUntrackedOrigin].unsafe_dangling()
+        self.disp = Ptr[DisplacedMesh].unsafe_dangling()
+        self.patches = Ptr[BezierPatch].unsafe_dangling()
+        self.subdiv = Ptr[SubdivSurface].unsafe_dangling()
 
 @always_inline
 def surface_prim(p: PrimId) -> PrimId:
@@ -336,14 +337,14 @@ def mesh_points_floats(n_verts: Int, quads: Int32) -> Int:
 
 
 @no_inline
-def _quantised_pos(points: Pointer[Float32, MutUntrackedOrigin], v: Int) -> Vec3f:
+def _quantised_pos(points: Ptr[Float32], v: Int) -> Vec3f:
     """A vertex of a quads == 2 buffer: blocks of 256 vertices, each a corner and a step (six floats) and 256
     triples of 16-bit steps from that corner; the parser quantises and refits the BVH to it."""
     var blk = v >> 8
     var h = points.unsafe_offset(blk * 390)
     var q = points.unsafe_bitcast[UInt16]()
     var o = blk * 780 + 12 + (v & 255) * 3
-    return Vec3f(fma(Float32(q[unsafe_offset=o]), h[unsafe_offset=3], h[unsafe_offset=0]),
+    return Vec3f(fma(Float32(q[unsafe_offset=o]), h[unsafe_offset=3], h[]),
                  fma(Float32(q[unsafe_offset=o + 1]), h[unsafe_offset=4], h[unsafe_offset=1]),
                  fma(Float32(q[unsafe_offset=o + 2]), h[unsafe_offset=5], h[unsafe_offset=2]))
 

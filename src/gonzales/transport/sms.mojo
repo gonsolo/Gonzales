@@ -32,6 +32,7 @@
 # _mnee_walk2's own formulas at n=2 (see test_sms.mojo's regression tests
 # against _mnee_walk/_mnee_walk2 output).
 
+from gonzales.core.ptr import Ptr
 from std.collections import Array
 from std.math import sqrt, abs, max, min, cos, sin, acos
 from gonzales.scene.shapes.motion import MotionTable
@@ -551,14 +552,14 @@ def _sms_reproject_onto_sphere_anchored(
     center: Vec3f,
     radius: Float32,
     anchor_on_surface: Bool,
-    bvh2Nodes: Pointer[BVH2Node, MutUntrackedOrigin] = Pointer[BVH2Node, MutUntrackedOrigin].unsafe_dangling(),
-    primIds: Pointer[PrimId, MutUntrackedOrigin] = Pointer[PrimId, MutUntrackedOrigin].unsafe_dangling(),
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin] = Pointer[TriangleMesh, MutUntrackedOrigin].unsafe_dangling(),
-    curves: Pointer[Curve, MutUntrackedOrigin] = Pointer[Curve, MutUntrackedOrigin].unsafe_dangling(),
-    blasNodesArr: Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    blasPrimIdsArr: Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    instances: Pointer[Instance, MutUntrackedOrigin] = Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(),
-    spheres: Pointer[Sphere, MutUntrackedOrigin] = Pointer[Sphere, MutUntrackedOrigin].unsafe_dangling(),
+    bvh2Nodes: Ptr[BVH2Node] = Ptr[BVH2Node].unsafe_dangling(),
+    primIds: Ptr[PrimId] = Ptr[PrimId].unsafe_dangling(),
+    meshes: Ptr[TriangleMesh] = Ptr[TriangleMesh].unsafe_dangling(),
+    curves: Ptr[Curve] = Ptr[Curve].unsafe_dangling(),
+    blasNodesArr: Ptr[Ptr[BVH2Node]] = Ptr[Ptr[BVH2Node]].unsafe_dangling(),
+    blasPrimIdsArr: Ptr[Ptr[PrimId]] = Ptr[Ptr[PrimId]].unsafe_dangling(),
+    instances: Ptr[Instance] = Ptr[Instance].unsafe_dangling(),
+    spheres: Ptr[Sphere] = Ptr[Sphere].unsafe_dangling(),
     n_spheres: Int = 0,
     *, motion: MotionTable,
 ) -> Tuple[Vec3f, Vec3f, Vec3f, Vec3f, Bool]:
@@ -641,7 +642,7 @@ comptime MeshFrame = Tuple[Vec3f, Vec3f, Vec3f, Vec3f, Vec3f, Vec3f, Bool, Int32
 
 @always_inline
 def sms_mesh_frame(
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin], mi: Int, tri_base: Int, bu: Float32, bv: Float32,
+    meshes: Ptr[TriangleMesh], mi: Int, tri_base: Int, bu: Float32, bv: Float32,
 ) -> MeshFrame:
     """(point, interpolated normal N, orthonormal triangle tangents, dN/ds along each, ok, triangle) at (bu, bv)."""
     var m = meshes[unsafe_offset=mi]
@@ -686,7 +687,7 @@ def tri_barycentrics(p0: Vec3f, e1: Vec3f, e2: Vec3f, pos: Vec3f) -> Tuple[Float
     return (bu, bv, bu >= eps and bv >= eps and Float32(1.0) - bu - bv >= eps)
 
 @always_inline
-def sms_mesh_frame_in_tri(meshes: Pointer[TriangleMesh, MutUntrackedOrigin], mi: Int, tri_base: Int, pos: Vec3f) -> MeshFrame:
+def sms_mesh_frame_in_tri(meshes: Ptr[TriangleMesh], mi: Int, tri_base: Int, pos: Vec3f) -> MeshFrame:
     """The frame at `pos` if it lies on triangle `tri_base`: a step along that triangle's tangents needs no ray."""
     var m = meshes[unsafe_offset=mi]
     var p0 = mesh_pos(m, Int(mesh_vi(m, tri_base)))
@@ -703,7 +704,7 @@ def _sms_apply_mesh_frame(mut vtx: SMSVertex, f: MeshFrame):
 
 @always_inline
 def sms_vertex_mesh(
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin], mi: Int, tri_base: Int, bu: Float32, bv: Float32,
+    meshes: Ptr[TriangleMesh], mi: Int, tri_base: Int, bu: Float32, bv: Float32,
     eta: Float32, eta_raw: Float32,
 ) -> Tuple[SMSVertex, Bool]:
     var z = Vec3f(Float32(0.0))
@@ -714,13 +715,13 @@ def sms_vertex_mesh(
 
 def sms_mesh_hit_from(
     anchor: Vec3f, dir: Vec3f, mesh_idx: Int32, skip_own_surface: Bool,
-    bvh2Nodes: Pointer[BVH2Node, MutUntrackedOrigin],
-    primIds: Pointer[PrimId, MutUntrackedOrigin],
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    curves: Pointer[Curve, MutUntrackedOrigin],
-    blasNodesArr: Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin],
-    blasPrimIdsArr: Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin],
-    instances: Pointer[Instance, MutUntrackedOrigin],
+    bvh2Nodes: Ptr[BVH2Node],
+    primIds: Ptr[PrimId],
+    meshes: Ptr[TriangleMesh],
+    curves: Ptr[Curve],
+    blasNodesArr: Ptr[Ptr[BVH2Node]],
+    blasPrimIdsArr: Ptr[Ptr[PrimId]],
+    instances: Ptr[Instance],
     *, motion: MotionTable,
 ) -> MeshFrame:
     """The frame where a ray from `anchor` first meets the scene, if that is mesh `mesh_idx` (anything else in the
@@ -1072,14 +1073,14 @@ def sms_walk(
     x0: Vec3f, xL: Vec3f,
     verts_init: Array[SMSVertex, MAX_SMS_VERTICES], n: Int,
     ldp_du: Vec3f, ldp_dv: Vec3f,
-    bvh2Nodes: Pointer[BVH2Node, MutUntrackedOrigin] = Pointer[BVH2Node, MutUntrackedOrigin].unsafe_dangling(),
-    primIds: Pointer[PrimId, MutUntrackedOrigin] = Pointer[PrimId, MutUntrackedOrigin].unsafe_dangling(),
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin] = Pointer[TriangleMesh, MutUntrackedOrigin].unsafe_dangling(),
-    curves: Pointer[Curve, MutUntrackedOrigin] = Pointer[Curve, MutUntrackedOrigin].unsafe_dangling(),
-    blasNodesArr: Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    blasPrimIdsArr: Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    instances: Pointer[Instance, MutUntrackedOrigin] = Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(),
-    spheres: Pointer[Sphere, MutUntrackedOrigin] = Pointer[Sphere, MutUntrackedOrigin].unsafe_dangling(),
+    bvh2Nodes: Ptr[BVH2Node] = Ptr[BVH2Node].unsafe_dangling(),
+    primIds: Ptr[PrimId] = Ptr[PrimId].unsafe_dangling(),
+    meshes: Ptr[TriangleMesh] = Ptr[TriangleMesh].unsafe_dangling(),
+    curves: Ptr[Curve] = Ptr[Curve].unsafe_dangling(),
+    blasNodesArr: Ptr[Ptr[BVH2Node]] = Ptr[Ptr[BVH2Node]].unsafe_dangling(),
+    blasPrimIdsArr: Ptr[Ptr[PrimId]] = Ptr[Ptr[PrimId]].unsafe_dangling(),
+    instances: Ptr[Instance] = Ptr[Instance].unsafe_dangling(),
+    spheres: Ptr[Sphere] = Ptr[Sphere].unsafe_dangling(),
     n_spheres: Int = 0,
     *, motion: MotionTable,
 ) -> Tuple[Bool, Array[Vec3f, MAX_SMS_VERTICES], Float32, Float32]:
@@ -1381,13 +1382,13 @@ def sms_refresh_solved_frames(mut verts: Array[SMSVertex, MAX_SMS_VERTICES], n: 
 
 def sms_refresh_mesh_frames(
     x0: Vec3f, mut verts: Array[SMSVertex, MAX_SMS_VERTICES], n: Int,
-    bvh2Nodes: Pointer[BVH2Node, MutUntrackedOrigin],
-    primIds: Pointer[PrimId, MutUntrackedOrigin],
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    curves: Pointer[Curve, MutUntrackedOrigin],
-    blasNodesArr: Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin],
-    blasPrimIdsArr: Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin],
-    instances: Pointer[Instance, MutUntrackedOrigin],
+    bvh2Nodes: Ptr[BVH2Node],
+    primIds: Ptr[PrimId],
+    meshes: Ptr[TriangleMesh],
+    curves: Ptr[Curve],
+    blasNodesArr: Ptr[Ptr[BVH2Node]],
+    blasPrimIdsArr: Ptr[Ptr[PrimId]],
+    instances: Ptr[Instance],
     *, motion: MotionTable,
 ) -> Bool:
     """sms_refresh_solved_frames for mesh vertices: the frame at each solved point, found again by its anchor ray."""
@@ -1487,14 +1488,14 @@ def sms_solve_bernoulli(
     verts_seed: Array[SMSVertex, MAX_SMS_VERTICES], n: Int,
     ldp_du: Vec3f, ldp_dv: Vec3f,
     jitter_scale: Float32, mut pcg: PCG32,
-    bvh2Nodes: Pointer[BVH2Node, MutUntrackedOrigin] = Pointer[BVH2Node, MutUntrackedOrigin].unsafe_dangling(),
-    primIds: Pointer[PrimId, MutUntrackedOrigin] = Pointer[PrimId, MutUntrackedOrigin].unsafe_dangling(),
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin] = Pointer[TriangleMesh, MutUntrackedOrigin].unsafe_dangling(),
-    curves: Pointer[Curve, MutUntrackedOrigin] = Pointer[Curve, MutUntrackedOrigin].unsafe_dangling(),
-    blasNodesArr: Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    blasPrimIdsArr: Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    instances: Pointer[Instance, MutUntrackedOrigin] = Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(),
-    spheres: Pointer[Sphere, MutUntrackedOrigin] = Pointer[Sphere, MutUntrackedOrigin].unsafe_dangling(),
+    bvh2Nodes: Ptr[BVH2Node] = Ptr[BVH2Node].unsafe_dangling(),
+    primIds: Ptr[PrimId] = Ptr[PrimId].unsafe_dangling(),
+    meshes: Ptr[TriangleMesh] = Ptr[TriangleMesh].unsafe_dangling(),
+    curves: Ptr[Curve] = Ptr[Curve].unsafe_dangling(),
+    blasNodesArr: Ptr[Ptr[BVH2Node]] = Ptr[Ptr[BVH2Node]].unsafe_dangling(),
+    blasPrimIdsArr: Ptr[Ptr[PrimId]] = Ptr[Ptr[PrimId]].unsafe_dangling(),
+    instances: Ptr[Instance] = Ptr[Instance].unsafe_dangling(),
+    spheres: Ptr[Sphere] = Ptr[Sphere].unsafe_dangling(),
     n_spheres: Int = 0,
     *, motion: MotionTable,
 ) -> Tuple[Bool, Array[Vec3f, MAX_SMS_VERTICES], Float32, Float32, Float32]:

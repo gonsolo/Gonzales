@@ -1,4 +1,5 @@
 """The path tracer's next-event estimation: lights, MNEE and SMS."""
+from gonzales.core.ptr import Ptr
 from std.atomic import Atomic
 from std.collections import Array
 from std.math import sqrt
@@ -76,7 +77,7 @@ def _nee_sample_simple_light(
 
 @always_inline
 def _nee_loop_simple[enqueue_shadow: Bool, defer_only: Bool = False](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     ctx: ShadeContext,
     normal: Vec3f,
     hit_point: Vec3f,
@@ -112,7 +113,7 @@ def _nee_loop_simple[enqueue_shadow: Bool, defer_only: Bool = False](
 
 
 def _lobe_nee[enqueue_shadow: Bool, defer_only: Bool = False](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     ctx: ShadeContext,
     bsdf: BSDF,
     hit_point: Vec3f,
@@ -126,7 +127,7 @@ def _lobe_nee[enqueue_shadow: Bool, defer_only: Bool = False](
 
 @always_inline
 def _lobe_nee_with[L: NeeLobe, enqueue_shadow: Bool, defer_only: Bool = False](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     ctx: ShadeContext,
     bsdf: L,
     hit_point: Vec3f,
@@ -151,7 +152,7 @@ def _lobe_nee_with[L: NeeLobe, enqueue_shadow: Bool, defer_only: Bool = False](
 
 @always_inline
 def _lobe_nee_one[L: NeeLobe, enqueue_shadow: Bool, defer_only: Bool = False](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     ctx: ShadeContext,
     bsdf: L,
     tab: LobeTables,
@@ -183,7 +184,7 @@ def _lobe_nee_one[L: NeeLobe, enqueue_shadow: Bool, defer_only: Bool = False](
 
 @always_inline
 def _nee_infinite_light[enqueue_shadow: Bool, defer_only: Bool = False](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     ctx: ShadeContext,
     ilight: InfiniteLight,
     normal: Vec3f,
@@ -298,7 +299,7 @@ def _sample_light_point_and_normal(
 
 
 @always_inline
-def _nee_light_pick(path_ptr: Pointer[PathState, MutUntrackedOrigin], ctx: ShadeContext, p: Vec3f, n: Vec3f,
+def _nee_light_pick(path_ptr: Ptr[PathState], ctx: ShadeContext, p: Vec3f, n: Vec3f,
                     u: Float32) -> LightPick:
     """light_pick, remembered on the path: an emitter hit repeats it for its MIS weight."""
     path_ptr[].pick_p = p
@@ -308,7 +309,7 @@ def _nee_light_pick(path_ptr: Pointer[PathState, MutUntrackedOrigin], ctx: Shade
 
 
 @always_inline
-def _power_pick(path_ptr: Pointer[PathState, MutUntrackedOrigin], ctx: ShadeContext, u: Float32) -> LightPick:
+def _power_pick(path_ptr: Ptr[PathState], ctx: ShadeContext, u: Float32) -> LightPick:
     """The power pick, for strategies that keep it; the emitter hit then weighs with its pdf."""
     path_ptr[].pick_tree = Int8(0)
     var (l, pdf) = light_sampler_sample(ctx.lights.light_sampler, u)
@@ -317,7 +318,7 @@ def _power_pick(path_ptr: Pointer[PathState, MutUntrackedOrigin], ctx: ShadeCont
 
 @always_inline
 def _sample_area_light_nee(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     ctx: ShadeContext,
     hit_point: Vec3f,
     mut pcg: PCG32,
@@ -341,7 +342,7 @@ def _sample_area_light_nee(
     return _sample_area_light_nee_u(path_ptr, ctx, hit_point, u_light, r, pcg)
 
 
-def _sample_area_light_nee_u(path_ptr: Pointer[PathState, MutUntrackedOrigin], ctx: ShadeContext, hit_point: Vec3f,
+def _sample_area_light_nee_u(path_ptr: Ptr[PathState], ctx: ShadeContext, hit_point: Vec3f,
                              u_light: Float32, r: Point2f, mut pcg: PCG32) -> LightSample:
     """_sample_area_light_nee with the light pick and the point on it given (Sobol dimensions)."""
     var invalid = LightSample(Vec3f(Float32(0.0), Float32(0.0), Float32(0.0)),
@@ -404,7 +405,7 @@ def _mnee_mis_weight(
 
 @no_inline
 def _mnee_bsdf_weight(
-    ctx: ShadeContext, path_ptr: Pointer[PathState, MutUntrackedOrigin], inter: Intersection, light_hit: Vec3f,
+    ctx: ShadeContext, path_ptr: Ptr[PathState], inter: Intersection, light_hit: Vec3f,
 ) -> Float32:
     """The weight of this BSDF path to the emitter against MNEE, which may sample the very same path.
 
@@ -439,7 +440,7 @@ def _mnee_live(ctx: ShadeContext) -> Bool:
 
 @always_inline
 def _mnee_area_light_contribute(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     ctx: ShadeContext,
     normal: Vec3f,
     hit_point: Vec3f,
@@ -520,7 +521,7 @@ def _mnee_area_light_contribute(
 
 
 def _mnee_at_walk_exit(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin], ctx: ShadeContext, n: Vec3f, hit_point: Vec3f, eta: Float32,
+    path_ptr: Ptr[PathState], ctx: ShadeContext, n: Vec3f, hit_point: Vec3f, eta: Float32,
     mut pcg: PCG32,
 ):
     """MNEE from a walk's exit, for skin seen through glass: _nee_area_lights' draw, without its plain shadow ray."""
@@ -545,7 +546,7 @@ def _mnee_at_walk_exit(
 
 
 def _glossy_sms_nee(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin], ctx: ShadeContext, bsdf: BSDF, hit_point: Vec3f, mut pcg: PCG32,
+    path_ptr: Ptr[PathState], ctx: ShadeContext, bsdf: BSDF, hit_point: Vec3f, mut pcg: PCG32,
 ):
     """Glossy SMS at a glossy vertex: one light point, the specular chain a lobe seed solves to it, the reciprocal root
     estimate, and MIS against reaching the light through the same chain by sampling the lobe."""
@@ -592,7 +593,7 @@ def _glossy_sms_nee(
 
 @no_inline
 def _glossy_sms_bsdf_weight(
-    ctx: ShadeContext, path_ptr: Pointer[PathState, MutUntrackedOrigin], inter: Intersection, light_hit: Vec3f,
+    ctx: ShadeContext, path_ptr: Ptr[PathState], inter: Intersection, light_hit: Vec3f,
 ) -> Float32:
     """This BSDF path's share against glossy SMS from the glossy vertex it left (PathState.gl_pdf): the rest of MIS
     when re-tracing its first direction by the chain rule lands on this light point, everything otherwise."""
@@ -706,7 +707,7 @@ comptime SMS_TEMPORAL_M_CAP: Float32 = Float32(64.0)
 
 
 def sms_resolve(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin], ctx: ShadeContext,
+    path_ptr: Ptr[PathState], ctx: ShadeContext,
     hit_point: Vec3f, normal: Vec3f, alb: RGB,
     mut res: SMSReservoir,
 ):
@@ -764,7 +765,7 @@ def sms_resolve(
 
 
 def sms_temporal_step(
-    path_ptr: Pointer[PathState, MutUntrackedOrigin], ctx: ShadeContext,
+    path_ptr: Ptr[PathState], ctx: ShadeContext,
     hit_point: Vec3f, normal: Vec3f, alb: RGB,
     shadow_dir: Vec3f, dist: Float32, light_point: Vec3f,
     ldp_du_v: Vec3f, ldp_dv_v: Vec3f,
@@ -825,7 +826,7 @@ def sms_temporal_step(
 
 
 def _nee_area_lights[enqueue_shadow: Bool, mnee: Bool = True, defer_only: Bool = False](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     ctx: ShadeContext,
     normal: Vec3f,
     hit_point: Vec3f,

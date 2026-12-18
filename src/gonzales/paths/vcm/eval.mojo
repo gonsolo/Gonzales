@@ -1,6 +1,7 @@
 # BDPT/VCM per-vertex lobe evaluation, MIS scoping and the light-slot policy.
 # Part of the BDPT/VCM machinery that used to be one file (bdpt_*.mojo).
 
+from gonzales.core.ptr import Ptr
 from std.math import max, abs, sqrt, cos, sin
 from std.atomic import Atomic
 from gonzales.scene.shapes.motion import MotionTable
@@ -62,7 +63,7 @@ def _vcm_free_flight(ref sd: SceneView, v: BDPTVertex, tr: SpectralSample) -> Fl
 @always_inline
 def _vcm_nee_one(
     ref sd: SceneView, v: BDPTVertex, ctx: BSDF, ls: LightSample, var pol: MisPolicy, tab: LobeTables, pos: Point3f, gn_geo: Vec3f,
-    beta: SpectralSample, cur_med_idx: Int32, scratch: Pointer[Intersection, MutUntrackedOrigin],
+    beta: SpectralSample, cur_med_idx: Int32, scratch: Ptr[Intersection],
     wavelengths: SampledWavelengths, spawn_eps: Float32, two_sided: Bool, long_path: Bool,
 ) -> SpectralSample:
     """One light sample's contribution. In a medium the weight needs the edge's transmittance, so it is traced first."""
@@ -104,7 +105,7 @@ def _vcm_simple_light_policy(
 def _vcm_nee_surface(
     ref sd: SceneView, v: BDPTVertex, ctx: BSDF, pos: Point3f, gn_geo: Vec3f,
     beta: SpectralSample, eta_x: Float32, dvcm: Float32, dvc: Float32,
-    cur_med_idx: Int32, scratch: Pointer[Intersection, MutUntrackedOrigin],
+    cur_med_idx: Int32, scratch: Ptr[Intersection],
     wavelengths: SampledWavelengths, mut pcg: PCG32,
     spawn_eps: Float32, two_sided: Bool, long_path: Bool = False,
 ) -> SpectralSample:
@@ -145,11 +146,11 @@ def _lobe_eval[want_pdfs: Bool = True](
     v:   BDPTVertex,
     dir_to_other:  Vec3f,
     ref sd:  SceneView,
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32], spectral_res: Int,
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
     wavelengths: SampledWavelengths,
     adjoint: Bool = False,
 ) -> LobeEval:
@@ -173,11 +174,11 @@ def _eval_vertex_spectral(
     v:   BDPTVertex,
     dir_to_other:  Vec3f,
     ref sd:  SceneView,
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32], spectral_res: Int,
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
     wavelengths: SampledWavelengths,
     adjoint: Bool = False,
 ) -> SpectralSample:
@@ -296,7 +297,7 @@ def _vcm_mnee(
     if dist < Float32(1e-4):
         return z
     var shadow_dir = to_light * (Float32(1) / dist)
-    var ctx = _shade_context(sd, Pointer[UInt32, MutUntrackedOrigin].unsafe_dangling())
+    var ctx = _shade_context(sd, Ptr[UInt32].unsafe_dangling())
     var (glass, probe) = _mnee_first_probe(ctx, hit_v, shadow_dir, dist, motion=motion)
     if not glass:
         return z
@@ -336,7 +337,7 @@ def _vcm_mnee_hit_term(
     vertices: p_A / (p_bsdf (1 - F) g) when MNEE's solve reproduces the path, else 0."""
     if (sd.hasGlass & Int32(1)) == Int32(0) or n_glass <= 0 or pdf_x0 <= Float32(0):
         return Float32(0)
-    var ctx = _shade_context(sd, Pointer[UInt32, MutUntrackedOrigin].unsafe_dangling())
+    var ctx = _shade_context(sd, Ptr[UInt32].unsafe_dangling())
     var rp = _mnee_reproduce(ctx, x0, n_glass, last_glass, light_hit, l_du, l_dv, pcg, motion=motion)
     if not rp[0] or rp[3] <= Float32(0):
         return Float32(0)
@@ -355,7 +356,7 @@ def _vcm_mnee_light_dvcm(
     J_light = (n_x0 / n_y)^2 cos_x0 g / cos_y by etendue, and p_emit's cos_y / pi cancels its cos_y."""
     if (sd.hasGlass & Int32(1)) == Int32(0) or n_glass <= 0 or side <= Float32(0):
         return Float32(0)
-    var ctx = _shade_context(sd, Pointer[UInt32, MutUntrackedOrigin].unsafe_dangling())
+    var ctx = _shade_context(sd, Ptr[UInt32].unsafe_dangling())
     var a = Vec3f(Float32(1), Float32(0), Float32(0)) if abs(ny[0]) < Float32(0.9) else Vec3f(Float32(0), Float32(1), Float32(0))
     var tu = cross(ny, a)
     var rp = _mnee_reproduce(ctx, x0, n_glass, first_glass, y, tu, cross(ny, tu), pcg, motion=motion)
@@ -398,7 +399,7 @@ def _vcm_gsms(
         return z
     var p_a = p_pick / area
     var (ldu, ldv) = mnee_orthonormal_basis(l_du, l_dv)
-    var ctx = _shade_context(sd, Pointer[UInt32, MutUntrackedOrigin].unsafe_dangling())
+    var ctx = _shade_context(sd, Ptr[UInt32].unsafe_dangling())
     var bsdf = _vertex_ctx(v)
     var tab = LobeTables(sd.materials, sd.curves, sd.measuredBrdfs, sd.spectral, sd.mediums)
     var verts = Array[SMSVertex, MAX_SMS_VERTICES](fill=sms_vertex_init())
@@ -440,7 +441,7 @@ def _vcm_gsms_hit_term(
     through n_glass chain vertices: p_A / (p_lobe T g) when re-tracing it by the chain rule lands there, else 0."""
     if n_glass <= 0 or pdf_x0 < GLOSSY_SMS_MIN_PDF:
         return Float32(0)
-    var ctx = _shade_context(sd, Pointer[UInt32, MutUntrackedOrigin].unsafe_dangling())
+    var ctx = _shade_context(sd, Ptr[UInt32].unsafe_dangling())
     var verts = Array[SMSVertex, MAX_SMS_VERTICES](fill=sms_vertex_init())
     var rp = glossy_sms_reproduce(ctx, x0, dir0, n_glass, light_hit, light, verts, motion=motion)
     if not rp[0] or rp[1] <= Float32(0):
@@ -459,7 +460,7 @@ def _vcm_gsms_light_dvcm(
     vertices: glossy SMS from x0 samples it when re-tracing dir_in by the chain rule lands on y."""
     if n_glass <= 0 or side <= Float32(0):
         return Float32(0)
-    var ctx = _shade_context(sd, Pointer[UInt32, MutUntrackedOrigin].unsafe_dangling())
+    var ctx = _shade_context(sd, Ptr[UInt32].unsafe_dangling())
     var verts = Array[SMSVertex, MAX_SMS_VERTICES](fill=sms_vertex_init())
     if not sms_chain_lands(ctx, x0, dir_in, n_glass, y, verts, motion=motion)[0]:
         return Float32(0)

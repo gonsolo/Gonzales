@@ -1,5 +1,6 @@
 # Geometric normal of a hit (triangle, instanced triangle or analytic sphere).
 # Lives apart from sppm.mojo so shading.mojo's shadow-ray media walk can use it.
+from gonzales.core.ptr import Ptr
 from gonzales.core.geometry import Point3f, Vec3f, Point2f, cross, dot, _is_real_ptr
 from gonzales.scene.shapes.primitives import Intersection, TriangleMesh, Instance, Sphere, sphere_outward_normal, mesh_vi
 from gonzales.scene.shapes.primitives import mesh_normal, mesh_pos
@@ -14,9 +15,9 @@ from gonzales.scene.shapes.primitives import PrimKind
 @always_inline
 def _geom_normal(
     inter: Intersection,
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    instances: Pointer[Instance, MutUntrackedOrigin] = Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(),
-    spheres: Pointer[Sphere, MutUntrackedOrigin] = Pointer[Sphere, MutUntrackedOrigin].unsafe_dangling(),
+    meshes: Ptr[TriangleMesh],
+    instances: Ptr[Instance] = Ptr[Instance].unsafe_dangling(),
+    spheres: Ptr[Sphere] = Ptr[Sphere].unsafe_dangling(),
     hit: Vec3f = Vec3f(Float32(0), Float32(0), Float32(0)),
     *, motion: MotionTable,
 ) -> Vec3f:
@@ -73,9 +74,9 @@ def _geom_normal(
 @always_inline
 def _shading_normal_at(
     inter: Intersection,
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    instances: Pointer[Instance, MutUntrackedOrigin] = Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(),
-    spheres: Pointer[Sphere, MutUntrackedOrigin] = Pointer[Sphere, MutUntrackedOrigin].unsafe_dangling(),
+    meshes: Ptr[TriangleMesh],
+    instances: Ptr[Instance] = Ptr[Instance].unsafe_dangling(),
+    spheres: Ptr[Sphere] = Ptr[Sphere].unsafe_dangling(),
     hit: Point3f = Point3f(Float32(0)),
     *, motion: MotionTable,
 ) -> Vec3f:

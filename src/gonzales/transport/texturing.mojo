@@ -1,4 +1,5 @@
 """Texture lookup and the surface maps applied at a hit."""
+from gonzales.core.ptr import Ptr
 from std.atomic import Atomic
 from gonzales.scene.shapes.motion import MotionTable
 from gonzales.scene.appearance.ptex_cache import PTEX_QUEUE_CAP
@@ -22,14 +23,14 @@ from gonzales.scene.shapes.primitives import PrimKind
 # one-texel border holding the neighbouring faces' texels, so the lookup filters across face edges.
 # (u, v) are the face's own 0..1.
 @always_inline
-def _ptex_texel(tex: GpuTexture, texels: Pointer[UInt8, MutUntrackedOrigin], i: Int) -> RGB:
+def _ptex_texel(tex: GpuTexture, texels: Ptr[UInt8], i: Int) -> RGB:
     var j = i * 3
     return RGB(tex.lut[unsafe_offset=Int(texels[unsafe_offset=j])], tex.lut[unsafe_offset=Int(texels[unsafe_offset=j + 1])],
                tex.lut[unsafe_offset=Int(texels[unsafe_offset=j + 2])])
 
 
 @always_inline
-def _ptex_level(tex: GpuTexture, texels: Pointer[UInt8, MutUntrackedOrigin], off: Int, lw: Int, lh: Int, u: Float32, v: Float32) -> RGB:
+def _ptex_level(tex: GpuTexture, texels: Ptr[UInt8], off: Int, lw: Int, lh: Int, u: Float32, v: Float32) -> RGB:
     var fx = min(max(u, Float32(0.0)), Float32(1.0)) * Float32(lw) + Float32(0.5)   # in bordered texel coordinates
     var fy = min(max(v, Float32(0.0)), Float32(1.0)) * Float32(lh) + Float32(0.5)
     var x0 = min(Int(floor(fx)), lw); var y0 = min(Int(floor(fy)), lh)
@@ -61,11 +62,11 @@ def _ptex_tri(inter: Intersection) -> Int:
 
 
 @always_inline
-def _ptex_ask(tex: GpuTexture, entry: Pointer[UInt8, MutUntrackedOrigin], face: Int, need: Int):
+def _ptex_ask(tex: GpuTexture, entry: Ptr[UInt8], face: Int, need: Int):
     """Raise the face's wanted byte to `need`. With the viewer's queue on (pool byte 1), the thread that
     raised it also queues the face; a full queue takes the raise back so the face asks again next frame."""
     var w = entry.unsafe_offset(4).unsafe_bitcast[UInt32]()
-    var old = w[unsafe_offset=0]
+    var old = w[]
     var prev: UInt32
     while True:
         prev = (old >> 16) & 0xFF
@@ -81,7 +82,7 @@ def _ptex_ask(tex: GpuTexture, entry: Pointer[UInt8, MutUntrackedOrigin], face: 
         q[unsafe_offset=1 + 2 * i] = (UInt32(tex.height) << 4) | UInt32(need)
         q[unsafe_offset=2 + 2 * i] = UInt32(face)
         return
-    var cur = w[unsafe_offset=0]
+    var cur = w[]
     while ((cur >> 16) & 0xFF) == UInt32(need):
         if Atomic[UInt32].compare_exchange(w, cur, (cur & 0xFF00FFFF) | (prev << 16)):
             break
@@ -91,7 +92,7 @@ def _ptex_ask(tex: GpuTexture, entry: Pointer[UInt8, MutUntrackedOrigin], face: 
 # Levels finer than a face's resident tail are 64x64 tiles in the shared pool, each slot 66 x 66 texels with
 # its border. A page entry is 0 (absent), 1 (asked for), 2 (no room) or 16 + the slot.
 @always_inline
-def _tile_ask(tex: GpuTexture, pt: Pointer[UInt32, MutUntrackedOrigin], idx: Int, entry_byte: Int):
+def _tile_ask(tex: GpuTexture, pt: Ptr[UInt32], idx: Int, entry_byte: Int):
     """Mark the page asked for and append it to the request list; a full list takes the mark back."""
     var e = pt.unsafe_offset(idx)
     var absent = UInt32(0)
@@ -118,7 +119,7 @@ def _ptex_tiled_level(tex: GpuTexture, face: Int, l: Int, u: Float32, v: Float32
     state = 0
     if l >= lb:   # the resident tail
         var ul = Int(entry[unsafe_offset=4]); var vl = Int(entry[unsafe_offset=5])
-        var off = Int(entry.unsafe_bitcast[UInt32]()[unsafe_offset=0])
+        var off = Int(entry.unsafe_bitcast[UInt32]()[])
         for _k in range(l - lb):
             off += ((1 << ul) + 2) * ((1 << vl) + 2)
             ul = max(ul - 1, 0); vl = max(vl - 1, 0)
@@ -134,7 +135,7 @@ def _ptex_tiled_level(tex: GpuTexture, face: Int, l: Int, u: Float32, v: Float32
     var idx = ty * (w // tw) + tx
     for k in range(l):
         idx += _tiles_at(max(fu - k, 0), max(fv - k, 0))
-    var pt_off = Int(info.unsafe_bitcast[UInt32]()[unsafe_offset=0])
+    var pt_off = Int(info.unsafe_bitcast[UInt32]()[])
     var pt = tex.data.unsafe_offset(pt_off).unsafe_bitcast[UInt32]()
     var e = Int(pt[unsafe_offset=idx])
     if e < 16:
@@ -143,12 +144,12 @@ def _ptex_tiled_level(tex: GpuTexture, face: Int, l: Int, u: Float32, v: Float32
             _tile_ask(tex, pt, idx, pt_off + idx * 4)
         return RGB(Float32(0.0))
     var slot = e - 16
-    if slot >= Int(tex.pool.unsafe_offset(TILE_SLOTS).unsafe_bitcast[UInt32]()[unsafe_offset=0]):
+    if slot >= Int(tex.pool.unsafe_offset(TILE_SLOTS).unsafe_bitcast[UInt32]()[]):
         tex.pool[unsafe_offset=3] = UInt8(1)   # a corrupt page entry: reported by the host (GONZALES_GPU_LOG)
         state = 1
         return RGB(Float32(0.0))
-    tex.pool[unsafe_offset=Int(tex.pool.unsafe_offset(TILE_USED_OFF).unsafe_bitcast[UInt64]()[unsafe_offset=0]) + slot] = UInt8(1)
-    var texels = tex.pool.unsafe_offset(Int(tex.pool.unsafe_offset(TILE_SLOTS_OFF).unsafe_bitcast[UInt64]()[unsafe_offset=0])
+    tex.pool[unsafe_offset=Int(tex.pool.unsafe_offset(TILE_USED_OFF).unsafe_bitcast[UInt64]()[]) + slot] = UInt8(1)
+    var texels = tex.pool.unsafe_offset(Int(tex.pool.unsafe_offset(TILE_SLOTS_OFF).unsafe_bitcast[UInt64]()[])
                                         + slot * PTEX_SLOT_BYTES)
     var row = (y0 - ty * th) * PTEX_SLOT_W + (x0 - tx * tw)
     var c00 = _ptex_texel(tex, texels, row)
@@ -244,7 +245,7 @@ def _sample_ptex(tex: GpuTexture, face_in: Int, u_in: Float32, v_in: Float32, fp
     var entry = tex.data.unsafe_offset(face * 8)
     if (Int(entry[unsafe_offset=7]) & 16) != 0:
         return _sample_ptex_tiled(tex, face, u, v, fp_width)
-    var off = Int(entry.unsafe_bitcast[UInt32]()[unsafe_offset=0])
+    var off = Int(entry.unsafe_bitcast[UInt32]()[])
     var ul = Int(entry[unsafe_offset=4]); var vl = Int(entry[unsafe_offset=5])
     var texels = tex.data.unsafe_offset(n_faces * 8)
     var flags = Int(entry[unsafe_offset=7])
@@ -291,8 +292,8 @@ def sample_texture[use_gpu: Bool](
     u: Float32, v: Float32,
     raw: Bool,
     fp_width: Float32,   # UVFootprint.width (pbrt MIPMap filter width, uv units); <=0 => LOD 0
-    tex_filenames: Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin],
-    textures: Pointer[GpuTexture, MutUntrackedOrigin],
+    tex_filenames: Ptr[Ptr[UInt8]],
+    textures: Ptr[GpuTexture],
     n_textures: Int,
     mut found: Bool,
     ptex_face: Int = 0,   # Ptex textures only: the hit triangle's face id; (u, v) are then the face's own
@@ -326,11 +327,11 @@ def sample_texture[use_gpu: Bool](
                 tv = tv - Float32(Int(tv))
                 if tv < Float32(0.0): tv += Float32(1.0)
                 var tr = unsafe_alloc[Float32](3)
-                tr[unsafe_offset=0] = Float32(0.0); tr[unsafe_offset=1] = Float32(0.0); tr[unsafe_offset=2] = Float32(0.0)
+                tr[] = Float32(0.0); tr[unsafe_offset=1] = Float32(0.0); tr[unsafe_offset=2] = Float32(0.0)
                 _ = external_call["texture", Bool,
-                    Pointer[UInt8, MutUntrackedOrigin], Float32, Float32,
-                    Pointer[Float32, MutUntrackedOrigin]](filename, su, tv, tr)
-                var rr = tr[unsafe_offset=0]; var gg = tr[unsafe_offset=1]; var bb = tr[unsafe_offset=2]
+                    Ptr[UInt8], Float32, Float32,
+                    Ptr[Float32]](filename, su, tv, tr)
+                var rr = tr[]; var gg = tr[unsafe_offset=1]; var bb = tr[unsafe_offset=2]
                 tr.unsafe_free()
                 found = True
                 if raw:
@@ -357,8 +358,8 @@ def _tex_lookup[use_gpu: Bool](
     inter: Intersection,
     v0: Int, v1: Int, v2: Int,
     mesh: TriangleMesh,
-    tex_filenames: Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin],
-    textures: Pointer[GpuTexture, MutUntrackedOrigin],
+    tex_filenames: Ptr[Ptr[UInt8]],
+    textures: Ptr[GpuTexture],
     n_textures: Int,
     fp_width: Float32 = Float32(0.0),   # UVFootprint.width; 0 = LOD 0
 ) -> RGB:
@@ -428,11 +429,11 @@ def _tex_lookup[use_gpu: Bool](
                 tv = tv - Float32(Int(tv))
                 if tv < Float32(0.0): tv += Float32(1.0)
                 var tr = unsafe_alloc[Float32](3)
-                tr[unsafe_offset=0] = Float32(0.0); tr[unsafe_offset=1] = Float32(0.0); tr[unsafe_offset=2] = Float32(0.0)
+                tr[] = Float32(0.0); tr[unsafe_offset=1] = Float32(0.0); tr[unsafe_offset=2] = Float32(0.0)
                 _ = external_call["texture", Bool,
-                    Pointer[UInt8, MutUntrackedOrigin], Float32, Float32,
-                    Pointer[Float32, MutUntrackedOrigin]](filename, su, tv, tr)
-                var result = RGB(_srgb_to_linear(tr[unsafe_offset=0]), _srgb_to_linear(tr[unsafe_offset=1]), _srgb_to_linear(tr[unsafe_offset=2]))
+                    Ptr[UInt8], Float32, Float32,
+                    Ptr[Float32]](filename, su, tv, tr)
+                var result = RGB(_srgb_to_linear(tr[]), _srgb_to_linear(tr[unsafe_offset=1]), _srgb_to_linear(tr[unsafe_offset=2]))
                 tr.unsafe_free()
                 return _albedo_affine(mat, result)
     return mat.albedo
@@ -444,8 +445,8 @@ def rough_texture_alpha[use_gpu: Bool](
     inter: Intersection,
     v0: Int, v1: Int, v2: Int,
     mesh: TriangleMesh,
-    tex_filenames: Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin],
-    textures: Pointer[GpuTexture, MutUntrackedOrigin],
+    tex_filenames: Ptr[Ptr[UInt8]],
+    textures: Ptr[GpuTexture],
     n_textures: Int,
     fp_width: Float32 = Float32(0.0),   # the hit's uv footprint, for filtering and paging
 ) -> Float32:
@@ -470,8 +471,8 @@ def resolve_rough_texture[use_gpu: Bool](
     inter: Intersection,
     v0: Int, v1: Int, v2: Int,
     mesh: TriangleMesh,
-    tex_filenames: Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin],
-    textures: Pointer[GpuTexture, MutUntrackedOrigin],
+    tex_filenames: Ptr[Ptr[UInt8]],
+    textures: Ptr[GpuTexture],
     n_textures: Int,
     fp_width: Float32 = Float32(0.0),
 ):
@@ -487,9 +488,9 @@ def resolve_rough_texture[use_gpu: Bool](
 def emission_at_hit[use_gpu: Bool](
     mat: Material,
     inter: Intersection,
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    tex_filenames: Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin],
-    textures: Pointer[GpuTexture, MutUntrackedOrigin],
+    meshes: Ptr[TriangleMesh],
+    tex_filenames: Ptr[Ptr[UInt8]],
+    textures: Ptr[GpuTexture],
     n_textures: Int,
 ) -> RGB:
     """A material's emitted radiance (Material.emit_tex_idx) at a mesh hit. No light samples it, so every integrator
@@ -513,11 +514,11 @@ def emission_at_hit[use_gpu: Bool](
 @always_inline
 def _get_tri_verts(
     inter: Intersection,
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
+    meshes: Ptr[TriangleMesh],
 ) -> Tuple[TriangleMesh, Int, Int, Int, Bool]:
     var (mi, bv) = inter.primId.triangle()
     if mi < 0:
-        return (meshes[unsafe_offset=0], 0, 0, 0, False)
+        return (meshes[], 0, 0, 0, False)
     var m = meshes[unsafe_offset=mi]
     return (m, Int(mesh_vi(m, bv)), Int(mesh_vi(m, bv+1)), Int(mesh_vi(m, bv+2)), True)
 
@@ -552,8 +553,8 @@ def _apply_normal_map[use_gpu: Bool](
     p0: Vec3f,
     p1: Vec3f,
     p2: Vec3f,
-    tex_filenames: Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin],
-    textures: Pointer[GpuTexture, MutUntrackedOrigin],
+    tex_filenames: Ptr[Ptr[UInt8]],
+    textures: Ptr[GpuTexture],
     n_textures: Int,
     pixel_uv: Float32 = Float32(0.0),
 ) -> Vec3f:
@@ -607,8 +608,8 @@ def _apply_bump_map[use_gpu: Bool](
     inter: Intersection,
     geom_normal: Vec3f,
     tri: TriWorld,
-    tex_filenames: Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin],
-    textures: Pointer[GpuTexture, MutUntrackedOrigin],
+    tex_filenames: Ptr[Ptr[UInt8]],
+    textures: Ptr[GpuTexture],
     n_textures: Int,
     fp: UVFootprint = UVFootprint.none(),
 ) -> Vec3f:
@@ -759,8 +760,8 @@ def _apply_surface_maps[use_gpu: Bool](
     orient_to: Vec3f,
     tri: TriWorld,       # WORLD-space corners: the maps build tangents from them
     fp: UVFootprint,
-    tex_filenames: Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin],
-    textures: Pointer[GpuTexture, MutUntrackedOrigin],
+    tex_filenames: Ptr[Ptr[UInt8]],
+    textures: Ptr[GpuTexture],
     n_textures: Int,
 ) -> Vec3f:
     if mat.normal_tex_idx < Int32(0) and mat.bump_tex_idx < Int32(0):
@@ -802,16 +803,16 @@ def _apply_surface_maps[use_gpu: Bool](
 def apply_surface_maps_at_hit[use_gpu: Bool](
     mat: Material,
     inter: Intersection,
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    instances: Pointer[Instance, MutUntrackedOrigin],
+    meshes: Ptr[TriangleMesh],
+    instances: Ptr[Instance],
     shading_normal: Vec3f,
     orient_to: Vec3f,
     hit: Vec3f,
     ray_dir: Vec3f,
     cone_w: Float32,   # >= 0: specular-chain cone width here; < 0: camera approximation
     cam: CameraFootprint,
-    tex_filenames: Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin],
-    textures: Pointer[GpuTexture, MutUntrackedOrigin],
+    tex_filenames: Ptr[Ptr[UInt8]],
+    textures: Ptr[GpuTexture],
     n_textures: Int,
     *, motion: MotionTable,
 ) -> Vec3f:
@@ -832,8 +833,8 @@ def apply_surface_maps_at_hit[use_gpu: Bool](
 @always_inline
 def uv_footprint_at_hit(
     inter: Intersection,
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    instances: Pointer[Instance, MutUntrackedOrigin],
+    meshes: Ptr[TriangleMesh],
+    instances: Ptr[Instance],
     hit: Vec3f,
     ray_dir: Vec3f,
     cone_w: Float32,
@@ -851,9 +852,9 @@ def uv_footprint_at_hit(
 def mix_amount_at[use_gpu: Bool](
     mat: Material,
     inter: Intersection,
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    tex_filenames: Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin],
-    textures: Pointer[GpuTexture, MutUntrackedOrigin],
+    meshes: Ptr[TriangleMesh],
+    tex_filenames: Ptr[Ptr[UInt8]],
+    textures: Ptr[GpuTexture],
     n_textures: Int,
 ) -> Float32:
     """A mix material's amount at a hit: its texture (kept in the rough_* slot, unused by a mix) or roughU."""

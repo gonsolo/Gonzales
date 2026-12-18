@@ -1,4 +1,5 @@
 """VCM on the CPU."""
+from gonzales.core.ptr import Ptr
 from std.sys.info import size_of
 from max.algorithm import parallelize
 from std.math import max, abs
@@ -21,22 +22,22 @@ from gonzales.integrators.film import _vcm_finalize_one_pixel
 
 
 def _bdpt_render_core(
-    psc:      Pointer[ParsedScene_Mojo, MutUntrackedOrigin],
+    psc:      Ptr[ParsedScene_Mojo],
     ref sd:       SceneView,
     n_spp:    Int,
     n_photons_req: Int,
     verbose:  Bool,
-) -> Tuple[Pointer[Float32, MutUntrackedOrigin], Pointer[Float32, MutUntrackedOrigin], Pointer[Float32, MutUntrackedOrigin]]:
+) -> Tuple[Ptr[Float32], Ptr[Float32], Ptr[Float32]]:
     """Bidirectional Path Tracing main loop with real VCM connect+merge MIS
     (Light Vertex Cache architecture — see the module docstring above),"""
-    var res = psc[unsafe_offset=0].resolution()
+    var res = psc[].resolution()
     var fw = res.width
     var fh = res.height
     var n_pix = res.pixel_count()
-    var iso_scale = psc[unsafe_offset=0].iso_scale()
+    var iso_scale = psc[].iso_scale()
     # VCM Stage 2b: world-space size of one pixel at unit distance along the
     # camera forward axis -- same quantity the plain path tracer's mip LOD
-    var px_scale = psc[unsafe_offset=0].pixel_scale()
+    var px_scale = psc[].pixel_scale()
 
     var n_light_paths_merge = max(n_photons_req, n_pix)
     print("VCM: " + String(fw) + "x" + String(fh) + "  " + String(n_spp) + " spp  "
@@ -57,8 +58,8 @@ def _bdpt_render_core(
         buf_merge[unsafe_offset=i] = RGB(Float32(0))
         albedo_buf[unsafe_offset=i] = RGB(Float32(0))
 
-    var camera = psc[unsafe_offset=0].camera()
-    var base_seed = psc[unsafe_offset=0].rng_seed
+    var camera = psc[].camera()
+    var base_seed = psc[].rng_seed
 
     # ── t=1 light tracing: camera-projection matrices ────────────────────
     var w2c = unsafe_alloc[Float32](16)
@@ -86,7 +87,7 @@ def _bdpt_render_core(
     # Continuous raster position per splat record (x < 0 marks an empty slot)
     var splat_fx = unsafe_alloc[Float32](max(n_light_paths_merge * _BDPT_MAX_VERTS, 1))
     var splat_fy = unsafe_alloc[Float32](max(n_light_paths_merge * _BDPT_MAX_VERTS, 1))
-    var film_filter_cpu = psc[unsafe_offset=0].filter.film_filter()
+    var film_filter_cpu = psc[].filter.film_filter()
     var splat_val = unsafe_alloc[SpectralSample](max(n_light_paths_merge * _BDPT_MAX_VERTS, 1))
 
     var prog = Progress(n_spp, "spp", quiet=verbose)
@@ -162,7 +163,7 @@ def _bdpt_render_core(
                 camera, res.pixel(pix), sd, cpcg, has_med, scratch_cam.unsafe_offset(pix), lvc, pix, Int(lvc_path_len[unsafe_offset=pix]),
                 merge_next, merge_heads, merge_inv_cell, merge_r2, merge_norm,
                 px_scale, mis_vc_weight_factor, mis_vm_weight_factor, Float32(n_light_paths_merge), pass_wl,
-                psc[unsafe_offset=0].filter.film_filter(),
+                psc[].filter.film_filter(),
                 sd.lens.pass_time(si))
             # ── Output boundary: spectral transport -> RGB film ──────────
             var (cr, cg, cb) = spectral_sample_to_rgb(sd.spectral.coeffs, sd.spectral.res, sd.spectral.cie_x, sd.spectral.cie_y, sd.spectral.cie_z, sd.spectral.d65, contrib, pass_wl)
@@ -207,11 +208,11 @@ def _bdpt_render_core(
         albedo_pixels[unsafe_offset=i*3+2] = a.b
     albedo_buf.unsafe_free()
 
-    return Tuple[Pointer[Float32, MutUntrackedOrigin], Pointer[Float32, MutUntrackedOrigin], Pointer[Float32, MutUntrackedOrigin]](pixels, caustic_pixels, albedo_pixels)
+    return Tuple[Ptr[Float32], Ptr[Float32], Ptr[Float32]](pixels, caustic_pixels, albedo_pixels)
 
 
 def vcm_render(
-    psc:      Pointer[ParsedScene_Mojo, MutUntrackedOrigin],
+    psc:      Ptr[ParsedScene_Mojo],
     ref sd:       SceneView,
     n_spp:    Int,
     n_photons: Int,

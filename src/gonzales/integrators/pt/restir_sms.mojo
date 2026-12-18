@@ -35,6 +35,7 @@
 # first vertex (not raw vertex positions -- direction-based comparison is
 # scale-invariant between near/far solutions).
 
+from gonzales.core.ptr import Ptr
 from std.collections import Array
 from std.math import sqrt, abs, min
 from gonzales.scene.shapes.motion import MotionTable
@@ -222,29 +223,29 @@ struct SMSReservoirIO(TrivialRegisterPassable):
     resolved reservoirs; `write` is this frame's target -- pipeline.mojo's
     render_interactive swaps which physical buffer is which each frame
     rather than copying, same convention as the DI/GI buffers."""
-    var read:  Pointer[SMSReservoir, MutUntrackedOrigin]
-    var write: Pointer[SMSReservoir, MutUntrackedOrigin]
+    var read:  Ptr[SMSReservoir]
+    var write: Ptr[SMSReservoir]
     # Phase 0.3's shared G-buffer, added with spatial reuse exactly as this
     # struct's docstring said it would be. `gbuf_world_pos` is not just for
     # rejection here the way it is for DI/GI: the manifold shift needs the
     # NEIGHBOUR'S OWN shading point as `src_x0`, because a specular chain is
     # only admissible relative to the point it was solved for.
-    var gbuf_normal:      Pointer[Float32, MutUntrackedOrigin]
-    var gbuf_depth:       Pointer[Float32, MutUntrackedOrigin]
-    var gbuf_material_id: Pointer[Int32, MutUntrackedOrigin]
-    var gbuf_world_pos:   Pointer[Float32, MutUntrackedOrigin]
+    var gbuf_normal:      Ptr[Float32]
+    var gbuf_depth:       Ptr[Float32]
+    var gbuf_material_id: Ptr[Int32]
+    var gbuf_world_pos:   Ptr[Float32]
     var frame_w: Int32
     var frame_h: Int32
 
 @always_inline
 def sms_reservoir_io_null() -> SMSReservoirIO:
     return SMSReservoirIO(
-        read=Pointer[SMSReservoir, MutUntrackedOrigin].unsafe_dangling(),
-        write=Pointer[SMSReservoir, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_normal=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_depth=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_material_id=Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_world_pos=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+        read=Ptr[SMSReservoir].unsafe_dangling(),
+        write=Ptr[SMSReservoir].unsafe_dangling(),
+        gbuf_normal=Ptr[Float32].unsafe_dangling(),
+        gbuf_depth=Ptr[Float32].unsafe_dangling(),
+        gbuf_material_id=Ptr[Int32].unsafe_dangling(),
+        gbuf_world_pos=Ptr[Float32].unsafe_dangling(),
         frame_w=Int32(0), frame_h=Int32(0),
     )
 

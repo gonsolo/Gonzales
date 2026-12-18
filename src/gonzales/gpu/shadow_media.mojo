@@ -1,4 +1,5 @@
 """Media shadow rays as a batch kernel: the GPU check of transport/shadow_media.mojo."""
+from gonzales.core.ptr import Ptr
 from max.gpu import block_dim, block_idx, thread_idx
 from gonzales.core.geometry import Vec3f
 from gonzales.core.rng import PCG32
@@ -8,7 +9,7 @@ from gonzales.scene.shapes.motion import MotionTable
 from gonzales.transport.shadow_media import shadow_transmittance
 
 
-def shadow_media_ray(sd: SceneView, rays: Pointer[Float32, MutUntrackedOrigin], i: Int) -> Float32:
+def shadow_media_ray(sd: SceneView, rays: Ptr[Float32], i: Int) -> Float32:
     """Ray i (origin, direction, tmax: 7 floats) from outside every medium: its first transmittance lane."""
     var o = Vec3f(rays[unsafe_offset=7 * i], rays[unsafe_offset=7 * i + 1], rays[unsafe_offset=7 * i + 2])
     var d = Vec3f(rays[unsafe_offset=7 * i + 3], rays[unsafe_offset=7 * i + 4], rays[unsafe_offset=7 * i + 5])
@@ -20,7 +21,7 @@ def shadow_media_ray(sd: SceneView, rays: Pointer[Float32, MutUntrackedOrigin], 
     return tr.v0
 
 
-def shadow_media_batch_gpu(sd: SceneView, rays: Pointer[Float32, MutUntrackedOrigin], res: Pointer[Float32, MutUntrackedOrigin], n: Int64):
+def shadow_media_batch_gpu(sd: SceneView, rays: Ptr[Float32], res: Ptr[Float32], n: Int64):
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
     if i < Int(n):
         res[unsafe_offset=i] = shadow_media_ray(sd, rays, i)

@@ -1,6 +1,7 @@
 # BDPT/VCM camera subpath: state, init and the per-bounce step.
 # Part of the BDPT/VCM machinery that used to be one file (bdpt_*.mojo).
 
+from gonzales.core.ptr import Ptr
 from std.collections import Array
 from std.math import sqrt, cos, sin, log, exp, max, min, abs
 from std.sys import get_defined_int
@@ -57,12 +58,12 @@ def _bdpt_trace_camera_and_connect[use_gpu: Bool](
     ref sd:      SceneView,
     mut pcg: PCG32,
     has_med: Bool,
-    scratch: Pointer[Intersection, MutUntrackedOrigin],
-    lvc:     Pointer[BDPTVertex, MutUntrackedOrigin],
+    scratch: Ptr[Intersection],
+    lvc:     Ptr[BDPTVertex],
     lp_idx:  Int,
     path_len: Int,
-    merge_next: Pointer[Int32, MutUntrackedOrigin],
-    merge_heads: Pointer[Int32, MutUntrackedOrigin],
+    merge_next: Ptr[Int32],
+    merge_heads: Ptr[Int32],
     merge_inv_cell: Float32,
     merge_r2: Float32,
     merge_norm: Float32,
@@ -92,14 +93,14 @@ def _bdpt_trace_camera_and_connect[use_gpu: Bool](
         # The same intersect step _bdpt_camera_path_intersect_gpu performs;
         # kept at the call site because it is the Vulkan RT swap point.
         var ray = Ray(st.ro, st.rd)
-        scratch[unsafe_offset=0].hit = Int8(0)
+        scratch[].hit = Int8(0)
         traverse_dispatch(sd.bvh4, sd.bvh2Nodes, sd.primIds, sd.meshes, sd.curves, ray, Float32(1e38), scratch,
                            sd.blasNodesArr, sd.blasPrimIdsArr, sd.instances, motion=motion)
         test_spheres(sd.spheres, Int(sd.sphereCount), ray, scratch, motion=motion)
         # A miss (including its infinite-light escape credit) is handled
         # inside the step, so the old top-of-loop miss block is gone.
         if not _bdpt_camera_path_bounce[use_gpu](
-            sd, pcg, has_med, scratch[unsafe_offset=0], scratch, lvc, lp_idx, path_len,
+            sd, pcg, has_med, scratch[], scratch, lvc, lp_idx, path_len,
             merge_next, merge_heads, merge_inv_cell, merge_r2, merge_norm,
             mis_vc_weight_factor, mis_vm_weight_factor,
             st, visit_naive, visit_footprint, visit_thin):
@@ -323,7 +324,7 @@ struct VcmWalkResume(TrivialRegisterPassable):
 def _vcm_sss_walk_suspend(
     ref sd: SceneView, inter: Intersection, mat: Material, mat_idx: Int, hit: Point3f, ray_dir: Vec3f, rd: Vec3f,
     wl: SampledWavelengths, mut pcg: PCG32, outside_ior: Float32, dvcm_in: Float32, dvc_in: Float32, dvm_in: Float32,
-    entry_eta: Float32, walkers: Pointer[PathState, MutUntrackedOrigin], resume: Pointer[VcmWalkResume, MutUntrackedOrigin],
+    entry_eta: Float32, walkers: Ptr[PathState], resume: Ptr[VcmWalkResume],
     slot: Int,
     *, motion: MotionTable,
 ):
@@ -336,8 +337,8 @@ def _vcm_sss_walk_suspend(
 
 @always_inline
 def _vcm_sss_walk_resume[use_gpu: Bool, adjoint: Bool = False](
-    ref sd: SceneView, walkers: Pointer[PathState, MutUntrackedOrigin], walker_inter: Pointer[Intersection, MutUntrackedOrigin],
-    resume: Pointer[VcmWalkResume, MutUntrackedOrigin], slot: Int, wl: SampledWavelengths, mis_vc: Float32, mut pcg: PCG32,
+    ref sd: SceneView, walkers: Ptr[PathState], walker_inter: Ptr[Intersection],
+    resume: Ptr[VcmWalkResume], slot: Int, wl: SampledWavelengths, mis_vc: Float32, mut pcg: PCG32,
     mut beta: SpectralSample, mut dvcm: Float32, mut dvc: Float32, mut dvm: Float32,
 ) -> Tuple[SssExit, VcmWalkResume]:
     """The rest of _vcm_sss_walk once the walker in `walkers[slot]` has finished."""
@@ -496,12 +497,12 @@ def _bdpt_camera_path_bounce[use_gpu: Bool, defer_walk: Bool = False](
     mut pcg: PCG32,
     has_med: Bool,
     inter: Intersection,
-    scratch: Pointer[Intersection, MutUntrackedOrigin],
-    lvc:     Pointer[BDPTVertex, MutUntrackedOrigin],
+    scratch: Ptr[Intersection],
+    lvc:     Ptr[BDPTVertex],
     lp_idx:  Int,
     path_len: Int,
-    merge_next: Pointer[Int32, MutUntrackedOrigin],
-    merge_heads: Pointer[Int32, MutUntrackedOrigin],
+    merge_next: Ptr[Int32],
+    merge_heads: Ptr[Int32],
     merge_inv_cell: Float32,
     merge_r2: Float32,
     merge_norm: Float32,
@@ -515,12 +516,12 @@ def _bdpt_camera_path_bounce[use_gpu: Bool, defer_walk: Bool = False](
     # Task #163 stage 5: when set, the DIFFUSE branch's connect step queues
     # its shadow rays into these buffers (one _BDPT_MAX_VERTS-sized slice
     defer_shadow_rays: Bool = False,
-    shadow_rays: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-    shadow_pending: Pointer[SpectralSample, MutUntrackedOrigin] = Pointer[SpectralSample, MutUntrackedOrigin].unsafe_dangling(),
-    shadow_valid: Pointer[Int8, MutUntrackedOrigin] = Pointer[Int8, MutUntrackedOrigin].unsafe_dangling(),
-    shadow_seg_med: Pointer[Int32, MutUntrackedOrigin] = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-    walkers: Pointer[PathState, MutUntrackedOrigin] = Pointer[PathState, MutUntrackedOrigin].unsafe_dangling(),
-    walk_resume: Pointer[VcmWalkResume, MutUntrackedOrigin] = Pointer[VcmWalkResume, MutUntrackedOrigin].unsafe_dangling(),
+    shadow_rays: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
+    shadow_pending: Ptr[SpectralSample] = Ptr[SpectralSample].unsafe_dangling(),
+    shadow_valid: Ptr[Int8] = Ptr[Int8].unsafe_dangling(),
+    shadow_seg_med: Ptr[Int32] = Ptr[Int32].unsafe_dangling(),
+    walkers: Ptr[PathState] = Ptr[PathState].unsafe_dangling(),
+    walk_resume: Ptr[VcmWalkResume] = Ptr[VcmWalkResume].unsafe_dangling(),
 ) -> Bool:
     """One bounce of a camera subpath, shared by the per-path loop and the wavefront kernels; False ends the path.
     `defer_walk`: a subsurface walk is left in walkers[lp_idx] for the walk kernels, _vcm_camera_walk_exit ends the bounce."""
@@ -866,15 +867,15 @@ def _bdpt_camera_path_bounce[use_gpu: Bool, defer_walk: Bool = False](
 
 def _vcm_camera_walk_exit[use_gpu: Bool](
     ref sd: SceneView, ex: SssExit, mat: Material, inter: Intersection, mut pcg: PCG32, has_med: Bool,
-    scratch: Pointer[Intersection, MutUntrackedOrigin], lvc: Pointer[BDPTVertex, MutUntrackedOrigin], lp_idx: Int,
-    path_len: Int, merge_next: Pointer[Int32, MutUntrackedOrigin], merge_heads: Pointer[Int32, MutUntrackedOrigin],
+    scratch: Ptr[Intersection], lvc: Ptr[BDPTVertex], lp_idx: Int,
+    path_len: Int, merge_next: Ptr[Int32], merge_heads: Ptr[Int32],
     merge_inv_cell: Float32, merge_r2: Float32, merge_norm: Float32, mis_vc_weight_factor: Float32,
     mis_vm_weight_factor: Float32, mut st: VCMCameraPathState, mut visit_naive: Int32, mut visit_footprint: Int32,
     mut visit_thin: Int32, defer_shadow_rays: Bool = False,
-    shadow_rays: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-    shadow_pending: Pointer[SpectralSample, MutUntrackedOrigin] = Pointer[SpectralSample, MutUntrackedOrigin].unsafe_dangling(),
-    shadow_valid: Pointer[Int8, MutUntrackedOrigin] = Pointer[Int8, MutUntrackedOrigin].unsafe_dangling(),
-    shadow_seg_med: Pointer[Int32, MutUntrackedOrigin] = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+    shadow_rays: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
+    shadow_pending: Ptr[SpectralSample] = Ptr[SpectralSample].unsafe_dangling(),
+    shadow_valid: Ptr[Int8] = Ptr[Int8].unsafe_dangling(),
+    shadow_seg_med: Ptr[Int32] = Ptr[Int32].unsafe_dangling(),
     *, motion: MotionTable,
 ) -> Bool:
     """The camera bounce after a walk entered at `inter` (material `mat`): its exit vertex, merge, connect, NEE and MNEE,

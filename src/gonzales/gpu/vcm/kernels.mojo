@@ -1,6 +1,7 @@
 # VCM GPU kernels: per-stage, merge grid and shadow resolve.
 # Part of the BDPT/VCM machinery that used to be one file (bdpt_*.mojo).
 
+from gonzales.core.ptr import Ptr
 from std.collections import Array
 from max.gpu import block_idx, thread_idx, block_dim, MAX_THREADS_PER_BLOCK_METADATA
 from std.utils import StaticTuple
@@ -42,12 +43,12 @@ comptime VCM_WALK_STEPS = get_defined_int["VWF_STEPS", 32]()   # walk steps a bo
 
 
 @always_inline
-def _vcm_wf_active(cont: Bool, walking: Bool, bounces: Int32, ref sd: SceneView, live: Pointer[Int32, MutUntrackedOrigin]) -> Int8:
+def _vcm_wf_active(cont: Bool, walking: Bool, bounces: Int32, ref sd: SceneView, live: Ptr[Int32]) -> Int8:
     """A wavefront path after its launch: 2 walking, 1 to bounce again (at most _vcm_walk_limit bounces, as the
     run-to-end loop), 0 done; one still going sets live[0]."""
     var a = Int8(2) if walking else (Int8(1) if cont and Int(bounces) < _vcm_walk_limit(sd.vcmMaxDepth) else Int8(0))
     if a != Int8(0):
-        live[unsafe_offset=0] = Int32(1)
+        live[] = Int32(1)
     return a
 
 @always_inline
@@ -57,7 +58,7 @@ def _finite3(a: Float32, b: Float32, c: Float32) -> Bool:
 
 
 @always_inline
-def _accum_camera_sample(accum: Pointer[Float32, MutUntrackedOrigin], accum_merge: Pointer[Float32, MutUntrackedOrigin],
+def _accum_camera_sample(accum: Ptr[Float32], accum_merge: Ptr[Float32],
                          pix: Int, c: RGB, m: RGB, sample_clamp: Float32):
     """One camera sample onto the film, connections and merges clamped together as pbrt clamps a sample."""
     if not (_finite3(c.r, c.g, c.b) and _finite3(m.r, m.g, m.b)):
@@ -74,18 +75,18 @@ def _accum_camera_sample(accum: Pointer[Float32, MutUntrackedOrigin], accum_merg
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(MINCTA_VCM_EMIT))
 def _bdpt_emit_light_paths_gpu(
-    lvc: Pointer[BDPTVertex, MutUntrackedOrigin],
-    lvc_path_len: Pointer[Int32, MutUntrackedOrigin],
+    lvc: Ptr[BDPTVertex],
+    lvc_path_len: Ptr[Int32],
     mis_vc_weight_factor: Float32,
     mis_vm_weight_factor: Float32,
-    inter_scratch: Pointer[Intersection, MutUntrackedOrigin],
+    inter_scratch: Ptr[Intersection],
     n_light_paths_dp: Int64,
     default_emit_med: Int32,
     seed: UInt64,
     pass_idx_dp: Int64,
     # camera_to_world + pixel angular size: the light subpath needs a
     # bump/normal-map footprint and has no differentials of its own, so it
-    c2w: Pointer[Float32, MutUntrackedOrigin],
+    c2w: Ptr[Float32],
     px_scale: Float32,
     sd: SceneView,
 ):
@@ -107,14 +108,14 @@ def _bdpt_emit_light_paths_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(MINCTA_VCM_SPLAT))
 def _bdpt_splat_light_paths_gpu(
-    accum: Pointer[Float32, MutUntrackedOrigin],
-    lvc: Pointer[BDPTVertex, MutUntrackedOrigin],
-    lvc_path_len: Pointer[Int32, MutUntrackedOrigin],
+    accum: Ptr[Float32],
+    lvc: Ptr[BDPTVertex],
+    lvc_path_len: Ptr[Int32],
     n_light_paths_dp: Int64,
-    inter_scratch: Pointer[Intersection, MutUntrackedOrigin],
-    w2c: Pointer[Float32, MutUntrackedOrigin],
-    c2r: Pointer[Float32, MutUntrackedOrigin],
-    c2w: Pointer[Float32, MutUntrackedOrigin],
+    inter_scratch: Ptr[Intersection],
+    w2c: Ptr[Float32],
+    c2r: Ptr[Float32],
+    c2w: Ptr[Float32],
     fw_dp: Int64, fh_dp: Int64,
     px_scale: Float32,
     mis_vm_weight_factor: Float32,
@@ -158,21 +159,21 @@ def _bdpt_splat_light_paths_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(MINCTA_VCM_CONNECT))
 def _bdpt_camera_connect_gpu(
-    accum: Pointer[Float32, MutUntrackedOrigin],
-    accum_merge: Pointer[Float32, MutUntrackedOrigin],
-    albedo_accum: Pointer[Float32, MutUntrackedOrigin],
+    accum: Ptr[Float32],
+    accum_merge: Ptr[Float32],
+    albedo_accum: Ptr[Float32],
     # Benchmark instrumentation only -- see
     # _bdpt_merge_from_cache's docstring paragraph. Per-pixel
-    visit_accum: Pointer[Float32, MutUntrackedOrigin],
+    visit_accum: Ptr[Float32],
     n_pix_dp: Int64,
     fw_dp: Int64,
-    r2c: Pointer[Float32, MutUntrackedOrigin],
-    c2w: Pointer[Float32, MutUntrackedOrigin],
-    inter_scratch: Pointer[Intersection, MutUntrackedOrigin],
-    lvc: Pointer[BDPTVertex, MutUntrackedOrigin],
-    lvc_path_len: Pointer[Int32, MutUntrackedOrigin],
-    merge_next: Pointer[Int32, MutUntrackedOrigin],
-    merge_heads: Pointer[Int32, MutUntrackedOrigin],
+    r2c: Ptr[Float32],
+    c2w: Ptr[Float32],
+    inter_scratch: Ptr[Intersection],
+    lvc: Ptr[BDPTVertex],
+    lvc_path_len: Ptr[Int32],
+    merge_next: Ptr[Int32],
+    merge_heads: Ptr[Int32],
     merge_inv_cell: Float32,
     merge_r2: Float32,
     merge_norm: Float32,
@@ -236,9 +237,9 @@ def _bdpt_camera_connect_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def _bdpt_light_path_init_gpu(
-    states: Pointer[VCMLightPathState, MutUntrackedOrigin],
-    lvc: Pointer[BDPTVertex, MutUntrackedOrigin],
-    lvc_path_len: Pointer[Int32, MutUntrackedOrigin],
+    states: Ptr[VCMLightPathState],
+    lvc: Ptr[BDPTVertex],
+    lvc_path_len: Ptr[Int32],
     mis_vc_weight_factor: Float32,
     n_light_paths_dp: Int64,
     default_emit_med: Int32,
@@ -262,8 +263,8 @@ def _bdpt_light_path_init_gpu(
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def _bdpt_light_path_intersect_gpu(
     sd: SceneView,
-    states: Pointer[VCMLightPathState, MutUntrackedOrigin],
-    results: Pointer[Intersection, MutUntrackedOrigin],
+    states: Ptr[VCMLightPathState],
+    results: Ptr[Intersection],
     count_dp: Int64,
 ):
     """Batched-per-thread primary/bounce-ray intersect for one light-path
@@ -284,22 +285,22 @@ def _bdpt_light_path_intersect_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(MINCTA_VCM_LBOUNCE))
 def _bdpt_light_path_bounce_gpu(
-    states: Pointer[VCMLightPathState, MutUntrackedOrigin],
-    results: Pointer[Intersection, MutUntrackedOrigin],
-    lvc: Pointer[BDPTVertex, MutUntrackedOrigin],
-    lvc_path_len: Pointer[Int32, MutUntrackedOrigin],
+    states: Ptr[VCMLightPathState],
+    results: Ptr[Intersection],
+    lvc: Ptr[BDPTVertex],
+    lvc_path_len: Ptr[Int32],
     mis_vc_weight_factor: Float32,
     mis_vm_weight_factor: Float32,
     n_light_paths_dp: Int64,
     # Bump/normal-map footprint reference -- see _bdpt_emit_light_paths_gpu's
     # matching params (this is the wavefront-staged path to the same walk).
-    c2w: Pointer[Float32, MutUntrackedOrigin],
+    c2w: Ptr[Float32],
     px_scale: Float32,
     sd: SceneView,
-    walkers: Pointer[PathState, MutUntrackedOrigin],
-    walker_inter: Pointer[Intersection, MutUntrackedOrigin],
-    walk_resume: Pointer[VcmWalkResume, MutUntrackedOrigin],
-    live: Pointer[Int32, MutUntrackedOrigin],
+    walkers: Ptr[PathState],
+    walker_inter: Ptr[Intersection],
+    walk_resume: Ptr[VcmWalkResume],
+    live: Ptr[Int32],
 ):
     """One bounce's material dispatch for one light path, reading the
     Intersection _bdpt_light_path_intersect_gpu already computed this
@@ -344,9 +345,9 @@ def _bdpt_light_path_bounce_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def _bdpt_camera_path_init_gpu(
-    states: Pointer[VCMCameraPathState, MutUntrackedOrigin],
-    r2c: Pointer[Float32, MutUntrackedOrigin],
-    c2w: Pointer[Float32, MutUntrackedOrigin],
+    states: Ptr[VCMCameraPathState],
+    r2c: Ptr[Float32],
+    c2w: Ptr[Float32],
     n_pix_dp: Int64,
     fw_dp: Int64,
     px_scale: Float32,
@@ -379,8 +380,8 @@ def _bdpt_camera_path_init_gpu(
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def _bdpt_camera_path_intersect_gpu(
     sd: SceneView,
-    states: Pointer[VCMCameraPathState, MutUntrackedOrigin],
-    results: Pointer[Intersection, MutUntrackedOrigin],
+    states: Ptr[VCMCameraPathState],
+    results: Ptr[Intersection],
     count_dp: Int64,
 ):
     """Camera-path counterpart to _bdpt_light_path_intersect_gpu -- see its
@@ -401,12 +402,12 @@ def _bdpt_camera_path_intersect_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(MINCTA_VCM_CBOUNCE))
 def _bdpt_camera_path_bounce_gpu(
-    states: Pointer[VCMCameraPathState, MutUntrackedOrigin],
-    results: Pointer[Intersection, MutUntrackedOrigin],
-    lvc: Pointer[BDPTVertex, MutUntrackedOrigin],
-    lvc_path_len: Pointer[Int32, MutUntrackedOrigin],
-    merge_next: Pointer[Int32, MutUntrackedOrigin],
-    merge_heads: Pointer[Int32, MutUntrackedOrigin],
+    states: Ptr[VCMCameraPathState],
+    results: Ptr[Intersection],
+    lvc: Ptr[BDPTVertex],
+    lvc_path_len: Ptr[Int32],
+    merge_next: Ptr[Int32],
+    merge_heads: Ptr[Int32],
     merge_inv_cell: Float32,
     merge_r2: Float32,
     merge_norm: Float32,
@@ -415,20 +416,20 @@ def _bdpt_camera_path_bounce_gpu(
     n_pix_dp: Int64,
     # Bump/normal-map footprint reference -- see _bdpt_camera_path_bounce's
     # matching params.
-    c2w: Pointer[Float32, MutUntrackedOrigin],
+    c2w: Ptr[Float32],
     px_scale: Float32,
     sd: SceneView,
     # Task #163 stage 5: see _bdpt_camera_path_bounce's own matching
     # params -- forwarded through unchanged, except Bool -> Int8 (raw kernel
     defer_shadow_rays: Int8 = Int8(0),
-    shadow_rays: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-    shadow_pending: Pointer[SpectralSample, MutUntrackedOrigin] = Pointer[SpectralSample, MutUntrackedOrigin].unsafe_dangling(),
-    shadow_valid: Pointer[Int8, MutUntrackedOrigin] = Pointer[Int8, MutUntrackedOrigin].unsafe_dangling(),
-    shadow_seg_med: Pointer[Int32, MutUntrackedOrigin] = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-    walkers: Pointer[PathState, MutUntrackedOrigin] = Pointer[PathState, MutUntrackedOrigin].unsafe_dangling(),
-    walker_inter: Pointer[Intersection, MutUntrackedOrigin] = Pointer[Intersection, MutUntrackedOrigin].unsafe_dangling(),
-    walk_resume: Pointer[VcmWalkResume, MutUntrackedOrigin] = Pointer[VcmWalkResume, MutUntrackedOrigin].unsafe_dangling(),
-    live: Pointer[Int32, MutUntrackedOrigin] = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+    shadow_rays: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
+    shadow_pending: Ptr[SpectralSample] = Ptr[SpectralSample].unsafe_dangling(),
+    shadow_valid: Ptr[Int8] = Ptr[Int8].unsafe_dangling(),
+    shadow_seg_med: Ptr[Int32] = Ptr[Int32].unsafe_dangling(),
+    walkers: Ptr[PathState] = Ptr[PathState].unsafe_dangling(),
+    walker_inter: Ptr[Intersection] = Ptr[Intersection].unsafe_dangling(),
+    walk_resume: Ptr[VcmWalkResume] = Ptr[VcmWalkResume].unsafe_dangling(),
+    live: Ptr[Int32] = Ptr[Int32].unsafe_dangling(),
 ):
     """One bounce's material dispatch (incl. NEE/connect/merge/MNEE, all
     still on the existing software-BVH `results + pix` scratch slot). A walk
@@ -481,17 +482,17 @@ def _bdpt_camera_path_bounce_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def _bdpt_camera_path_accumulate_gpu(
-    states: Pointer[VCMCameraPathState, MutUntrackedOrigin],
-    accum: Pointer[Float32, MutUntrackedOrigin],
-    accum_merge: Pointer[Float32, MutUntrackedOrigin],
-    albedo_accum: Pointer[Float32, MutUntrackedOrigin],
+    states: Ptr[VCMCameraPathState],
+    accum: Ptr[Float32],
+    accum_merge: Ptr[Float32],
+    albedo_accum: Ptr[Float32],
     n_pix_dp: Int64,
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32],
     spectral_res_dp: Int64,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
     sample_clamp: Float32,
 ):
     """Runs once per `si` sample, after the camera-path bounce loop has
@@ -515,7 +516,7 @@ def _bdpt_camera_path_accumulate_gpu(
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
-def bdpt_merge_grid_reset_gpu(heads: Pointer[Int32, MutUntrackedOrigin], hsize_dp: Int64):
+def bdpt_merge_grid_reset_gpu(heads: Ptr[Int32], hsize_dp: Int64):
     var hsize = Int(hsize_dp)
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
     if tid >= hsize:
@@ -526,10 +527,10 @@ def bdpt_merge_grid_reset_gpu(heads: Pointer[Int32, MutUntrackedOrigin], hsize_d
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def bdpt_merge_grid_count_gpu(
-    lvc: Pointer[BDPTVertex, MutUntrackedOrigin],
-    lvc_path_len: Pointer[Int32, MutUntrackedOrigin],
+    lvc: Ptr[BDPTVertex],
+    lvc_path_len: Ptr[Int32],
     lvc_cap_dp: Int64,
-    heads: Pointer[Int32, MutUntrackedOrigin],
+    heads: Ptr[Int32],
     inv_cell: Float32,
 ):
     var k = Int(block_idx.x * block_dim.x + thread_idx.x)
@@ -541,11 +542,11 @@ def bdpt_merge_grid_count_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def bdpt_merge_grid_insert_gpu(
-    lvc: Pointer[BDPTVertex, MutUntrackedOrigin],
-    lvc_path_len: Pointer[Int32, MutUntrackedOrigin],
+    lvc: Ptr[BDPTVertex],
+    lvc_path_len: Ptr[Int32],
     lvc_cap_dp: Int64,
-    merge_next: Pointer[Int32, MutUntrackedOrigin],
-    heads: Pointer[Int32, MutUntrackedOrigin],
+    merge_next: Ptr[Int32],
+    heads: Ptr[Int32],
     inv_cell: Float32,
     sd: SceneView,
 ):
@@ -557,7 +558,7 @@ def bdpt_merge_grid_insert_gpu(
 
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
-def bdpt_merge_grid_sort_gpu(merge_next: Pointer[Int32, MutUntrackedOrigin], heads: Pointer[Int32, MutUntrackedOrigin],
+def bdpt_merge_grid_sort_gpu(merge_next: Ptr[Int32], heads: Ptr[Int32],
                              cap_dp: Int64):
     var t = Int(block_idx.x * block_dim.x + thread_idx.x)
     if t >= (1 + _VCM_FINE_LEVELS) * _HSIZE:
@@ -571,9 +572,9 @@ comptime _VCM_BUDGET_REDUCE_THREADS = 4096
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def vcm_budget_reduce_gpu(
-    stat: Pointer[Float32, MutUntrackedOrigin],
-    heads: Pointer[Int32, MutUntrackedOrigin],
-    red: Pointer[Float32, MutUntrackedOrigin],
+    stat: Ptr[Float32],
+    heads: Ptr[Int32],
+    red: Ptr[Float32],
 ):
     """One pass's per-cell budget sums, for the next pass's lambda:
     red[0] += sqrt(V Q n) and red[1] += Q min(n, cap) over every bucket --"""
@@ -596,7 +597,7 @@ def vcm_budget_reduce_gpu(
 def reset_shadow_valid_gpu(
     # Task #163 stage 5: zeroes EVERY pixel's shadow_valid slots, every
     # bounce, unconditionally -- including inactive-path and non-diffuse-
-    shadow_valid: Pointer[Int8, MutUntrackedOrigin],
+    shadow_valid: Ptr[Int8],
     n_pix_dp: Int64,
 ):
     var n_pix = Int(n_pix_dp)
@@ -612,18 +613,18 @@ def reset_shadow_valid_gpu(
 def resolve_shadow_connect_gpu(
     # Perf (2026-07-13, task #163 stage 5 follow-up): ONE dispatch over
     # ALL n_pix*_BDPT_MAX_VERTS shadow-ray slots (replaces the earlier
-    shadow_results: Pointer[Float32, MutUntrackedOrigin],
-    mesh_material_idx: Pointer[Int64, MutUntrackedOrigin],
+    shadow_results: Ptr[Float32],
+    mesh_material_idx: Ptr[Int64],
     n_meshes_vk_dp: Int64,
-    cam_states: Pointer[VCMCameraPathState, MutUntrackedOrigin],
-    shadow_pending: Pointer[SpectralSample, MutUntrackedOrigin],
-    shadow_valid: Pointer[Int8, MutUntrackedOrigin],
-    shadow_seg_med: Pointer[Int32, MutUntrackedOrigin],
-    shadow_rays: Pointer[Float32, MutUntrackedOrigin],
-    scratch: Pointer[Intersection, MutUntrackedOrigin],
+    cam_states: Ptr[VCMCameraPathState],
+    shadow_pending: Ptr[SpectralSample],
+    shadow_valid: Ptr[Int8],
+    shadow_seg_med: Ptr[Int32],
+    shadow_rays: Ptr[Float32],
+    scratch: Ptr[Intersection],
     count_dp: Int64,
     sd: SceneView,
-    instance_base_mesh: Pointer[Int32, MutUntrackedOrigin],
+    instance_base_mesh: Ptr[Int32],
 ):
     var n_meshes_vk = Int(n_meshes_vk_dp)
     var count = Int(count_dp)
@@ -688,9 +689,9 @@ def resolve_shadow_connect_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def sum_shadow_connect_gpu(
-    states: Pointer[VCMCameraPathState, MutUntrackedOrigin],
-    shadow_pending: Pointer[SpectralSample, MutUntrackedOrigin],
-    shadow_valid: Pointer[Int8, MutUntrackedOrigin],
+    states: Ptr[VCMCameraPathState],
+    shadow_pending: Ptr[SpectralSample],
+    shadow_valid: Ptr[Int8],
     n_pix_dp: Int64,
 ):
     var n_pix = Int(n_pix_dp)

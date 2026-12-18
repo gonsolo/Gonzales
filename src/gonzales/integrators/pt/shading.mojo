@@ -1,4 +1,5 @@
 """The path tracer's shading step: dispatch to a material, on CPU and GPU."""
+from gonzales.core.ptr import Ptr
 from gonzales.scene.accel.xert import xe_scene_none
 from std.collections import Array
 from std.math import sqrt, floor, abs
@@ -39,7 +40,7 @@ from gonzales.scene.shapes.primitives import PrimKind
 
 
 @always_inline
-def _hit_light_pdf_area(ctx: ShadeContext, path_ptr: Pointer[PathState, MutUntrackedOrigin], al: AreaLight, al_idx: Int,
+def _hit_light_pdf_area(ctx: ShadeContext, path_ptr: Ptr[PathState], al: AreaLight, al_idx: Int,
                         tri: Int, tri_area: Float32) -> Float32:
     """NEE's area density for this emitter point, from the pick the last vertex made (PathState.pick_tree)."""
     if path_ptr[].pick_tree != Int8(0):
@@ -49,10 +50,10 @@ def _hit_light_pdf_area(ctx: ShadeContext, path_ptr: Pointer[PathState, MutUntra
 
 @always_inline
 def shade_core(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    intersections: Pointer[Intersection, MutUntrackedOrigin],
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    materials: Pointer[Material, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    intersections: Ptr[Intersection],
+    meshes: Ptr[TriangleMesh],
+    materials: Ptr[Material],
     spectral: SpectralHandle,
     tid: Int,
 ):
@@ -132,7 +133,7 @@ def shade_core(
 # mat.roughU = blend amount (probability of picking mat2).
 # Not @always_inline: shade_mix ↔ _shade_dispatch would form an always_inline recursion.
 def shade_mix[use_gpu: Bool, enqueue_shadow: Bool](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     inter: Intersection,
     ctx: ShadeContext,
     mat: Material,
@@ -151,7 +152,7 @@ def shade_mix[use_gpu: Bool, enqueue_shadow: Bool](
 @always_inline
 def _shade_dispatch[use_gpu: Bool, enqueue_shadow: Bool](
     mat: Material,
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     inter: Intersection,
     ctx: ShadeContext,
     guide_write: GuideGrid = null_guide(),
@@ -227,7 +228,7 @@ def _wrap_octahedral_texel(x: Int, y: Int, iw: Int, ih: Int) -> Tuple[Int, Int]:
 # Texture lookup samples the in-memory GpuTexture table on both backends (OIIO only as the CPU's no-table fallback).
 @always_inline
 def shade_nee_core[use_gpu: Bool, enqueue_shadow: Bool](
-    path_ptr: Pointer[PathState, MutUntrackedOrigin],
+    path_ptr: Ptr[PathState],
     inter: Intersection,
     ctx: ShadeContext,
     guide_write: GuideGrid = null_guide(),
@@ -282,11 +283,11 @@ def shade_nee_core[use_gpu: Bool, enqueue_shadow: Bool](
                         var ea_uv2 = _equal_area_sphere_to_square(local_dir[0], local_dir[1], local_dir[2])
                         var u = ea_uv2[0]; var v = ea_uv2[1]
                         var tr = unsafe_alloc[Float32](3)
-                        tr[unsafe_offset=0] = Float32(0.0); tr[unsafe_offset=1] = Float32(0.0); tr[unsafe_offset=2] = Float32(0.0)
+                        tr[] = Float32(0.0); tr[unsafe_offset=1] = Float32(0.0); tr[unsafe_offset=2] = Float32(0.0)
                         _ = external_call["texture", Bool,
-                            Pointer[UInt8, MutUntrackedOrigin], Float32, Float32,
-                            Pointer[Float32, MutUntrackedOrigin]](fname, u, v, tr)
-                        env_rgb = RGB(tr[unsafe_offset=0], tr[unsafe_offset=1], tr[unsafe_offset=2]) * ilight.scale
+                            Ptr[UInt8], Float32, Float32,
+                            Ptr[Float32]](fname, u, v, tr)
+                        env_rgb = RGB(tr[], tr[unsafe_offset=1], tr[unsafe_offset=2]) * ilight.scale
                         tr.unsafe_free()
                     else:
                         env_rgb = ilight.scale
@@ -614,36 +615,36 @@ def shade_nee_core[use_gpu: Bool, enqueue_shadow: Bool](
 
 @always_inline
 def cpu_shade_context(
-    bvh2Nodes: Pointer[BVH2Node, MutUntrackedOrigin],
-    primIds: Pointer[PrimId, MutUntrackedOrigin],
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    curves: Pointer[Curve, MutUntrackedOrigin],
-    materials: Pointer[Material, MutUntrackedOrigin],
-    areaLights: Pointer[AreaLight, MutUntrackedOrigin],
+    bvh2Nodes: Ptr[BVH2Node],
+    primIds: Ptr[PrimId],
+    meshes: Ptr[TriangleMesh],
+    curves: Ptr[Curve],
+    materials: Ptr[Material],
+    areaLights: Ptr[AreaLight],
     areaLightCount: Int,
-    tex_filenames: Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin],
-    distantLights: Pointer[DistantLight, MutUntrackedOrigin],
+    tex_filenames: Ptr[Ptr[UInt8]],
+    distantLights: Ptr[DistantLight],
     distantLightCount: Int,
-    pointLights: Pointer[PointLight, MutUntrackedOrigin],
+    pointLights: Ptr[PointLight],
     pointLightCount: Int,
-    infiniteLights: Pointer[InfiniteLight, MutUntrackedOrigin],
+    infiniteLights: Ptr[InfiniteLight],
     infiniteLightCount: Int,
-    spheres: Pointer[Sphere, MutUntrackedOrigin],
+    spheres: Ptr[Sphere],
     sphereCount: Int,
     light_sampler: LightSampler,
-    sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
+    sobol_matrices: Ptr[UInt32],
     guide: GuideGrid,
-    blasNodesArr: Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    blasPrimIdsArr: Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    instances: Pointer[Instance, MutUntrackedOrigin] = Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(),
+    blasNodesArr: Ptr[Ptr[BVH2Node]] = Ptr[Ptr[BVH2Node]].unsafe_dangling(),
+    blasPrimIdsArr: Ptr[Ptr[PrimId]] = Ptr[Ptr[PrimId]].unsafe_dangling(),
+    instances: Ptr[Instance] = Ptr[Instance].unsafe_dangling(),
     guide_write: GuideGrid = null_guide(),
     spectral: SpectralHandle = null_spectral_handle(),
-    measured_brdfs: Pointer[MeasuredBRDF, MutUntrackedOrigin] = Pointer[MeasuredBRDF, MutUntrackedOrigin].unsafe_dangling(),
+    measured_brdfs: Ptr[MeasuredBRDF] = Ptr[MeasuredBRDF].unsafe_dangling(),
     use_restir: Bool = False,
-    gi_pending: Pointer[GIPendingX1, MutUntrackedOrigin] = Pointer[GIPendingX1, MutUntrackedOrigin].unsafe_dangling(),
+    gi_pending: Ptr[GIPendingX1] = Ptr[GIPendingX1].unsafe_dangling(),
     gi_io: GIReservoirIO = gi_reservoir_io_null(),
-    nmaps: Pointer[NormalSlopeMap, MutUntrackedOrigin] = Pointer[NormalSlopeMap, MutUntrackedOrigin].unsafe_dangling(),
-    textures: Pointer[GpuTexture, MutUntrackedOrigin] = Pointer[GpuTexture, MutUntrackedOrigin].unsafe_dangling(),
+    nmaps: Ptr[NormalSlopeMap] = Ptr[NormalSlopeMap].unsafe_dangling(),
+    textures: Ptr[GpuTexture] = Ptr[GpuTexture].unsafe_dangling(),
     n_textures: Int = 0,
     has_glass: Bool = True,
     bvh4: BVH4 = BVH4.none(),
@@ -655,14 +656,14 @@ def cpu_shade_context(
 ) -> ShadeContext:
     """The per-render-invariant ShadeContext of the CPU wavefront; build once, set path_idx per path."""
     return ShadeContext(
-        paths_base=Pointer[PathState, MutUntrackedOrigin].unsafe_dangling(), has_glass=has_glass, glossy_sms=has_glass, bvh4=bvh4, suppress_tasks=Pointer[SuppressTask, MutUntrackedOrigin].unsafe_dangling(), gsms_queue=Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(),
-        n_mediums=0, mediums=Pointer[Medium, MutUntrackedOrigin].unsafe_dangling(), medium_ifaces=Pointer[MediumInterface, MutUntrackedOrigin].unsafe_dangling(),
-        grids=Pointer[Grid, MutUntrackedOrigin].unsafe_dangling(), nvdb_grids=Pointer[NvdbGrid, MutUntrackedOrigin].unsafe_dangling(),
+        paths_base=Ptr[PathState].unsafe_dangling(), has_glass=has_glass, glossy_sms=has_glass, bvh4=bvh4, suppress_tasks=Ptr[SuppressTask].unsafe_dangling(), gsms_queue=Ptr[UInt8].unsafe_dangling(),
+        n_mediums=0, mediums=Ptr[Medium].unsafe_dangling(), medium_ifaces=Ptr[MediumInterface].unsafe_dangling(),
+        grids=Ptr[Grid].unsafe_dangling(), nvdb_grids=Ptr[NvdbGrid].unsafe_dangling(),
                 path_idx=0, bvh2Nodes=bvh2Nodes, primIds=primIds, meshes=meshes, curves=curves, materials=materials,
         tex_filenames=tex_filenames,
         textures=textures, n_textures=n_textures,
         nmaps=nmaps,
-        shadow_tasks=Pointer[ShadowTask, MutUntrackedOrigin].unsafe_dangling(),
+        shadow_tasks=Ptr[ShadowTask].unsafe_dangling(),
         cam_fp=CameraFootprint.none(), sobol_matrices=sobol_matrices, guide=guide, guide_write=guide_write, use_restir=use_restir,
         blasNodesArr=blasNodesArr, blasPrimIdsArr=blasPrimIdsArr, instances=instances,
         spectral=spectral, measured_brdfs=measured_brdfs,
@@ -677,42 +678,42 @@ def cpu_shade_context(
 
 @always_inline
 def shade_core_cpu_nee(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    intersections: Pointer[Intersection, MutUntrackedOrigin],
-    bvh2Nodes: Pointer[BVH2Node, MutUntrackedOrigin],
-    primIds: Pointer[PrimId, MutUntrackedOrigin],
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    curves: Pointer[Curve, MutUntrackedOrigin],
-    materials: Pointer[Material, MutUntrackedOrigin],
-    areaLights: Pointer[AreaLight, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    intersections: Ptr[Intersection],
+    bvh2Nodes: Ptr[BVH2Node],
+    primIds: Ptr[PrimId],
+    meshes: Ptr[TriangleMesh],
+    curves: Ptr[Curve],
+    materials: Ptr[Material],
+    areaLights: Ptr[AreaLight],
     areaLightCount: Int,
-    tex_filenames: Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin],
+    tex_filenames: Ptr[Ptr[UInt8]],
     tid: Int,
-    distantLights: Pointer[DistantLight, MutUntrackedOrigin],
+    distantLights: Ptr[DistantLight],
     distantLightCount: Int,
-    pointLights: Pointer[PointLight, MutUntrackedOrigin],
+    pointLights: Ptr[PointLight],
     pointLightCount: Int,
-    infiniteLights: Pointer[InfiniteLight, MutUntrackedOrigin],
+    infiniteLights: Ptr[InfiniteLight],
     infiniteLightCount: Int,
-    spheres: Pointer[Sphere, MutUntrackedOrigin],
+    spheres: Ptr[Sphere],
     sphereCount: Int,
     light_sampler: LightSampler,
-    sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
+    sobol_matrices: Ptr[UInt32],
     guide: GuideGrid,
-    blasNodesArr: Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    blasPrimIdsArr: Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    instances: Pointer[Instance, MutUntrackedOrigin] = Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(),
+    blasNodesArr: Ptr[Ptr[BVH2Node]] = Ptr[Ptr[BVH2Node]].unsafe_dangling(),
+    blasPrimIdsArr: Ptr[Ptr[PrimId]] = Ptr[Ptr[PrimId]].unsafe_dangling(),
+    instances: Ptr[Instance] = Ptr[Instance].unsafe_dangling(),
     guide_write: GuideGrid = null_guide(),
     spectral: SpectralHandle = null_spectral_handle(),
-    measured_brdfs: Pointer[MeasuredBRDF, MutUntrackedOrigin] = Pointer[MeasuredBRDF, MutUntrackedOrigin].unsafe_dangling(),
+    measured_brdfs: Ptr[MeasuredBRDF] = Ptr[MeasuredBRDF].unsafe_dangling(),
     use_restir: Bool = False,
     restir_io: ReservoirIO = reservoir_io_null(),
     pixel_idx: Int = -1,
-    gi_pending: Pointer[GIPendingX1, MutUntrackedOrigin] = Pointer[GIPendingX1, MutUntrackedOrigin].unsafe_dangling(),
+    gi_pending: Ptr[GIPendingX1] = Ptr[GIPendingX1].unsafe_dangling(),
     gi_io: GIReservoirIO = gi_reservoir_io_null(),
     sms_io: SMSReservoirIO = sms_reservoir_io_null(),
-    nmaps: Pointer[NormalSlopeMap, MutUntrackedOrigin] = Pointer[NormalSlopeMap, MutUntrackedOrigin].unsafe_dangling(),
-    textures: Pointer[GpuTexture, MutUntrackedOrigin] = Pointer[GpuTexture, MutUntrackedOrigin].unsafe_dangling(),
+    nmaps: Ptr[NormalSlopeMap] = Ptr[NormalSlopeMap].unsafe_dangling(),
+    textures: Ptr[GpuTexture] = Ptr[GpuTexture].unsafe_dangling(),
     n_textures: Int = 0,
     has_glass: Bool = True,
     bvh4: BVH4 = BVH4.none(),
@@ -728,8 +729,8 @@ def shade_core_cpu_nee(
 
 @always_inline
 def shade_core_cpu_nee_ctx(
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    intersections: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    intersections: Ptr[Intersection],
     tid: Int,
     mut ctx: ShadeContext,
     guide_write: GuideGrid,

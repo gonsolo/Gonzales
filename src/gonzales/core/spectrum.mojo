@@ -13,6 +13,7 @@
 # was three floats only misled. RGB is now named RGB wherever a quantity
 # genuinely has three authored channels.
 
+from gonzales.core.ptr import Ptr, untracked
 from std.math import exp, log, max
 from gonzales.core.rng import mix_bits_u64
 from gonzales.core.rgb2spec import SpectrumTable, CieXyzTables, rgb_to_coeffs_table_lookup_ptr, eval_sigmoid_spectrum, rgb_illuminant_to_coeffs_ptr, eval_illuminant_spectrum, build_cie_xyz_tables, cie_xyz_at_ptr, xyz_to_srgb, load_default_spectrum_table, CIE_Y_INTEGRAL
@@ -307,12 +308,12 @@ struct SpectralHandle(TrivialRegisterPassable):
     SpectralContext itself, which owns the underlying List buffers). The
     SpectralContext this was built from must outlive every use of the
     handle."""
-    var coeffs: Pointer[Float32, MutUntrackedOrigin]
+    var coeffs: Ptr[Float32]
     var res:    Int
-    var cie_x:  Pointer[Float32, MutUntrackedOrigin]
-    var cie_y:  Pointer[Float32, MutUntrackedOrigin]
-    var cie_z:  Pointer[Float32, MutUntrackedOrigin]
-    var d65:    Pointer[Float32, MutUntrackedOrigin]
+    var cie_x:  Ptr[Float32]
+    var cie_y:  Ptr[Float32]
+    var cie_z:  Ptr[Float32]
+    var d65:    Ptr[Float32]
 
 # ── Boundary conversions, in DECOMPOSED-pointer form ────────────────────────
 # These take SpectralHandle's fields as individual params rather than the
@@ -327,11 +328,11 @@ struct SpectralHandle(TrivialRegisterPassable):
 
 @always_inline
 def spec_refl(
-    coeffs: Pointer[Float32, MutUntrackedOrigin], res: Int,
-    cie_x: Pointer[Float32, MutUntrackedOrigin],
-    cie_y: Pointer[Float32, MutUntrackedOrigin],
-    cie_z: Pointer[Float32, MutUntrackedOrigin],
-    d65: Pointer[Float32, MutUntrackedOrigin],
+    coeffs: Ptr[Float32], res: Int,
+    cie_x: Ptr[Float32],
+    cie_y: Ptr[Float32],
+    cie_z: Ptr[Float32],
+    d65: Ptr[Float32],
     r: Float32, g: Float32, b: Float32, wl: SampledWavelengths,
 ) -> SpectralSample:
     """RGB REFLECTANCE -> spectral, at the material boundary."""
@@ -339,11 +340,11 @@ def spec_refl(
 
 @always_inline
 def spec_refl_unbounded(
-    coeffs: Pointer[Float32, MutUntrackedOrigin], res: Int,
-    cie_x: Pointer[Float32, MutUntrackedOrigin],
-    cie_y: Pointer[Float32, MutUntrackedOrigin],
-    cie_z: Pointer[Float32, MutUntrackedOrigin],
-    d65: Pointer[Float32, MutUntrackedOrigin],
+    coeffs: Ptr[Float32], res: Int,
+    cie_x: Ptr[Float32],
+    cie_y: Ptr[Float32],
+    cie_z: Ptr[Float32],
+    d65: Ptr[Float32],
     r: Float32, g: Float32, b: Float32, wl: SampledWavelengths,
 ) -> SpectralSample:
     """A reflectance-shaped WEIGHT that may exceed 1 (a Russian-roulette-
@@ -378,11 +379,11 @@ def spec_refl_unbounded(
 
 @always_inline
 def spec_illum(
-    coeffs: Pointer[Float32, MutUntrackedOrigin], res: Int,
-    cie_x: Pointer[Float32, MutUntrackedOrigin],
-    cie_y: Pointer[Float32, MutUntrackedOrigin],
-    cie_z: Pointer[Float32, MutUntrackedOrigin],
-    d65: Pointer[Float32, MutUntrackedOrigin],
+    coeffs: Ptr[Float32], res: Int,
+    cie_x: Ptr[Float32],
+    cie_y: Ptr[Float32],
+    cie_z: Ptr[Float32],
+    d65: Ptr[Float32],
     r: Float32, g: Float32, b: Float32, wl: SampledWavelengths,
 ) -> SpectralSample:
     """RGB EMISSION/RADIANCE -> spectral, at the light boundary. Uses the
@@ -393,11 +394,11 @@ def spec_illum(
 @always_inline
 def spectral_handle(mut ctx: SpectralContext) -> SpectralHandle:
     return SpectralHandle(
-        ctx.table.coeffs.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](), ctx.table.res,
-        ctx.cie.x_tbl.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-        ctx.cie.y_tbl.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-        ctx.cie.z_tbl.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-        ctx.cie.d65_tbl.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
+        untracked(ctx.table.coeffs.unsafe_ptr()), ctx.table.res,
+        untracked(ctx.cie.x_tbl.unsafe_ptr()),
+        untracked(ctx.cie.y_tbl.unsafe_ptr()),
+        untracked(ctx.cie.z_tbl.unsafe_ptr()),
+        untracked(ctx.cie.d65_tbl.unsafe_ptr()),
     )
 
 @always_inline
@@ -408,11 +409,11 @@ def null_spectral_handle() -> SpectralHandle:
     Stage 3/4; test fixtures) — never dereferenced by code that doesn't
     consume it, same as those other sentinels."""
     return SpectralHandle(
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(), 0,
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[Float32].unsafe_dangling(), 0,
+        Ptr[Float32].unsafe_dangling(),
+        Ptr[Float32].unsafe_dangling(),
+        Ptr[Float32].unsafe_dangling(),
+        Ptr[Float32].unsafe_dangling(),
     )
 
 # ── RGB -> spectrum upsampling (real Jakob-Hanika, via rgb2spec.mojo) ──────
@@ -446,11 +447,11 @@ def null_spectral_handle() -> SpectralHandle:
 # ctx.spectral.
 @always_inline
 def rgb_to_spectral_sample(
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32], spectral_res: Int,
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
     rgb_r: Float32, rgb_g: Float32, rgb_b: Float32, wavelengths: SampledWavelengths,
 ) -> SpectralSample:
     """Reflectance/albedo conversion — values are expected in [0,1] (clamped
@@ -477,11 +478,11 @@ def rgb_to_spectral_sample(
 
 @always_inline
 def rgb_illuminant_to_spectral_sample(
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32], spectral_res: Int,
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
     rgb_r: Float32, rgb_g: Float32, rgb_b: Float32, wavelengths: SampledWavelengths,
 ) -> SpectralSample:
     """Light-emission conversion — PBRT's RGBIlluminantSpectrum convention
@@ -505,11 +506,11 @@ def rgb_illuminant_to_spectral_sample(
 
 @always_inline
 def spectral_sample_to_rgb(
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32], spectral_res: Int,
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
     radiance: SpectralSample, wavelengths: SampledWavelengths,
 ) -> Tuple[Float32, Float32, Float32]:
     """Monte-Carlo estimate of the CIE XYZ integral from one hero-wavelength

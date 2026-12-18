@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.collections import Array
 from gonzales.core.geometry import Vec3f, Point3f
 
@@ -45,7 +46,7 @@ struct Mat4(TrivialRegisterPassable):
     var m: SIMD[DType.float32, 16]
 
     @staticmethod
-    def load(ptr: Pointer[Float32, MutUntrackedOrigin]) -> Mat4:
+    def load(ptr: Ptr[Float32]) -> Mat4:
         var v = SIMD[DType.float32, 16](0)
         for i in range(16):
             v[i] = ptr[unsafe_offset=i]
@@ -87,10 +88,10 @@ struct Mat4(TrivialRegisterPassable):
             rx *= inv_rw; ry *= inv_rw; rz *= inv_rw
         return Point3f(rx, ry, rz)
 
-def _write_identity(result: Pointer[Float32, MutUntrackedOrigin]) -> Int32:
+def _write_identity(result: Ptr[Float32]) -> Int32:
     for i in range(16):
         result[unsafe_offset=i] = Float32(0)
-    result[unsafe_offset=0] = Float32(1)
+    result[] = Float32(1)
     result[unsafe_offset=5] = Float32(1)
     result[unsafe_offset=10] = Float32(1)
     result[unsafe_offset=15] = Float32(1)
@@ -98,9 +99,9 @@ def _write_identity(result: Pointer[Float32, MutUntrackedOrigin]) -> Int32:
 
 
 def matrix_multiply(
-    a: Pointer[Float32, MutUntrackedOrigin],
-    b: Pointer[Float32, MutUntrackedOrigin],
-    result: Pointer[Float32, MutUntrackedOrigin],
+    a: Ptr[Float32],
+    b: Ptr[Float32],
+    result: Ptr[Float32],
 ):
     # result[i, j] = sum_k a[i, k] * b[k, j]   (column-major)
     for j in range(4):
@@ -112,8 +113,8 @@ def matrix_multiply(
 
 
 def matrix_invert(
-    m: Pointer[Float32, MutUntrackedOrigin],
-    result: Pointer[Float32, MutUntrackedOrigin],
+    m: Ptr[Float32],
+    result: Ptr[Float32],
 ) -> Int32:
     # Gauss-Jordan elimination with full pivoting (mirrors Matrix.invert).
     # On a singular matrix, writes the identity and returns 0.
@@ -182,12 +183,12 @@ def matrix_invert(
 # matrix / inv_matrix are 16-float column-major (flat[col*4+row] = m[row,col]).
 
 def transform_points(
-    matrix: Pointer[Float32, MutUntrackedOrigin],
-    points_in: Pointer[Float32, MutUntrackedOrigin],
+    matrix: Ptr[Float32],
+    points_in: Ptr[Float32],
     count: Int32,
-    points_out: Pointer[Float32, MutUntrackedOrigin],
+    points_out: Ptr[Float32],
 ):
-    var m0 = matrix[unsafe_offset=0];  var m1 = matrix[unsafe_offset=1];  var m2 = matrix[unsafe_offset=2];  var m3 = matrix[unsafe_offset=3]
+    var m0 = matrix[];  var m1 = matrix[unsafe_offset=1];  var m2 = matrix[unsafe_offset=2];  var m3 = matrix[unsafe_offset=3]
     var m4 = matrix[unsafe_offset=4];  var m5 = matrix[unsafe_offset=5];  var m6 = matrix[unsafe_offset=6];  var m7 = matrix[unsafe_offset=7]
     var m8 = matrix[unsafe_offset=8];  var m9 = matrix[unsafe_offset=9];  var m10 = matrix[unsafe_offset=10]; var m11 = matrix[unsafe_offset=11]
     var m12 = matrix[unsafe_offset=12]; var m13 = matrix[unsafe_offset=13]; var m14 = matrix[unsafe_offset=14]; var m15 = matrix[unsafe_offset=15]
@@ -216,10 +217,10 @@ def transform_normal(inv: Mat4, n: Vec3f) -> Vec3f:
 
 
 def transform_normals(
-    inv_matrix: Pointer[Float32, MutUntrackedOrigin],
-    normals_in: Pointer[Float32, MutUntrackedOrigin],
+    inv_matrix: Ptr[Float32],
+    normals_in: Ptr[Float32],
     count: Int32,
-    normals_out: Pointer[Float32, MutUntrackedOrigin],
+    normals_out: Ptr[Float32],
 ):
     var inv = Mat4.load(inv_matrix)
     for i in range(Int(count)):

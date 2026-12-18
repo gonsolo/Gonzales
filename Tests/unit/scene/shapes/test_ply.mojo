@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.math import abs
 from std.memory.alloc import unsafe_alloc
 from std.os import remove
@@ -22,48 +23,48 @@ def _append_str(mut data: List[UInt8], s: String):
 
 def _append_f32_le(mut data: List[UInt8], v: Float32):
     var tmp = unsafe_alloc[UInt8](4)
-    tmp.unsafe_bitcast[Float32]()[unsafe_offset=0] = v
+    tmp.unsafe_bitcast[Float32]()[] = v
     for i in range(4):
         data.append(tmp[unsafe_offset=i])
     tmp.unsafe_free()
 
 def _append_f32_be(mut data: List[UInt8], v: Float32):
     var tmp = unsafe_alloc[UInt8](4)
-    tmp.unsafe_bitcast[Float32]()[unsafe_offset=0] = v
-    data.append(tmp[unsafe_offset=3]); data.append(tmp[unsafe_offset=2]); data.append(tmp[unsafe_offset=1]); data.append(tmp[unsafe_offset=0])
+    tmp.unsafe_bitcast[Float32]()[] = v
+    data.append(tmp[unsafe_offset=3]); data.append(tmp[unsafe_offset=2]); data.append(tmp[unsafe_offset=1]); data.append(tmp[])
     tmp.unsafe_free()
 
 def _append_f64_le(mut data: List[UInt8], v: Float64):
     var tmp = unsafe_alloc[UInt8](8)
-    tmp.unsafe_bitcast[Float64]()[unsafe_offset=0] = v
+    tmp.unsafe_bitcast[Float64]()[] = v
     for i in range(8):
         data.append(tmp[unsafe_offset=i])
     tmp.unsafe_free()
 
 def _append_i32_le(mut data: List[UInt8], v: Int32):
     var tmp = unsafe_alloc[UInt8](4)
-    tmp.unsafe_bitcast[Int32]()[unsafe_offset=0] = v
+    tmp.unsafe_bitcast[Int32]()[] = v
     for i in range(4):
         data.append(tmp[unsafe_offset=i])
     tmp.unsafe_free()
 
 def _append_i32_be(mut data: List[UInt8], v: Int32):
     var tmp = unsafe_alloc[UInt8](4)
-    tmp.unsafe_bitcast[Int32]()[unsafe_offset=0] = v
-    data.append(tmp[unsafe_offset=3]); data.append(tmp[unsafe_offset=2]); data.append(tmp[unsafe_offset=1]); data.append(tmp[unsafe_offset=0])
+    tmp.unsafe_bitcast[Int32]()[] = v
+    data.append(tmp[unsafe_offset=3]); data.append(tmp[unsafe_offset=2]); data.append(tmp[unsafe_offset=1]); data.append(tmp[])
     tmp.unsafe_free()
 
 def _append_u16_le(mut data: List[UInt8], v: UInt16):
     var tmp = unsafe_alloc[UInt8](2)
-    tmp.unsafe_bitcast[UInt16]()[unsafe_offset=0] = v
-    data.append(tmp[unsafe_offset=0]); data.append(tmp[unsafe_offset=1])
+    tmp.unsafe_bitcast[UInt16]()[] = v
+    data.append(tmp[]); data.append(tmp[unsafe_offset=1])
     tmp.unsafe_free()
 
 def _write_file(path: String, data: List[UInt8]) raises:
     with open(path, "w") as f:
         f.write_all(Span(data))
 
-def _path_cstr(path: String) -> Pointer[UInt8, MutUntrackedOrigin]:
+def _path_cstr(path: String) -> Ptr[UInt8]:
     var n = path.byte_length()
     var buf = unsafe_alloc[UInt8](n + 1)
     for i in range(n):
@@ -78,30 +79,30 @@ def _path_cstr(path: String) -> Pointer[UInt8, MutUntrackedOrigin]:
 
 @fieldwise_init
 struct _PlyResult(Movable):
-    var pts:         Pointer[Pointer[Float32, MutUntrackedOrigin], MutUntrackedOrigin]
-    var n_verts:     Pointer[Int32, MutUntrackedOrigin]
-    var idx:         Pointer[Pointer[Int32, MutUntrackedOrigin], MutUntrackedOrigin]
-    var n_tris:      Pointer[Int32, MutUntrackedOrigin]
-    var uvs:         Pointer[Pointer[Float32, MutUntrackedOrigin], MutUntrackedOrigin]
-    var has_uvs:     Pointer[Int32, MutUntrackedOrigin]
-    var normals:     Pointer[Pointer[Float32, MutUntrackedOrigin], MutUntrackedOrigin]
-    var has_normals: Pointer[Int32, MutUntrackedOrigin]
+    var pts:         Ptr[Ptr[Float32]]
+    var n_verts:     Ptr[Int32]
+    var idx:         Ptr[Ptr[Int32]]
+    var n_tris:      Ptr[Int32]
+    var uvs:         Ptr[Ptr[Float32]]
+    var has_uvs:     Ptr[Int32]
+    var normals:     Ptr[Ptr[Float32]]
+    var has_normals: Ptr[Int32]
 
 def _alloc_ply_result() -> _PlyResult:
     var r = _PlyResult(
-        unsafe_alloc[Pointer[Float32, MutUntrackedOrigin]](1),
+        unsafe_alloc[Ptr[Float32]](1),
         unsafe_alloc[Int32](1),
-        unsafe_alloc[Pointer[Int32, MutUntrackedOrigin]](1),
+        unsafe_alloc[Ptr[Int32]](1),
         unsafe_alloc[Int32](1),
-        unsafe_alloc[Pointer[Float32, MutUntrackedOrigin]](1),
+        unsafe_alloc[Ptr[Float32]](1),
         unsafe_alloc[Int32](1),
-        unsafe_alloc[Pointer[Float32, MutUntrackedOrigin]](1),
+        unsafe_alloc[Ptr[Float32]](1),
         unsafe_alloc[Int32](1),
     )
-    r.uvs[unsafe_offset=0] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
-    r.has_uvs[unsafe_offset=0] = Int32(0)
-    r.normals[unsafe_offset=0] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
-    r.has_normals[unsafe_offset=0] = Int32(0)
+    r.uvs[] = Ptr[Float32].unsafe_dangling()
+    r.has_uvs[] = Int32(0)
+    r.normals[] = Ptr[Float32].unsafe_dangling()
+    r.has_normals[] = Int32(0)
     return r^
 
 def _load(path: String, mut r: _PlyResult) -> Int32:
@@ -149,14 +150,14 @@ def test_ascii_triangle() raises:
     var r = _alloc_ply_result()
     var ok = _load(path, r)
     assert_true(ok == Int32(1))
-    assert_true(r.n_verts[unsafe_offset=0] == Int32(3))
-    assert_true(r.n_tris[unsafe_offset=0] == Int32(1))
-    var pts = r.pts[unsafe_offset=0]
-    assert_true(_close(pts[unsafe_offset=0], Float32(0.0)) and _close(pts[unsafe_offset=1], Float32(0.0)) and _close(pts[unsafe_offset=2], Float32(0.0)))
+    assert_true(r.n_verts[] == Int32(3))
+    assert_true(r.n_tris[] == Int32(1))
+    var pts = r.pts[]
+    assert_true(_close(pts[], Float32(0.0)) and _close(pts[unsafe_offset=1], Float32(0.0)) and _close(pts[unsafe_offset=2], Float32(0.0)))
     assert_true(_close(pts[unsafe_offset=3], Float32(1.0)) and _close(pts[unsafe_offset=4], Float32(0.0)) and _close(pts[unsafe_offset=5], Float32(0.0)))
     assert_true(_close(pts[unsafe_offset=6], Float32(0.0)) and _close(pts[unsafe_offset=7], Float32(1.0)) and _close(pts[unsafe_offset=8], Float32(0.0)))
-    var idx = r.idx[unsafe_offset=0]
-    assert_true(idx[unsafe_offset=0] == Int32(0) and idx[unsafe_offset=1] == Int32(1) and idx[unsafe_offset=2] == Int32(2))
+    var idx = r.idx[]
+    assert_true(idx[] == Int32(0) and idx[unsafe_offset=1] == Int32(1) and idx[unsafe_offset=2] == Int32(2))
 
     pts.unsafe_free(); idx.unsafe_free()
     _free(r)
@@ -182,12 +183,12 @@ def test_ascii_negative_and_exponent_values() raises:
     var r = _alloc_ply_result()
     var ok = _load(path, r)
     assert_true(ok == Int32(1))
-    var pts = r.pts[unsafe_offset=0]
-    assert_true(_close(pts[unsafe_offset=0], Float32(-1.5)) and _close(pts[unsafe_offset=1], Float32(2.25)))
+    var pts = r.pts[]
+    assert_true(_close(pts[], Float32(-1.5)) and _close(pts[unsafe_offset=1], Float32(2.25)))
     assert_true(_close(pts[unsafe_offset=3], Float32(100.0)) and _close(pts[unsafe_offset=4], Float32(-0.35)))
     assert_true(_close(pts[unsafe_offset=8], Float32(-0.001)))
 
-    pts.unsafe_free(); r.idx[unsafe_offset=0].unsafe_free()
+    pts.unsafe_free(); r.idx[].unsafe_free()
     _free(r)
     _cleanup(path)
 
@@ -213,13 +214,13 @@ def test_ascii_quad_face_triangulated_into_fan() raises:
     var r = _alloc_ply_result()
     var ok = _load(path, r)
     assert_true(ok == Int32(1))
-    assert_true(r.n_verts[unsafe_offset=0] == Int32(4))
-    assert_true(r.n_tris[unsafe_offset=0] == Int32(2))
-    var idx = r.idx[unsafe_offset=0]
-    assert_true(idx[unsafe_offset=0] == Int32(0) and idx[unsafe_offset=1] == Int32(1) and idx[unsafe_offset=2] == Int32(2))
+    assert_true(r.n_verts[] == Int32(4))
+    assert_true(r.n_tris[] == Int32(2))
+    var idx = r.idx[]
+    assert_true(idx[] == Int32(0) and idx[unsafe_offset=1] == Int32(1) and idx[unsafe_offset=2] == Int32(2))
     assert_true(idx[unsafe_offset=3] == Int32(0) and idx[unsafe_offset=4] == Int32(2) and idx[unsafe_offset=5] == Int32(3))
 
-    r.pts[unsafe_offset=0].unsafe_free(); idx.unsafe_free()
+    r.pts[].unsafe_free(); idx.unsafe_free()
     _free(r)
     _cleanup(path)
 
@@ -244,16 +245,16 @@ def test_binary_le_triangle() raises:
     var r = _alloc_ply_result()
     var ok = _load(path, r)
     assert_true(ok == Int32(1))
-    assert_true(r.n_verts[unsafe_offset=0] == Int32(3))
-    assert_true(r.n_tris[unsafe_offset=0] == Int32(1))
-    var pts = r.pts[unsafe_offset=0]
-    assert_true(_close(pts[unsafe_offset=0], Float32(0.0)) and _close(pts[unsafe_offset=1], Float32(0.0)) and _close(pts[unsafe_offset=2], Float32(0.0)))
+    assert_true(r.n_verts[] == Int32(3))
+    assert_true(r.n_tris[] == Int32(1))
+    var pts = r.pts[]
+    assert_true(_close(pts[], Float32(0.0)) and _close(pts[unsafe_offset=1], Float32(0.0)) and _close(pts[unsafe_offset=2], Float32(0.0)))
     assert_true(_close(pts[unsafe_offset=3], Float32(1.0)) and _close(pts[unsafe_offset=4], Float32(0.0)) and _close(pts[unsafe_offset=5], Float32(0.0)))
     assert_true(_close(pts[unsafe_offset=6], Float32(0.0)) and _close(pts[unsafe_offset=7], Float32(1.0)) and _close(pts[unsafe_offset=8], Float32(0.0)))
-    var idx = r.idx[unsafe_offset=0]
-    assert_true(idx[unsafe_offset=0] == Int32(0) and idx[unsafe_offset=1] == Int32(1) and idx[unsafe_offset=2] == Int32(2))
-    assert_true(r.has_uvs[unsafe_offset=0] == Int32(0))
-    assert_true(r.has_normals[unsafe_offset=0] == Int32(0))
+    var idx = r.idx[]
+    assert_true(idx[] == Int32(0) and idx[unsafe_offset=1] == Int32(1) and idx[unsafe_offset=2] == Int32(2))
+    assert_true(r.has_uvs[] == Int32(0))
+    assert_true(r.has_normals[] == Int32(0))
 
     pts.unsafe_free(); idx.unsafe_free()
     _free(r)
@@ -280,14 +281,14 @@ def test_binary_be_triangle() raises:
     var r = _alloc_ply_result()
     var ok = _load(path, r)
     assert_true(ok == Int32(1))
-    assert_true(r.n_verts[unsafe_offset=0] == Int32(3))
-    assert_true(r.n_tris[unsafe_offset=0] == Int32(1))
-    var pts = r.pts[unsafe_offset=0]
-    assert_true(_close(pts[unsafe_offset=0], Float32(2.0)))
+    assert_true(r.n_verts[] == Int32(3))
+    assert_true(r.n_tris[] == Int32(1))
+    var pts = r.pts[]
+    assert_true(_close(pts[], Float32(2.0)))
     assert_true(_close(pts[unsafe_offset=4], Float32(2.0)))
     assert_true(_close(pts[unsafe_offset=8], Float32(2.0)))
-    var idx = r.idx[unsafe_offset=0]
-    assert_true(idx[unsafe_offset=0] == Int32(0) and idx[unsafe_offset=1] == Int32(1) and idx[unsafe_offset=2] == Int32(2))
+    var idx = r.idx[]
+    assert_true(idx[] == Int32(0) and idx[unsafe_offset=1] == Int32(1) and idx[unsafe_offset=2] == Int32(2))
 
     pts.unsafe_free(); idx.unsafe_free()
     _free(r)
@@ -314,12 +315,12 @@ def test_binary_le_double_precision_positions() raises:
     var r = _alloc_ply_result()
     var ok = _load(path, r)
     assert_true(ok == Int32(1))
-    assert_true(r.n_verts[unsafe_offset=0] == Int32(3))
-    var pts = r.pts[unsafe_offset=0]
+    assert_true(r.n_verts[] == Int32(3))
+    var pts = r.pts[]
     assert_true(_close(pts[unsafe_offset=3], Float32(3.5)))
     assert_true(_close(pts[unsafe_offset=7], Float32(3.5)))
 
-    pts.unsafe_free(); r.idx[unsafe_offset=0].unsafe_free()
+    pts.unsafe_free(); r.idx[].unsafe_free()
     _free(r)
     _cleanup(path)
 
@@ -346,14 +347,14 @@ def test_quad_face_triangulated_into_fan() raises:
     var r = _alloc_ply_result()
     var ok = _load(path, r)
     assert_true(ok == Int32(1))
-    assert_true(r.n_verts[unsafe_offset=0] == Int32(4))
+    assert_true(r.n_verts[] == Int32(4))
     # cnt-2 = 2 triangles: fan (face_idx[0], face_idx[ti+1], face_idx[ti+2])
-    assert_true(r.n_tris[unsafe_offset=0] == Int32(2))
-    var idx = r.idx[unsafe_offset=0]
-    assert_true(idx[unsafe_offset=0] == Int32(0) and idx[unsafe_offset=1] == Int32(1) and idx[unsafe_offset=2] == Int32(2))
+    assert_true(r.n_tris[] == Int32(2))
+    var idx = r.idx[]
+    assert_true(idx[] == Int32(0) and idx[unsafe_offset=1] == Int32(1) and idx[unsafe_offset=2] == Int32(2))
     assert_true(idx[unsafe_offset=3] == Int32(0) and idx[unsafe_offset=4] == Int32(2) and idx[unsafe_offset=5] == Int32(3))
 
-    r.pts[unsafe_offset=0].unsafe_free(); idx.unsafe_free()
+    r.pts[].unsafe_free(); idx.unsafe_free()
     _free(r)
     _cleanup(path)
 
@@ -378,11 +379,11 @@ def test_face_list_ushort_index_width() raises:
     var r = _alloc_ply_result()
     var ok = _load(path, r)
     assert_true(ok == Int32(1))
-    assert_true(r.n_tris[unsafe_offset=0] == Int32(1))
-    var idx = r.idx[unsafe_offset=0]
-    assert_true(idx[unsafe_offset=0] == Int32(0) and idx[unsafe_offset=1] == Int32(1) and idx[unsafe_offset=2] == Int32(2))
+    assert_true(r.n_tris[] == Int32(1))
+    var idx = r.idx[]
+    assert_true(idx[] == Int32(0) and idx[unsafe_offset=1] == Int32(1) and idx[unsafe_offset=2] == Int32(2))
 
-    r.pts[unsafe_offset=0].unsafe_free(); idx.unsafe_free()
+    r.pts[].unsafe_free(); idx.unsafe_free()
     _free(r)
     _cleanup(path)
 
@@ -419,17 +420,17 @@ def test_normals_and_uvs_attached() raises:
     var r = _alloc_ply_result()
     var ok = _load(path, r)
     assert_true(ok == Int32(1))
-    assert_true(r.has_normals[unsafe_offset=0] == Int32(1))
-    assert_true(r.has_uvs[unsafe_offset=0] == Int32(1))
-    var nrm = r.normals[unsafe_offset=0]
-    assert_true(_close(nrm[unsafe_offset=0], Float32(0.0)) and _close(nrm[unsafe_offset=1], Float32(0.0)) and _close(nrm[unsafe_offset=2], Float32(1.0)))
+    assert_true(r.has_normals[] == Int32(1))
+    assert_true(r.has_uvs[] == Int32(1))
+    var nrm = r.normals[]
+    assert_true(_close(nrm[], Float32(0.0)) and _close(nrm[unsafe_offset=1], Float32(0.0)) and _close(nrm[unsafe_offset=2], Float32(1.0)))
     assert_true(_close(nrm[unsafe_offset=6], Float32(0.0)) and _close(nrm[unsafe_offset=7], Float32(0.0)) and _close(nrm[unsafe_offset=8], Float32(1.0)))
-    var uvs = r.uvs[unsafe_offset=0]
-    assert_true(_close(uvs[unsafe_offset=0], Float32(0.0)) and _close(uvs[unsafe_offset=1], Float32(0.0)))
+    var uvs = r.uvs[]
+    assert_true(_close(uvs[], Float32(0.0)) and _close(uvs[unsafe_offset=1], Float32(0.0)))
     assert_true(_close(uvs[unsafe_offset=2], Float32(1.0)) and _close(uvs[unsafe_offset=3], Float32(0.0)))
     assert_true(_close(uvs[unsafe_offset=4], Float32(0.0)) and _close(uvs[unsafe_offset=5], Float32(1.0)))
 
-    r.pts[unsafe_offset=0].unsafe_free(); r.idx[unsafe_offset=0].unsafe_free(); nrm.unsafe_free(); uvs.unsafe_free()
+    r.pts[].unsafe_free(); r.idx[].unsafe_free(); nrm.unsafe_free(); uvs.unsafe_free()
     _free(r)
     _cleanup(path)
 

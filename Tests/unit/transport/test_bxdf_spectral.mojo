@@ -2,6 +2,7 @@
 # _nee_weight_simple_spectral) and the _ggx_conductor_shape_terms extraction
 # they share with the existing RGB bxdf_eval_conductor_ggx -- staged spectral
 # rendering rollout, see project_spectral_rendering memory.
+from gonzales.core.ptr import Ptr
 from std.math import abs
 from std.testing import assert_true, TestSuite
 from gonzales.core.geometry import RGB, Vec3f
@@ -13,9 +14,9 @@ from gonzales.scene.accel.bvh import LightSample
 # These tests only exercise the lambertian/ggx kinds, which never touch the
 # material tables -- lobe_eval reads them for hair and measured only. Dangling
 # sentinels make that explicit rather than allocating tables a test does not use.
-comptime _mats = Pointer[Material, MutUntrackedOrigin].unsafe_dangling()
-comptime _curves = Pointer[Curve, MutUntrackedOrigin].unsafe_dangling()
-comptime _mbrdfs = Pointer[MeasuredBRDF, MutUntrackedOrigin].unsafe_dangling()
+comptime _mats = Ptr[Material].unsafe_dangling()
+comptime _curves = Ptr[Curve].unsafe_dangling()
+comptime _mbrdfs = Ptr[MeasuredBRDF].unsafe_dangling()
 from gonzales.core.spectrum import SpectralHandle, SampledWavelengths, sample_wavelengths, spectral_sample_to_rgb, rgb_illuminant_to_spectral_sample, SpectralContext, spectral_handle, SpectralSample
 from gonzales.core.rgb2spec import build_spectrum_table, build_cie_xyz_tables, SpectrumTable
 
@@ -86,11 +87,11 @@ def test_conductor_ggx_grazing_still_zero_after_refactor() raises:
 # guessing.
 def _eval_any_spectral(kind: Int32, alb: RGB, alpha: Float32, n: Vec3f,
                        wo: Vec3f, wi: Vec3f,
-                       coeffs: Pointer[Float32, MutUntrackedOrigin], res: Int,
-                       cx: Pointer[Float32, MutUntrackedOrigin],
-                       cy: Pointer[Float32, MutUntrackedOrigin],
-                       cz: Pointer[Float32, MutUntrackedOrigin],
-                       d65: Pointer[Float32, MutUntrackedOrigin],
+                       coeffs: Ptr[Float32], res: Int,
+                       cx: Ptr[Float32],
+                       cy: Ptr[Float32],
+                       cz: Ptr[Float32],
+                       d65: Ptr[Float32],
                        wl: SampledWavelengths) -> Tuple[SpectralSample, Float32]:
     var le = (BSDF(kind, True, False, n, wo, alb, Int32(-1), alpha, Float32(0),
                 Int32(-1), Float32(0), Float32(0), True, False)).f[want_pdfs=True](wi, LobeTables(_mats, _curves, _mbrdfs, SpectralHandle(coeffs, res, cx, cy, cz, d65)), wl)

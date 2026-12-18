@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.math import abs
 from std.memory.alloc import unsafe_alloc
 from std.sys.info import size_of
@@ -26,7 +27,7 @@ comptime EPS: Float32 = 1e-4
 def _close(a: Float32, b: Float32) -> Bool:
     return abs(a - b) < EPS
 
-def _scanner_from_string(s: String) -> Pointer[PbrtScanner, MutUntrackedOrigin]:
+def _scanner_from_string(s: String) -> Ptr[PbrtScanner]:
     """Same technique as test_parser_integration.mojo's helper, but here fed
     a full scene (from the first top-level directive) since parse_scene_file
     -- unlike the single-directive handlers that file tests -- expects to
@@ -37,13 +38,13 @@ def _scanner_from_string(s: String) -> Pointer[PbrtScanner, MutUntrackedOrigin]:
         buf[unsafe_offset=i] = s.as_bytes()[i]
     buf[unsafe_offset=n] = UInt8(0)
     var handle = unsafe_alloc[PbrtScanner](1)
-    handle[unsafe_offset=0].buffer = buf
-    handle[unsafe_offset=0].total_bytes = Int32(n)
-    handle[unsafe_offset=0].cursor = Int32(0)
-    handle[unsafe_offset=0].is_at_end = Int32(0)
+    handle[].buffer = buf
+    handle[].total_bytes = Int32(n)
+    handle[].cursor = Int32(0)
+    handle[].is_at_end = Int32(0)
     return handle
 
-def _parse_minimal_scene() -> Pointer[ParsedScene_Mojo, MutUntrackedOrigin]:
+def _parse_minimal_scene() -> Ptr[ParsedScene_Mojo]:
     """One triangle mesh + one diffuse material, 4x4 pixels -- just enough
     for finalize_scene to produce a real BVH, camera matrices, and a
     non-trivial mesh/material upload, without needing any lights."""
@@ -64,7 +65,7 @@ def _parse_minimal_scene() -> Pointer[ParsedScene_Mojo, MutUntrackedOrigin]:
     var psc = unsafe_alloc[ParsedScene_Mojo](1)
     finalize_scene(s_ptr, psc, False)
     _ = s_ptr.unsafe_take_pointee(); s_ptr.unsafe_free()
-    handle[unsafe_offset=0].buffer.unsafe_free(); handle.unsafe_free()
+    handle[].buffer.unsafe_free(); handle.unsafe_free()
     return psc
 
 def test_gpu_upload_scene_round_trips_mesh_and_material_data() raises:
@@ -73,40 +74,40 @@ def test_gpu_upload_scene_round_trips_mesh_and_material_data() raises:
         return
 
     var psc = _parse_minimal_scene()
-    assert_true(Int(psc[unsafe_offset=0].mesh_count) == 1)
-    assert_true(Int(psc[unsafe_offset=0].material_count) == 1)
+    assert_true(Int(psc[].mesh_count) == 1)
+    assert_true(Int(psc[].material_count) == 1)
 
     comptime N_SOBOL_GPU_WORDS = 1024 * 52
     var sobol = unsafe_alloc[UInt32](N_SOBOL_GPU_WORDS)
     for i in range(N_SOBOL_GPU_WORDS):
         sobol[unsafe_offset=i] = UInt32(i * 7 + 3)
 
-    var n_pixels = psc[unsafe_offset=0].resolution().pixel_count()
+    var n_pixels = psc[].resolution().pixel_count()
     var handle = gpu_upload_scene(psc, sobol, n_pixels)
     assert_true(Int(handle) != 0)
 
     assert_true(handle[].meshes.mesh_count == 1)
     assert_true(handle[].material_count == 1)
     assert_true(handle[].n_pixels == n_pixels)
-    assert_true(Int(handle[].film.width) == psc[unsafe_offset=0].resolution().width)
-    assert_true(Int(handle[].film.height) == psc[unsafe_offset=0].resolution().height)
+    assert_true(Int(handle[].film.width) == psc[].resolution().width)
+    assert_true(Int(handle[].film.height) == psc[].resolution().height)
 
     # Material bytes round-trip: read back the uploaded Material and
     # compare against what finalize_scene actually built on the CPU side --
     # not the literal scene text, since e.g. checker/mix fields might differ.
-    var cpu_mat = psc[unsafe_offset=0].materials[unsafe_offset=0]
+    var cpu_mat = psc[].materials[]
     with handle[].materials_buf.map_to_host() as h:
-        var gpu_mat = h.unsafe_ptr().unsafe_bitcast[Material]()[unsafe_offset=0]
+        var gpu_mat = h.unsafe_ptr().unsafe_bitcast[Material]()[]
         assert_true(gpu_mat.type == cpu_mat.type)
         assert_true(_close(gpu_mat.albedo.r, cpu_mat.albedo.r))
         assert_true(_close(gpu_mat.albedo.g, cpu_mat.albedo.g))
         assert_true(_close(gpu_mat.albedo.b, cpu_mat.albedo.b))
 
     # Mesh point data round-trip (stride-4 floats per vertex: x,y,z,w=1).
-    var n_floats = Int(psc[unsafe_offset=0].mesh_n_verts[unsafe_offset=0]) * 4
+    var n_floats = Int(psc[].mesh_n_verts[]) * 4
     with handle[].meshes.points_bufs[0].map_to_host() as h:
         var gpu_pts = h.unsafe_ptr().unsafe_bitcast[Float32]()
-        var cpu_pts = psc[unsafe_offset=0].meshes[unsafe_offset=0].points
+        var cpu_pts = psc[].meshes[].points
         for i in range(n_floats):
             assert_true(_close(gpu_pts[unsafe_offset=i], cpu_pts[unsafe_offset=i]))
 
@@ -114,11 +115,11 @@ def test_gpu_upload_scene_round_trips_mesh_and_material_data() raises:
     # struct copied verbatim in gpu_upload_scene -- a real, non-trivial
     # tree since finalize_scene built it via the same build_bvh2 the CPU
     # renderer uses).
-    var n_bvh_bytes = Int(psc[unsafe_offset=0].bvh_node_count_cpu) * size_of[BVH2Node]()
+    var n_bvh_bytes = Int(psc[].bvh_node_count_cpu) * size_of[BVH2Node]()
     assert_true(n_bvh_bytes > 0)
     with handle[].bvh.nodes_buf.map_to_host() as h:
         var gpu_bytes = h.unsafe_ptr()
-        var cpu_bytes = psc[unsafe_offset=0].bvh_nodes_cpu.unsafe_bitcast[UInt8]()
+        var cpu_bytes = psc[].bvh_nodes_cpu.unsafe_bitcast[UInt8]()
         var mismatch = False
         for i in range(n_bvh_bytes):
             if gpu_bytes[unsafe_offset=i] != cpu_bytes[unsafe_offset=i]:
@@ -130,10 +131,10 @@ def test_gpu_upload_scene_round_trips_mesh_and_material_data() raises:
     with handle[].r2c_buf.map_to_host() as h:
         var gpu_r2c = h.unsafe_ptr().unsafe_bitcast[Float32]()
         for i in range(16):
-            assert_true(_close(gpu_r2c[unsafe_offset=i], psc[unsafe_offset=0].camera().raster_data()[unsafe_offset=i]))
+            assert_true(_close(gpu_r2c[unsafe_offset=i], psc[].camera().raster_data()[unsafe_offset=i]))
     with handle[].sobol_buf.map_to_host() as h:
         var gpu_sobol = h.unsafe_ptr().unsafe_bitcast[UInt32]()
-        assert_true(gpu_sobol[unsafe_offset=0] == UInt32(3))
+        assert_true(gpu_sobol[] == UInt32(3))
         assert_true(gpu_sobol[unsafe_offset=1] == UInt32(10))
         assert_true(gpu_sobol[unsafe_offset=N_SOBOL_GPU_WORDS - 1] == sobol[unsafe_offset=N_SOBOL_GPU_WORDS - 1])
 

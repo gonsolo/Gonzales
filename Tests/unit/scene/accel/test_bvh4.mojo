@@ -38,7 +38,7 @@ def _random_scene(n: Int, mut r: _Lcg, extent: Float32) -> List[Point3f]:
 def _compare(n_tris: Int, n_rays: Int, seed: UInt64, min_hits: Int = 0, extent: Float32 = 10.0, alpha: Float32 = 1.0) raises:
     var r = _Lcg(seed)
     var fx = make_triangle_scene(_random_scene(n_tris, r, extent))
-    fx.meshes[unsafe_offset=0].alpha_const = alpha     # < 1: stochastic cut-out, decided by a hash of the ray
+    fx.meshes[].alpha_const = alpha     # < 1: stochastic cut-out, decided by a hash of the ray
     var b4 = build_bvh4(fx.bvh_nodes, n_tris * 2 + 4, fx.prim_ids, n_tris, fx.meshes, fx.materials)
     assert_true(b4[1] > 0)
     var bvh4 = b4[0]
@@ -69,8 +69,8 @@ def _compare(n_tris: Int, n_rays: Int, seed: UInt64, min_hits: Int = 0, extent: 
         var tmax = Float32(1e30) if i % 3 != 0 else r.next() * 1.2 * extent
         traverse_bvh2_core(fx.bvh_nodes, fx.prim_ids, fx.meshes, fx.curves, ray, tmax, res2, motion=MotionTable.none())
         traverse_bvh4_core(bvh4, fx.prim_ids, fx.meshes, fx.curves, ray, tmax, res4, motion=MotionTable.none())
-        var a = res2[unsafe_offset=0]
-        var b = res4[unsafe_offset=0]
+        var a = res2[]
+        var b = res4[]
         if a.hit != b.hit:
             bad += 1
             continue
@@ -122,7 +122,7 @@ def test_bvh4_shadow_rays_skip_interface_material() raises:
     # the table the primitive blocks as before.
     var r = _Lcg(UInt64(5150))
     var fx = make_triangle_scene(_random_scene(200, r, 3.0))
-    fx.materials[unsafe_offset=0].type = MatKind.interface
+    fx.materials[].type = MatKind.interface
     var b4 = build_bvh4(fx.bvh_nodes, 404, fx.prim_ids, 200, fx.meshes, fx.materials)
     var bvh4 = b4[0]
     var n_blocked = 0

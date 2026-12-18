@@ -2,6 +2,7 @@
 next to the RT cores. Fur is thin, nearly straight pieces at every slant; their world-axis boxes are mostly empty. A
 cluster rotates the ray once; distances are the same in both frames, so one tmax serves the box and the curve tests.
 Blender lion: shadow pass 16.5 -> 8.5 s, closest curve hits 8.5 -> 8.1 s."""
+from gonzales.core.ptr import Ptr, untracked, typed_ptr
 from std.atomic import Atomic, Ordering
 from std.bit import count_trailing_zeros, pop_count
 from std.math import ceildiv, sqrt
@@ -27,7 +28,7 @@ from gonzales.scene.shapes.primitives import PrimKind
 comptime CURVE_CLUSTER = 4096       # pieces a cluster covers at most
 
 
-def _leaf_range(nodes: Pointer[BVH2Node, MutUntrackedOrigin], i: Int) -> Tuple[Int, Int]:
+def _leaf_range(nodes: Ptr[BVH2Node], i: Int) -> Tuple[Int, Int]:
     """The PrimIds below node i: a depth-first BVH2's subtree covers one contiguous range."""
     var a = i
     while nodes[unsafe_offset=a].count == Int32(0):
@@ -39,14 +40,14 @@ def _leaf_range(nodes: Pointer[BVH2Node, MutUntrackedOrigin], i: Int) -> Tuple[I
 
 
 @always_inline
-def _in_frame(f: Pointer[Float32, MutUntrackedOrigin], p: Vec3f) -> Vec3f:
-    return Vec3f(f[unsafe_offset=0] * p.x + f[unsafe_offset=1] * p.y + f[unsafe_offset=2] * p.z,
+def _in_frame(f: Ptr[Float32], p: Vec3f) -> Vec3f:
+    return Vec3f(f[] * p.x + f[unsafe_offset=1] * p.y + f[unsafe_offset=2] * p.z,
                  f[unsafe_offset=3] * p.x + f[unsafe_offset=4] * p.y + f[unsafe_offset=5] * p.z,
                  f[unsafe_offset=6] * p.x + f[unsafe_offset=7] * p.y + f[unsafe_offset=8] * p.z)
 
 
-def _fiber_frame(prim_ids: Pointer[PrimId, MutUntrackedOrigin], curves: Pointer[Curve, MutUntrackedOrigin], a: Int, n: Int,
-                 f: Pointer[Float32, MutUntrackedOrigin]):
+def _fiber_frame(prim_ids: Ptr[PrimId], curves: Ptr[Curve], a: Int, n: Int,
+                 f: Ptr[Float32]):
     """Rows x, y, z: z the main axis of sum(|d| u u^T) over the pieces (u = d / |d|), by power iteration."""
     var xx = Float64(0); var xy = Float64(0); var xz = Float64(0); var yy = Float64(0); var yz = Float64(0); var zz = Float64(0)
     var lx = Float64(0); var ly = Float64(0); var lz = Float64(0)
@@ -72,27 +73,27 @@ def _fiber_frame(prim_ids: Pointer[PrimId, MutUntrackedOrigin], curves: Pointer[
     var z = Vec3f(Float32(vx / vl), Float32(vy / vl), Float32(vz / vl))
     var x = _curve_perp_axis(z)
     var y = cross(z, x)
-    f[unsafe_offset=0] = x.x; f[unsafe_offset=1] = x.y; f[unsafe_offset=2] = x.z
+    f[] = x.x; f[unsafe_offset=1] = x.y; f[unsafe_offset=2] = x.z
     f[unsafe_offset=3] = y.x; f[unsafe_offset=4] = y.y; f[unsafe_offset=5] = y.z
     f[unsafe_offset=6] = z.x; f[unsafe_offset=7] = z.y; f[unsafe_offset=8] = z.z
 
 
-def curve_bvh_occluded(cb: CurveBvh, curves: Pointer[Curve, MutUntrackedOrigin],
-                       materials: Pointer[Material, MutUntrackedOrigin], ray: Ray, tmax: Float32) -> Bool:
+def curve_bvh_occluded(cb: CurveBvh, curves: Ptr[Curve],
+                       materials: Ptr[Material], ray: Ray, tmax: Float32) -> Bool:
     return _curve_bvh_walk[True](cb, curves, materials, ray, tmax)[0] >= 0
 
 
-def curve_bvh_closest(cb: CurveBvh, curves: Pointer[Curve, MutUntrackedOrigin],
+def curve_bvh_closest(cb: CurveBvh, curves: Ptr[Curve],
                       ray: Ray, tmax: Float32) -> Tuple[Int, Float32, Float32, Float32]:
     """(PrimId index or -1, t, u, v) of the nearest curve hit before tmax."""
-    return _curve_bvh_walk[False](cb, curves, Pointer[Material, MutUntrackedOrigin].unsafe_dangling(), ray, tmax)
+    return _curve_bvh_walk[False](cb, curves, Ptr[Material].unsafe_dangling(), ray, tmax)
 
 
 @always_inline
 def curve_bvh_prim(cb: CurveBvh, slot: Int) -> PrimId:
     """The type-5 PrimId of a leaf slot curve_bvh_closest returned."""
     var r = cb.refs.unsafe_offset(3 * slot)
-    return PrimId(Int64(r[unsafe_offset=0]), Int64(r[unsafe_offset=1]), Int64(r[unsafe_offset=2]), Int32(-1), PrimKind.curve, Int8(0), Int8(0), Int8(0))
+    return PrimId(Int64(r[]), Int64(r[unsafe_offset=1]), Int64(r[unsafe_offset=2]), Int32(-1), PrimKind.curve, Int8(0), Int8(0), Int8(0))
 
 
 comptime FS = 16                    # floats a cluster's frame takes
@@ -107,7 +108,7 @@ comptime Q_BIAS_BITS = UInt32(0x4B000000)
 # local to its level. Half the size of a BVH2Node; the ray goes into grid units, plus Q_BIAS, once per level. Rounding
 # that origin moves the ray by at most half a step, which the boxes' outward step covers.
 @always_inline                      # invariant only on the GPU: the optimized CPU walk hoisted it above its index test
-def _qnode(qn: Pointer[UInt32, MutUntrackedOrigin], i: Int) -> SIMD[DType.uint32, 4]:
+def _qnode(qn: Ptr[UInt32], i: Int) -> SIMD[DType.uint32, 4]:
     return qn.unsafe_load[width=4, alignment=16 if is_gpu() else 4, invariant=is_gpu()](4 * i)
 
 
@@ -145,7 +146,7 @@ struct CurveWalk(Movable):
     var nx: Bool
     var ny: Bool
     var nz: Bool
-    var qn: Pointer[UInt32, MutUntrackedOrigin]
+    var qn: Ptr[UInt32]
     var slot0: Int
     var in_cluster: Bool
     var to_visit: Int
@@ -173,8 +174,8 @@ struct CurveWalk(Movable):
         self.cur_oc = _q_oc(_qnode(cb.top, 0))
 
     @always_inline
-    def step[any_hit: Bool](mut self, cb: CurveBvh, curves: Pointer[Curve, MutUntrackedOrigin], materials: Pointer[Material, MutUntrackedOrigin],
-                            stack: Pointer[Int32, MutUntrackedOrigin]) -> Bool:
+    def step[any_hit: Bool](mut self, cb: CurveBvh, curves: Ptr[Curve], materials: Ptr[Material],
+                            stack: Ptr[Int32]) -> Bool:
         """One node or leaf; True when the walk is over (best, tmax, bu, bv hold its result)."""
         var pop = False
         if self.cur_oc[1] > 0:
@@ -207,7 +208,7 @@ struct CurveWalk(Movable):
                         if _shadow_is_null_material(materials, Int64(r[unsafe_offset=2])):
                             continue
                     var id2 = Int(r[unsafe_offset=1])
-                    var h = intersect_curve(self.wo, self.wd, curve_at(curves, Int(r[unsafe_offset=0])), id2 // 8, id2 % 8, self.tmax)
+                    var h = intersect_curve(self.wo, self.wd, curve_at(curves, Int(r[])), id2 // 8, id2 % 8, self.tmax)
                     if h[0]:
                         self.best = off + j; self.tmax = h[1]; self.bu = h[2]; self.bv = h[3]
                         comptime if any_hit:
@@ -250,11 +251,11 @@ struct CurveWalk(Movable):
         return False
 
 
-def _curve_bvh_walk[any_hit: Bool](cb: CurveBvh, curves: Pointer[Curve, MutUntrackedOrigin],
-                                   materials: Pointer[Material, MutUntrackedOrigin], ray: Ray, tmax_in: Float32) -> Tuple[Int, Float32, Float32, Float32]:
+def _curve_bvh_walk[any_hit: Bool](cb: CurveBvh, curves: Ptr[Curve],
+                                   materials: Ptr[Material], ray: Ray, tmax_in: Float32) -> Tuple[Int, Float32, Float32, Float32]:
     var stack = stack_allocation[WALK_STACK, Int32]()
     var w = CurveWalk(cb, ray, tmax_in)
-    while not w.step[any_hit](cb, curves, materials, stack.unsafe_origin_cast[MutUntrackedOrigin]()):
+    while not w.step[any_hit](cb, curves, materials, untracked(stack)):
         pass
     return (w.best, w.tmax, w.bu, w.bv)
 
@@ -271,7 +272,7 @@ struct CurveBvhDev(Movable):
 
 
 @always_inline
-def _prim_box[framed: Bool](p: PrimId, curves: Pointer[Curve, MutUntrackedOrigin], f: Pointer[Float32, MutUntrackedOrigin]) -> Tuple[SIMD[DType.float32, 4], SIMD[DType.float32, 4]]:
+def _prim_box[framed: Bool](p: PrimId, curves: Ptr[Curve], f: Ptr[Float32]) -> Tuple[SIMD[DType.float32, 4], SIMD[DType.float32, 4]]:
     var curve = curve_at(curves, Int(p.id1))
     var lo = SIMD[DType.float32, 4](Float32(1e30))
     var hi = SIMD[DType.float32, 4](Float32(-1e30))
@@ -287,13 +288,13 @@ def _prim_box[framed: Bool](p: PrimId, curves: Pointer[Curve, MutUntrackedOrigin
 
 
 @always_inline
-def _put_box(out_b: Pointer[Float32, MutUntrackedOrigin], i: Int, lo: SIMD[DType.float32, 4], hi: SIMD[DType.float32, 4]):
+def _put_box(out_b: Ptr[Float32], i: Int, lo: SIMD[DType.float32, 4], hi: SIMD[DType.float32, 4]):
     for q in range(3):
         out_b[unsafe_offset=6 * i + q] = lo[q]; out_b[unsafe_offset=6 * i + 3 + q] = hi[q]
 
 
-def _world_boxes_kernel(prim_ids: Pointer[PrimId, MutUntrackedOrigin], curves: Pointer[Curve, MutUntrackedOrigin], a_dp: Int64, n_dp: Int64,
-                        boxes: Pointer[Float32, MutUntrackedOrigin]):
+def _world_boxes_kernel(prim_ids: Ptr[PrimId], curves: Ptr[Curve], a_dp: Int64, n_dp: Int64,
+                        boxes: Ptr[Float32]):
     var k = _tid()
     if k < Int(n_dp):
         var b = _prim_box[False](prim_ids[unsafe_offset=Int(a_dp) + k], curves, boxes)
@@ -304,12 +305,12 @@ comptime NB = 12                    # SAH buckets, as bvh._bvh_split
 
 
 @always_inline
-def _seg_at(seg: Pointer[Int32, MutUntrackedOrigin], i: Int, n: Int) -> Int32:
+def _seg_at(seg: Ptr[Int32], i: Int, n: Int) -> Int32:
     return seg[unsafe_offset=i] if i < n else Int32(-1)
 
 
-def _seg_kernel(starts: Pointer[Int32, MutUntrackedOrigin], ends: Pointer[Int32, MutUntrackedOrigin], k_dp: Int64, n_dp: Int64,
-                seg: Pointer[Int32, MutUntrackedOrigin]):
+def _seg_kernel(starts: Ptr[Int32], ends: Ptr[Int32], k_dp: Int64, n_dp: Int64,
+                seg: Ptr[Int32]):
     """seg[i]: the pending node whose range holds position i, or -1."""
     var i = _tid()
     if i >= Int(n_dp):
@@ -318,7 +319,7 @@ def _seg_kernel(starts: Pointer[Int32, MutUntrackedOrigin], ends: Pointer[Int32,
     seg[unsafe_offset=i] = Int32(s) if i >= Int(starts[unsafe_offset=s]) and i < Int(ends[unsafe_offset=s]) else Int32(-1)
 
 
-def _fill_kernel(p: Pointer[Int32, MutUntrackedOrigin], n_dp: Int64, stride_dp: Int64, hi_dp: Int64):
+def _fill_kernel(p: Ptr[Int32], n_dp: Int64, stride_dp: Int64, hi_dp: Int64):
     """Records of `stride` ints: the first `hi` +inf (as _ord, for atomic minima), the rest 0."""
     var t = _tid()
     if t < Int(n_dp):
@@ -326,14 +327,14 @@ def _fill_kernel(p: Pointer[Int32, MutUntrackedOrigin], n_dp: Int64, stride_dp: 
 
 
 @always_inline
-def _centroid(wbox: Pointer[Float32, MutUntrackedOrigin], prim: Int) -> SIMD[DType.float32, 4]:
+def _centroid(wbox: Ptr[Float32], prim: Int) -> SIMD[DType.float32, 4]:
     var b = wbox.unsafe_offset(6 * prim)
-    return SIMD[DType.float32, 4](b[unsafe_offset=0] + b[unsafe_offset=3], b[unsafe_offset=1] + b[unsafe_offset=4], b[unsafe_offset=2] + b[unsafe_offset=5],
+    return SIMD[DType.float32, 4](b[] + b[unsafe_offset=3], b[unsafe_offset=1] + b[unsafe_offset=4], b[unsafe_offset=2] + b[unsafe_offset=5],
                                   Float32(0)) * Float32(0.5)
 
 
-def _node_bounds_kernel(wbox: Pointer[Float32, MutUntrackedOrigin], perm: Pointer[Int32, MutUntrackedOrigin], seg: Pointer[Int32, MutUntrackedOrigin],
-                        n_dp: Int64, nb: Pointer[Int32, MutUntrackedOrigin]):
+def _node_bounds_kernel(wbox: Ptr[Float32], perm: Ptr[Int32], seg: Ptr[Int32],
+                        n_dp: Int64, nb: Ptr[Int32]):
     """Per pending node: box min, box max, centroid min, centroid max (12 ordered ints); a block inside one node reduces first."""
     var n = Int(n_dp)
     var i = _tid()
@@ -342,7 +343,7 @@ def _node_bounds_kernel(wbox: Pointer[Float32, MutUntrackedOrigin], perm: Pointe
     if s >= 0:
         var b = wbox.unsafe_offset(6 * Int(perm[unsafe_offset=i]))
         var c = _centroid(wbox, Int(perm[unsafe_offset=i]))
-        v = SIMD[DType.float32, 16](b[unsafe_offset=0], b[unsafe_offset=1], b[unsafe_offset=2], -b[unsafe_offset=3], -b[unsafe_offset=4], -b[unsafe_offset=5],
+        v = SIMD[DType.float32, 16](b[], b[unsafe_offset=1], b[unsafe_offset=2], -b[unsafe_offset=3], -b[unsafe_offset=4], -b[unsafe_offset=5],
                                     c[0], c[1], c[2], -c[0], -c[1], -c[2], 0, 0, 0, 0)
     var first = Int(block_idx.x) * TPB
     var s0 = Int(_seg_at(seg, first, n))
@@ -371,9 +372,9 @@ def _bucket(c: SIMD[DType.float32, 4], axis: Int, cmin: Float32, inv: Float32) -
     return min(max(Int(Float32(NB) * ((c[axis] - cmin) * inv)), 0), NB - 1)
 
 
-def _bin_kernel(wbox: Pointer[Float32, MutUntrackedOrigin], perm: Pointer[Int32, MutUntrackedOrigin], seg: Pointer[Int32, MutUntrackedOrigin], n_dp: Int64,
-                axis: Pointer[Int32, MutUntrackedOrigin], cmin: Pointer[Float32, MutUntrackedOrigin], inv: Pointer[Float32, MutUntrackedOrigin],
-                bins: Pointer[Int32, MutUntrackedOrigin]):
+def _bin_kernel(wbox: Ptr[Float32], perm: Ptr[Int32], seg: Ptr[Int32], n_dp: Int64,
+                axis: Ptr[Int32], cmin: Ptr[Float32], inv: Ptr[Float32],
+                bins: Ptr[Int32]):
     """Per splitting node (axis >= 0) and bucket: box min, negated box max (ordered ints), count. A block inside one node
     bins in shared memory first."""
     var n = Int(n_dp)
@@ -415,10 +416,10 @@ def _bin_kernel(wbox: Pointer[Float32, MutUntrackedOrigin], perm: Pointer[Int32,
                 _ = Atomic.min[ordering=Ordering.relaxed](g, sh[unsafe_offset=k])
 
 
-def _partition_kernel(wbox: Pointer[Float32, MutUntrackedOrigin], perm: Pointer[Int32, MutUntrackedOrigin], perm2: Pointer[Int32, MutUntrackedOrigin],
-                      seg: Pointer[Int32, MutUntrackedOrigin], n_dp: Int64, axis: Pointer[Int32, MutUntrackedOrigin], cmin: Pointer[Float32, MutUntrackedOrigin],
-                      inv: Pointer[Float32, MutUntrackedOrigin], split: Pointer[Int32, MutUntrackedOrigin], starts: Pointer[Int32, MutUntrackedOrigin],
-                      nleft: Pointer[Int32, MutUntrackedOrigin], cursor: Pointer[Int32, MutUntrackedOrigin]):
+def _partition_kernel(wbox: Ptr[Float32], perm: Ptr[Int32], perm2: Ptr[Int32],
+                      seg: Ptr[Int32], n_dp: Int64, axis: Ptr[Int32], cmin: Ptr[Float32],
+                      inv: Ptr[Float32], split: Ptr[Int32], starts: Ptr[Int32],
+                      nleft: Ptr[Int32], cursor: Ptr[Int32]):
     """Splitting nodes: buckets <= split first (split -1: the first nleft positions, a median cut); the rest stay. Each warp
     takes its places on a side with one atomic."""
     var n = Int(n_dp)
@@ -451,8 +452,8 @@ def _partition_kernel(wbox: Pointer[Float32, MutUntrackedOrigin], perm: Pointer[
         perm2[unsafe_offset=pos] = p
 
 
-def _frames_kernel(prim_ids: Pointer[PrimId, MutUntrackedOrigin], curves: Pointer[Curve, MutUntrackedOrigin], a_dp: Int64,
-                   pslot: Pointer[Int32, MutUntrackedOrigin], cl_lo: Pointer[Int32, MutUntrackedOrigin], frames: Pointer[Float32, MutUntrackedOrigin]):
+def _frames_kernel(prim_ids: Ptr[PrimId], curves: Ptr[Curve], a_dp: Int64,
+                   pslot: Ptr[Int32], cl_lo: Ptr[Int32], frames: Ptr[Float32]):
     """_fiber_frame, one block per cluster."""
     var c = Int(block_idx.x)
     var k = Int(thread_idx.x)
@@ -494,15 +495,15 @@ def _frames_kernel(prim_ids: Pointer[PrimId, MutUntrackedOrigin], curves: Pointe
     var x = _curve_perp_axis(z)
     var y = cross(z, x)
     var f = frames.unsafe_offset(FS * c)
-    f[unsafe_offset=0] = x.x; f[unsafe_offset=1] = x.y; f[unsafe_offset=2] = x.z
+    f[] = x.x; f[unsafe_offset=1] = x.y; f[unsafe_offset=2] = x.z
     f[unsafe_offset=3] = y.x; f[unsafe_offset=4] = y.y; f[unsafe_offset=5] = y.z
     f[unsafe_offset=6] = z.x; f[unsafe_offset=7] = z.y; f[unsafe_offset=8] = z.z
 
 
-def _frame_boxes_kernel(prim_ids: Pointer[PrimId, MutUntrackedOrigin], curves: Pointer[Curve, MutUntrackedOrigin], a_dp: Int64,
-                        pslot: Pointer[Int32, MutUntrackedOrigin], cl_lo: Pointer[Int32, MutUntrackedOrigin], nc_dp: Int64,
-                        frames: Pointer[Float32, MutUntrackedOrigin], n_dp: Int64, widx: Pointer[Int32, MutUntrackedOrigin],
-                        wmin: Pointer[Float32, MutUntrackedOrigin], wmax: Pointer[Float32, MutUntrackedOrigin]):
+def _frame_boxes_kernel(prim_ids: Ptr[PrimId], curves: Ptr[Curve], a_dp: Int64,
+                        pslot: Ptr[Int32], cl_lo: Ptr[Int32], nc_dp: Int64,
+                        frames: Ptr[Float32], n_dp: Int64, widx: Ptr[Int32],
+                        wmin: Ptr[Float32], wmax: Ptr[Float32]):
     """Each piece's box in its cluster's frame, as build_bvh2's work arrays (indices local to the cluster)."""
     var j = _tid()
     if j >= Int(n_dp):
@@ -518,7 +519,7 @@ comptime CW = 4                     # clusters a block, a warp each
 
 
 @always_inline
-def _put_qnode(nodes: Pointer[UInt32, MutUntrackedOrigin], i: Int, bmin: Point3f, bmax: Point3f, qo: SIMD[DType.float32, 4],
+def _put_qnode(nodes: Ptr[UInt32], i: Int, bmin: Point3f, bmax: Point3f, qo: SIMD[DType.float32, 4],
                qs: SIMD[DType.float32, 4], link: UInt32):
     """A box rounded outward by a step more onto the cluster's grid."""
     var l = max((SIMD[DType.float32, 4](bmin.x, bmin.y, bmin.z, 0) - qo) / qs - Float32(1), SIMD[DType.float32, 4](0)).cast[DType.uint32]()
@@ -526,11 +527,11 @@ def _put_qnode(nodes: Pointer[UInt32, MutUntrackedOrigin], i: Int, bmin: Point3f
     nodes.unsafe_store(4 * i, SIMD[DType.uint32, 4](l[0] | (l[1] << 16), l[2] | (h[0] << 16), h[1] | (h[2] << 16), link))
 
 
-def _sah_clusters_kernel(cl_lo: Pointer[Int32, MutUntrackedOrigin], nc_dp: Int64, widx: Pointer[Int32, MutUntrackedOrigin], wtmp: Pointer[Int32, MutUntrackedOrigin],
-                         wmin: Pointer[Float32, MutUntrackedOrigin], wmax: Pointer[Float32, MutUntrackedOrigin], nodes: Pointer[UInt32, MutUntrackedOrigin],
-                         frames: Pointer[Float32, MutUntrackedOrigin], roots: Pointer[Int32, MutUntrackedOrigin], pslot: Pointer[Int32, MutUntrackedOrigin], a_dp: Int64,
-                         prim_ids: Pointer[PrimId, MutUntrackedOrigin], refs: Pointer[Int32, MutUntrackedOrigin],
-                         top_cl: Pointer[Int32, MutUntrackedOrigin]):
+def _sah_clusters_kernel(cl_lo: Ptr[Int32], nc_dp: Int64, widx: Ptr[Int32], wtmp: Ptr[Int32],
+                         wmin: Ptr[Float32], wmax: Ptr[Float32], nodes: Ptr[UInt32],
+                         frames: Ptr[Float32], roots: Ptr[Int32], pslot: Ptr[Int32], a_dp: Int64,
+                         prim_ids: Ptr[PrimId], refs: Ptr[Int32],
+                         top_cl: Ptr[Int32]):
     """bvh._bvh_split's binned SAH, depth-first as build_bvh2_node, a warp per cluster; cluster c's nodes (_qnode) go to
     [2 lo, 2 hi), the grid of their boxes (from the root's) to its frame."""
     var lane = Int(lane_id())
@@ -674,7 +675,7 @@ def _sah_clusters_kernel(cl_lo: Pointer[Int32, MutUntrackedOrigin], nc_dp: Int64
     for k in range(lane, n, WARP_SIZE):
         var p = prim_ids[unsafe_offset=Int(a_dp) + Int(pslot[unsafe_offset=lo + Int(idx[unsafe_offset=k])])]
         var r = refs.unsafe_offset(3 * (lo + k))
-        r[unsafe_offset=0] = Int32(p.id1); r[unsafe_offset=1] = Int32(p.id2); r[unsafe_offset=2] = Int32(p.materialIndex)
+        r[] = Int32(p.id1); r[unsafe_offset=1] = Int32(p.id2); r[unsafe_offset=2] = Int32(p.materialIndex)
 
 
 def _dev_ints(ctx: DeviceContext, values: List[Int]) raises -> DeviceBuffer[DType.uint8]:
@@ -757,10 +758,10 @@ def _sah_top(ctx: DeviceContext, mut wbox: DeviceBuffer[DType.uint8], n: Int) ra
         for q in range(k):
             st.append(nstart[pending[q]]); en.append(nend[pending[q]])
         var sb = _dev_ints(ctx, st); var eb = _dev_ints(ctx, en)
-        ctx.enqueue_function[_seg_kernel](_p[Int32](sb), _p[Int32](eb), Int64(k), Int64(n), _p[Int32](seg), grid_dim=ceildiv(n, TPB), block_dim=TPB)
+        ctx.enqueue_function[_seg_kernel](typed_ptr[Int32](sb), typed_ptr[Int32](eb), Int64(k), Int64(n), typed_ptr[Int32](seg), grid_dim=ceildiv(n, TPB), block_dim=TPB)
         var nb = _buf[Int32](ctx, 12 * k)
-        ctx.enqueue_function[_fill_kernel](_p[Int32](nb), Int64(12 * k), Int64(12), Int64(12), grid_dim=ceildiv(12 * k, TPB), block_dim=TPB)
-        ctx.enqueue_function[_node_bounds_kernel](_p[Float32](wbox), _p[Int32](perm), _p[Int32](seg), Int64(n), _p[Int32](nb), grid_dim=ceildiv(n, TPB), block_dim=TPB)
+        ctx.enqueue_function[_fill_kernel](typed_ptr[Int32](nb), Int64(12 * k), Int64(12), Int64(12), grid_dim=ceildiv(12 * k, TPB), block_dim=TPB)
+        ctx.enqueue_function[_node_bounds_kernel](typed_ptr[Float32](wbox), typed_ptr[Int32](perm), typed_ptr[Int32](seg), Int64(n), typed_ptr[Int32](nb), grid_dim=ceildiv(n, TPB), block_dim=TPB)
         var nbh = _host_ints(ctx, nb, 12 * k)
         var ax = List[Int](); var cm = List[Float32](); var iv = List[Float32]()
         var any_split = False
@@ -786,9 +787,9 @@ def _sah_top(ctx: DeviceContext, mut wbox: DeviceBuffer[DType.uint8], n: Int) ra
             break
         var axb = _dev_ints(ctx, ax); var cmb = _floats(ctx, cm); var ivb = _floats(ctx, iv)
         var bins = _buf[Int32](ctx, 7 * NB * k)
-        ctx.enqueue_function[_fill_kernel](_p[Int32](bins), Int64(7 * NB * k), Int64(7), Int64(6), grid_dim=ceildiv(7 * NB * k, TPB), block_dim=TPB)
-        ctx.enqueue_function[_bin_kernel](_p[Float32](wbox), _p[Int32](perm), _p[Int32](seg), Int64(n), _p[Int32](axb), _p[Float32](cmb), _p[Float32](ivb),
-                                          _p[Int32](bins), grid_dim=ceildiv(n, TPB), block_dim=TPB)
+        ctx.enqueue_function[_fill_kernel](typed_ptr[Int32](bins), Int64(7 * NB * k), Int64(7), Int64(6), grid_dim=ceildiv(7 * NB * k, TPB), block_dim=TPB)
+        ctx.enqueue_function[_bin_kernel](typed_ptr[Float32](wbox), typed_ptr[Int32](perm), typed_ptr[Int32](seg), Int64(n), typed_ptr[Int32](axb), typed_ptr[Float32](cmb), typed_ptr[Float32](ivb),
+                                          typed_ptr[Int32](bins), grid_dim=ceildiv(n, TPB), block_dim=TPB)
         var bh = _host_ints(ctx, bins, 7 * NB * k)
         var split = List[Int](); var nleft = List[Int]()
         var next = List[Int]()
@@ -834,8 +835,8 @@ def _sah_top(ctx: DeviceContext, mut wbox: DeviceBuffer[DType.uint8], n: Int) ra
         var spb = _dev_ints(ctx, split); var nlb = _dev_ints(ctx, nleft)
         var cur = _buf[Int32](ctx, 2 * k)
         ctx.enqueue_memset(cur, 0)
-        ctx.enqueue_function[_partition_kernel](_p[Float32](wbox), _p[Int32](perm), _p[Int32](perm2), _p[Int32](seg), Int64(n), _p[Int32](axb), _p[Float32](cmb),
-                                                _p[Float32](ivb), _p[Int32](spb), _p[Int32](sb), _p[Int32](nlb), _p[Int32](cur), grid_dim=ceildiv(n, TPB), block_dim=TPB)
+        ctx.enqueue_function[_partition_kernel](typed_ptr[Float32](wbox), typed_ptr[Int32](perm), typed_ptr[Int32](perm2), typed_ptr[Int32](seg), Int64(n), typed_ptr[Int32](axb), typed_ptr[Float32](cmb),
+                                                typed_ptr[Float32](ivb), typed_ptr[Int32](spb), typed_ptr[Int32](sb), typed_ptr[Int32](nlb), typed_ptr[Int32](cur), grid_dim=ceildiv(n, TPB), block_dim=TPB)
         ctx.synchronize()
         swap(perm, perm2)
         _ = sb^; _ = eb^; _ = nb^; _ = axb^; _ = cmb^; _ = ivb^; _ = bins^; _ = spb^; _ = nlb^; _ = cur^
@@ -868,11 +869,11 @@ def _sort_by(mut idx: List[Int], key: List[Int]):
         idx[j + 1] = v
 
 
-def gpu_build_curve_bvh(ctx: DeviceContext, prim_ids: Pointer[PrimId, MutUntrackedOrigin], curves: Pointer[Curve, MutUntrackedOrigin],
+def gpu_build_curve_bvh(ctx: DeviceContext, prim_ids: Ptr[PrimId], curves: Ptr[Curve],
                         a: Int, n: Int) raises -> CurveBvhDev:
     """The curve PrimIds [a, a + n) cut by binned SAH into clusters, each with a binned-SAH BVH in its fiber frame."""
     var wbox = _buf[Float32](ctx, 6 * n)
-    ctx.enqueue_function[_world_boxes_kernel](prim_ids, curves, Int64(a), Int64(n), _p[Float32](wbox), grid_dim=ceildiv(n, TPB), block_dim=TPB)
+    ctx.enqueue_function[_world_boxes_kernel](prim_ids, curves, Int64(a), Int64(n), typed_ptr[Float32](wbox), grid_dim=ceildiv(n, TPB), block_dim=TPB)
     var t = _sah_top(ctx, wbox, n)
     var nc = len(t.cl_lo) - 1
     if nc > 0xFFFF:
@@ -894,22 +895,22 @@ def gpu_build_curve_bvh(ctx: DeviceContext, prim_ids: Pointer[PrimId, MutUntrack
     swap(pslot, t.perm)
     _ = wbox^
     var frames = _buf[Float32](ctx, FS * nc)
-    ctx.enqueue_function[_frames_kernel](prim_ids, curves, Int64(a), _p[Int32](pslot), _p[Int32](cl_lo), _p[Float32](frames), grid_dim=nc, block_dim=TPB)
+    ctx.enqueue_function[_frames_kernel](prim_ids, curves, Int64(a), typed_ptr[Int32](pslot), typed_ptr[Int32](cl_lo), typed_ptr[Float32](frames), grid_dim=nc, block_dim=TPB)
     var widx = _buf[Int32](ctx, n); var wmin = _buf[Float32](ctx, 3 * n); var wmax = _buf[Float32](ctx, 3 * n)
-    ctx.enqueue_function[_frame_boxes_kernel](prim_ids, curves, Int64(a), _p[Int32](pslot), _p[Int32](cl_lo), Int64(nc), _p[Float32](frames), Int64(n),
-                                              _p[Int32](widx), _p[Float32](wmin), _p[Float32](wmax), grid_dim=ceildiv(n, TPB), block_dim=TPB)
+    ctx.enqueue_function[_frame_boxes_kernel](prim_ids, curves, Int64(a), typed_ptr[Int32](pslot), typed_ptr[Int32](cl_lo), Int64(nc), typed_ptr[Float32](frames), Int64(n),
+                                              typed_ptr[Int32](widx), typed_ptr[Float32](wmin), typed_ptr[Float32](wmax), grid_dim=ceildiv(n, TPB), block_dim=TPB)
     var nodes = _buf[UInt32](ctx, 8 * n)
     var roots = _buf[Int32](ctx, nc)
     var refs = _buf[Int32](ctx, 3 * n)
     var top_cl = _buf[Int32](ctx, nc)
     var wtmp = _buf[Int32](ctx, n)
-    ctx.enqueue_function[_sah_clusters_kernel](_p[Int32](cl_lo), Int64(nc), _p[Int32](widx), _p[Int32](wtmp), _p[Float32](wmin), _p[Float32](wmax),
-                                               _p[UInt32](nodes), _p[Float32](frames), _p[Int32](roots), _p[Int32](pslot), Int64(a), prim_ids, _p[Int32](refs), _p[Int32](top_cl),
+    ctx.enqueue_function[_sah_clusters_kernel](typed_ptr[Int32](cl_lo), Int64(nc), typed_ptr[Int32](widx), typed_ptr[Int32](wtmp), typed_ptr[Float32](wmin), typed_ptr[Float32](wmax),
+                                               typed_ptr[UInt32](nodes), typed_ptr[Float32](frames), typed_ptr[Int32](roots), typed_ptr[Int32](pslot), Int64(a), prim_ids, typed_ptr[Int32](refs), typed_ptr[Int32](top_cl),
                                                grid_dim=ceildiv(nc, CW), block_dim=CW * WARP_SIZE)
     ctx.synchronize()
     _ = widx^; _ = wtmp^; _ = wmin^; _ = wmax^; _ = pslot^; _ = cl_lo^
     var bufs = List[DeviceBuffer[DType.uint8]]()
     bufs.append(top^); bufs.append(top_cl^); bufs.append(frames^); bufs.append(roots^); bufs.append(nodes^); bufs.append(refs^)
-    var cb = CurveBvh(_p[UInt32](bufs[0]), _p[Int32](bufs[1]), _p[Float32](bufs[2]), _p[Int32](bufs[3]), _p[UInt32](bufs[4]), _p[Int32](bufs[5]), Int32(nc),
+    var cb = CurveBvh(typed_ptr[UInt32](bufs[0]), typed_ptr[Int32](bufs[1]), typed_ptr[Float32](bufs[2]), typed_ptr[Int32](bufs[3]), typed_ptr[UInt32](bufs[4]), typed_ptr[Int32](bufs[5]), Int32(nc),
                       SIMD[DType.float32, 8](qo[0], qo[1], qo[2], qs[0], qs[1], qs[2], 0, 0))
     return CurveBvhDev(cb, bufs^)

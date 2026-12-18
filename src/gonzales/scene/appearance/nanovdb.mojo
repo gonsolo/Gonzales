@@ -54,36 +54,37 @@ correctly, so the 32.9 offsets above apply. If that ever stops being true
 the differential harness catches it immediately rather than silently
 returning wrong densities.
 """
+from gonzales.core.ptr import Ptr
 from std.ffi import external_call
 
 # ── Loading (C bridge, host only) ────────────────────────────────────────
 
-def nvdb_load(path: Pointer[UInt8, MutUntrackedOrigin], n: Int32) -> Pointer[UInt8, MutUntrackedOrigin]:
+def nvdb_load(path: Ptr[UInt8], n: Int32) -> Ptr[UInt8]:
     """Opens a .nvdb and returns an opaque handle, or a null-ish pointer on
     failure. The handle owns the DECOMPRESSED grid blob (the on-disk one is
     codec-compressed -- every scene asset here is ZIP)."""
-    return external_call["nvdb_load", Pointer[UInt8, MutUntrackedOrigin]](path, n)
+    return external_call["nvdb_load", Ptr[UInt8]](path, n)
 
-def nvdb_data(handle: Pointer[UInt8, MutUntrackedOrigin]) -> Pointer[UInt8, MutUntrackedOrigin]:
+def nvdb_data(handle: Ptr[UInt8]) -> Ptr[UInt8]:
     """The flat grid blob. memcpy-able straight to the GPU."""
-    return external_call["nvdb_data", Pointer[UInt8, MutUntrackedOrigin]](handle)
+    return external_call["nvdb_data", Ptr[UInt8]](handle)
 
-def nvdb_size(handle: Pointer[UInt8, MutUntrackedOrigin]) -> Int64:
+def nvdb_size(handle: Ptr[UInt8]) -> Int64:
     return external_call["nvdb_size", Int64](handle)
 
-def nvdb_free(handle: Pointer[UInt8, MutUntrackedOrigin]):
+def nvdb_free(handle: Ptr[UInt8]):
     external_call["nvdb_free", NoneType](handle)
 
 # ── Test oracle (C bridge, host only -- NOT for rendering) ───────────────
 
-def nvdb_active_count(handle: Pointer[UInt8, MutUntrackedOrigin]) -> Int64:
+def nvdb_active_count(handle: Ptr[UInt8]) -> Int64:
     """Count of LEAF-RESIDENT active voxels -- deliberately not the grid's
     activeVoxelCount(), which also counts voxels covered by active upper
     tiles that `nvdb_active_coord` cannot enumerate."""
     return external_call["nvdb_active_count", Int64](handle)
 
-def nvdb_active_coord(handle: Pointer[UInt8, MutUntrackedOrigin], n: Int64,
-                      out3: Pointer[Int32, MutUntrackedOrigin]):
+def nvdb_active_coord(handle: Ptr[UInt8], n: Int64,
+                      out3: Ptr[Int32]):
     """Coordinate of the n-th leaf-resident active voxel. Deterministic for
     a given blob. Needed because uniform random sampling of the index bbox
     mostly lands in empty space on a sparse grid -- a stub that always
@@ -92,35 +93,35 @@ def nvdb_active_coord(handle: Pointer[UInt8, MutUntrackedOrigin], n: Int64,
 
 # ── Metadata needed to plug an .nvdb grid into a Medium (host only) ────
 
-def nvdb_load_named(path: Pointer[UInt8, MutUntrackedOrigin],
-                    grid_name: Pointer[UInt8, MutUntrackedOrigin]) -> Pointer[UInt8, MutUntrackedOrigin]:
+def nvdb_load_named(path: Ptr[UInt8],
+                    grid_name: Ptr[UInt8]) -> Ptr[UInt8]:
     """Load one named grid from a multi-grid .nvdb. Null (0) if absent -- an
     emissive-volume caller treats that as "this medium has no temperature
     grid" rather than an error."""
-    return external_call["nvdb_load_named", Pointer[UInt8, MutUntrackedOrigin]](path, grid_name)
+    return external_call["nvdb_load_named", Ptr[UInt8]](path, grid_name)
 
-def nvdb_index_bbox(handle: Pointer[UInt8, MutUntrackedOrigin],
-                    out_min3: Pointer[Int32, MutUntrackedOrigin],
-                    out_max3: Pointer[Int32, MutUntrackedOrigin]):
+def nvdb_index_bbox(handle: Ptr[UInt8],
+                    out_min3: Ptr[Int32],
+                    out_max3: Ptr[Int32]):
     """The grid's indexBBox (inclusive), for the cheap reject
     nvdb_sample_density does before touching the blob at all."""
     external_call["nvdb_index_bbox", NoneType](handle, out_min3, out_max3)
 
-def nvdb_value_range(handle: Pointer[UInt8, MutUntrackedOrigin],
-                     out_min: Pointer[Float32, MutUntrackedOrigin],
-                     out_max: Pointer[Float32, MutUntrackedOrigin]):
+def nvdb_value_range(handle: Ptr[UInt8],
+                     out_min: Ptr[Float32],
+                     out_max: Ptr[Float32]):
     """Root-node min/max -- the majorant used for delta-tracking free-flight
     sampling. Coarser than a per-leaf majorant would be; a documented v1
     scope choice, see project_nanovdb_media memory."""
     external_call["nvdb_value_range", NoneType](handle, out_min, out_max)
 
-def nvdb_map_invmatf(handle: Pointer[UInt8, MutUntrackedOrigin],
-                     out9: Pointer[Float32, MutUntrackedOrigin]):
+def nvdb_map_invmatf(handle: Ptr[UInt8],
+                     out9: Ptr[Float32]):
     """World-to-index 3x3 (row-major), PNanoVDB's inverse Map matrix."""
     external_call["nvdb_map_invmatf", NoneType](handle, out9)
 
-def nvdb_map_vecf(handle: Pointer[UInt8, MutUntrackedOrigin],
-                  out3: Pointer[Float32, MutUntrackedOrigin]):
+def nvdb_map_vecf(handle: Ptr[UInt8],
+                  out3: Ptr[Float32]):
     """World-to-index translation, PNanoVDB's Map vecF (subtracted before
     the inverse matrix multiply -- see pnanovdb_map_apply_inverse)."""
     external_call["nvdb_map_vecf", NoneType](handle, out3)
@@ -174,20 +175,20 @@ comptime NVDB_UPPER_DIM = 4096
 comptime NVDB_LEAF_OFF_TABLE = 96
 
 @always_inline
-def _nvdb_u32(blob: Pointer[UInt8, MutUntrackedOrigin], off: Int) -> UInt32:
-    return (blob.unsafe_offset(off)).unsafe_bitcast[UInt32]()[unsafe_offset=0]
+def _nvdb_u32(blob: Ptr[UInt8], off: Int) -> UInt32:
+    return (blob.unsafe_offset(off)).unsafe_bitcast[UInt32]()[]
 
 @always_inline
-def _nvdb_u64(blob: Pointer[UInt8, MutUntrackedOrigin], off: Int) -> UInt64:
-    return (blob.unsafe_offset(off)).unsafe_bitcast[UInt64]()[unsafe_offset=0]
+def _nvdb_u64(blob: Ptr[UInt8], off: Int) -> UInt64:
+    return (blob.unsafe_offset(off)).unsafe_bitcast[UInt64]()[]
 
 @always_inline
-def _nvdb_i64(blob: Pointer[UInt8, MutUntrackedOrigin], off: Int) -> Int64:
-    return (blob.unsafe_offset(off)).unsafe_bitcast[Int64]()[unsafe_offset=0]
+def _nvdb_i64(blob: Ptr[UInt8], off: Int) -> Int64:
+    return (blob.unsafe_offset(off)).unsafe_bitcast[Int64]()[]
 
 @always_inline
-def _nvdb_f32(blob: Pointer[UInt8, MutUntrackedOrigin], off: Int) -> Float32:
-    return (blob.unsafe_offset(off)).unsafe_bitcast[Float32]()[unsafe_offset=0]
+def _nvdb_f32(blob: Ptr[UInt8], off: Int) -> Float32:
+    return (blob.unsafe_offset(off)).unsafe_bitcast[Float32]()[]
 
 @always_inline
 def _nvdb_coord_to_key(i: Int32, j: Int32, k: Int32) -> UInt64:
@@ -255,12 +256,12 @@ def _nvdb_leaf_offset(i: Int32, j: Int32, k: Int32) -> Int:
     return Int(((i & 7) << 6) + ((j & 7) << 3) + (k & 7))
 
 @always_inline
-def _nvdb_mask_is_on(blob: Pointer[UInt8, MutUntrackedOrigin], mask_base: Int, bit: Int) -> Bool:
+def _nvdb_mask_is_on(blob: Ptr[UInt8], mask_base: Int, bit: Int) -> Bool:
     var word = _nvdb_u32(blob, mask_base + 4 * (bit >> 5))
     return (word & (UInt32(1) << UInt32(bit & 31))) != UInt32(0)
 
 def nvdb_sample_index(
-    blob: Pointer[UInt8, MutUntrackedOrigin],
+    blob: Ptr[UInt8],
     i: Int32, j: Int32, k: Int32,
 ) -> Float32:
     """Value at index-space voxel (i,j,k), or the background value outside
@@ -318,7 +319,7 @@ def nvdb_sample_index(
 
 
 def nvdb_majorant_at(
-    blob: Pointer[UInt8, MutUntrackedOrigin],
+    blob: Ptr[UInt8],
     i: Int32, j: Int32, k: Int32,
 ) -> SIMD[DType.float32, 2]:
     """LOCAL majorant at index-space (i,j,k): returns (max_value, extent),
@@ -399,7 +400,7 @@ def nvdb_majorant_at(
 
 @always_inline
 def nvdb_leaf_base(
-    blob: Pointer[UInt8, MutUntrackedOrigin],
+    blob: Ptr[UInt8],
     i: Int32, j: Int32, k: Int32,
 ) -> Int:
     """Byte offset of the LEAF node containing (i,j,k), or -1 when the point
@@ -444,7 +445,7 @@ def nvdb_leaf_base(
 
 @always_inline
 def nvdb_leaf_value(
-    blob: Pointer[UInt8, MutUntrackedOrigin],
+    blob: Ptr[UInt8],
     leaf_base: Int, i: Int32, j: Int32, k: Int32,
 ) -> Float32:
     """Value at (i,j,k) read straight out of an already-located leaf. The

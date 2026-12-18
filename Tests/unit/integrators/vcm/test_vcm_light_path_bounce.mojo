@@ -17,6 +17,7 @@
 # exercises the diffuse material-dispatch branch (vertex storage + MIS
 # carry update + continuation sampling), not just the light-source vertex.
 
+from gonzales.core.ptr import Ptr
 from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, TestSuite
 from gonzales.scene.appearance.light_tree import light_tree_empty
@@ -77,10 +78,10 @@ def _build_scene() -> SceneView:
     for i in range(n_verts):
         vertex_indices[unsafe_offset=i] = Int32(i)
     var meshes = unsafe_alloc[TriangleMesh](1)
-    meshes[unsafe_offset=0] = TriangleMesh(
-        points, Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), vertex_indices,
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+    meshes[] = TriangleMesh(
+        points, Ptr[Int32].unsafe_dangling(), vertex_indices,
+        Ptr[Float32].unsafe_dangling(),
+        Ptr[Float32].unsafe_dangling(),
     )
 
     var n_tris = 2
@@ -101,7 +102,7 @@ def _build_scene() -> SceneView:
     order.unsafe_free()
 
     var materials = unsafe_alloc[Material](1)
-    materials[unsafe_offset=0] = Material(
+    materials[] = Material(
         MatKind.diffuse, Int8(0), Int8(0), Int8(0),
         RGB(Float32(0.8)), RGB(Float32(0.0)), Int32(-1),
         Float32(0.0), Float32(0.0), Int32(-1), Int32(-1), Float32(1.0), Int32(-1), Int32(-1),
@@ -113,38 +114,38 @@ def _build_scene() -> SceneView:
 
     var area_lights = unsafe_alloc[AreaLight](1)
     # Light triangle area = 0.5 * |cross((0,1,0),(1,0,0))| = 0.5.
-    area_lights[unsafe_offset=0] = AreaLight(Int32(0), Int32(1), RGB(Float32(1.0)), Float32(0.5), Int8(0), Int8(0), Int8(0), Int8(0))
+    area_lights[] = AreaLight(Int32(0), Int32(1), RGB(Float32(1.0)), Float32(0.5), Int8(0), Int8(0), Int8(0), Int8(0))
 
     return SceneView(
         bvh_nodes, prim_ids, meshes, Int64(1),
         materials, Int64(1),
         area_lights, Int64(1),
-        Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[DistantLight, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[PointLight, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[InfiniteLight, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[Sphere, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[Curve, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[Medium, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[MediumInterface, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[Grid, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[NvdbGrid, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        LightSampler(Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(), Int32(0), light_tree_empty()),
-        Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[Ptr[UInt8]].unsafe_dangling(), Int64(0),
+        Ptr[DistantLight].unsafe_dangling(), Int64(0),
+        Ptr[PointLight].unsafe_dangling(), Int64(0),
+        Ptr[InfiniteLight].unsafe_dangling(), Int64(0),
+        Ptr[Sphere].unsafe_dangling(), Int64(0),
+        Ptr[Curve].unsafe_dangling(), Int64(0),
+        Ptr[Medium].unsafe_dangling(), Int64(0),
+        Ptr[MediumInterface].unsafe_dangling(), Int64(0),
+        Ptr[Grid].unsafe_dangling(), Int64(0),
+        Ptr[NvdbGrid].unsafe_dangling(), Int64(0),
+        LightSampler(Ptr[Float32].unsafe_dangling(), Int32(0), light_tree_empty()),
+        Ptr[Ptr[BVH2Node]].unsafe_dangling(),
+        Ptr[Ptr[PrimId]].unsafe_dangling(),
         Int64(0),
-        Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[MeasuredBRDF, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
+        Ptr[Instance].unsafe_dangling(), Int64(0),
+        Ptr[MeasuredBRDF].unsafe_dangling(), Int64(0),
         null_spectral_handle(),
-        Pointer[GpuTexture, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[NormalSlopeMap, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Float32(0), Float32(1), Int32(9),
+        Ptr[GpuTexture].unsafe_dangling(), Int64(0),
+        Ptr[NormalSlopeMap].unsafe_dangling(),
+        Ptr[Int32].unsafe_dangling(), Float32(0), Float32(1), Int32(9),
         Float32(0), Float32(0), Float32(0), Float32(0), Float32(0), Int32(1),
         CameraFootprint.none(),
         Int64(0),   # sphereLightCount
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),   # lightPickCdf
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),   # vcmStatIn
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),   # vcmStatOut
+        Ptr[Float32].unsafe_dangling(),   # lightPickCdf
+        Ptr[Float32].unsafe_dangling(),   # vcmStatIn
+        Ptr[Float32].unsafe_dangling(),   # vcmStatOut
         Float32(0),   # vcmLambda
         Float32(1),   # vcmShrink
         Int32(0),   # vcmBucketCap
@@ -155,11 +156,11 @@ def _build_scene() -> SceneView:
         SIMD[DType.int32, 4](0),     # cycles
         Int32(-1),   # curveRoot
         CurveBvh.none(),
-        Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[Ptr[BVH2Node]].unsafe_dangling(),
+        Ptr[Ptr[PrimId]].unsafe_dangling(),
+        Ptr[Int32].unsafe_dangling(),
         BVH4.none(),
-        Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[UInt8].unsafe_dangling(),
         MotionTable.none(),
         DebugSwitches.none(),
     )
@@ -183,7 +184,7 @@ def test_wavefront_split_matches_original_light_path_exactly() raises:
     var lvc_new = unsafe_alloc[BDPTVertex](_BDPT_MAX_VERTS)
     var lvc_path_len_new = unsafe_alloc[Int32](1)
     var state = _bdpt_light_path_init[False](sd, pcg_new, Int32(-1), 0, lvc_new, lvc_path_len_new, Float32(0), _TEST_PASS_WL, Float32(0))
-    lvc_path_len_new[unsafe_offset=0] = Int32(state.n_verts)
+    lvc_path_len_new[] = Int32(state.n_verts)
 
     var pcg_bounce = PCG32(UInt64(0), UInt64(0))
     pcg_bounce.state = state.pcg_state
@@ -196,18 +197,18 @@ def test_wavefront_split_matches_original_light_path_exactly() raises:
         n_iters += 1
         var ray = Ray(state.ro, state.rd)
         var scratch_new = unsafe_alloc[Intersection](1)
-        scratch_new[unsafe_offset=0].hit = Int8(0)
+        scratch_new[].hit = Int8(0)
         traverse_bvh2_core(sd.bvh2Nodes, sd.primIds, sd.meshes, sd.curves, ray, Float32(1e38), scratch_new, motion=MotionTable.none())
-        var inter = scratch_new[unsafe_offset=0]
+        var inter = scratch_new[]
         scratch_new.unsafe_free()
 
         var cont = _bdpt_light_path_bounce[False](
             sd, pcg_bounce, False, inter, lvc_new, 0, Float32(0), Float32(0), state)
         active = Int8(1) if cont else Int8(0)
-        lvc_path_len_new[unsafe_offset=0] = Int32(state.n_verts)
+        lvc_path_len_new[] = Int32(state.n_verts)
 
-    assert_true(lvc_path_len_old[unsafe_offset=0] == lvc_path_len_new[unsafe_offset=0])
-    var n = Int(lvc_path_len_old[unsafe_offset=0])
+    assert_true(lvc_path_len_old[] == lvc_path_len_new[])
+    var n = Int(lvc_path_len_old[])
     assert_true(n >= 1)  # sanity: the receiver is huge enough that at least the light vertex was stored
     for i in range(n):
         assert_true(_vertex_close(lvc_old[unsafe_offset=i], lvc_new[unsafe_offset=i]))

@@ -7,6 +7,7 @@
 # (255 = nothing finer exists, 254 = no room for it), flags (1 = offset is into the pool, 2 = used).
 # The pool starts with a header (bytes): 0 = withhold switch, 1 = request queue on, 4-7 = queued requests,
 # then PTEX_QUEUE_CAP pairs of uint32 (file << 4 | wanted log2, face) that the interactive viewer drains.
+from gonzales.core.ptr import Ptr, untracked
 from gonzales.core.os_thread import OsThread, ThreadArg
 from gonzales.core.geometry import _is_real_ptr
 from std.atomic import Atomic
@@ -16,7 +17,7 @@ from std.memory import unsafe_memcpy
 from std.memory.alloc import unsafe_alloc
 from std.sys.info import num_performance_cores
 
-comptime _Bytes = Pointer[UInt8, MutUntrackedOrigin]
+comptime _Bytes = Ptr[UInt8]
 comptime PTEX_QUEUE_CAP = 16384
 comptime PTEX_HEADER_TEXELS = (8 + PTEX_QUEUE_CAP * 8 + 2) // 3
 
@@ -33,24 +34,24 @@ def ptex_chain_texels(ul_in: Int, vl_in: Int) -> Int:
 
 @always_inline
 def _entry_off(e: _Bytes) -> Int:
-    return Int(e.unsafe_bitcast[UInt32]()[unsafe_offset=0])
+    return Int(e.unsafe_bitcast[UInt32]()[])
 
 @always_inline
 def _set_entry_off(e: _Bytes, off: Int):
-    e.unsafe_bitcast[UInt32]()[unsafe_offset=0] = UInt32(off)
+    e.unsafe_bitcast[UInt32]()[] = UInt32(off)
 
 @fieldwise_init
 struct _PtexLoadJob(TrivialRegisterPassable):
     """What the loader threads share: the placed requests (file, face, log2 width, log2 height, pool offset)."""
-    var reqs: Pointer[Int, MutUntrackedOrigin]
+    var reqs: Ptr[Int]
     var n: Int
-    var names: Pointer[_Bytes, MutUntrackedOrigin]
+    var names: Ptr[_Bytes]
     var pool: _Bytes
-    var cursor: Pointer[Int32, MutUntrackedOrigin]
-    var done: Pointer[Int32, MutUntrackedOrigin]
+    var cursor: Ptr[Int32]
+    var done: Ptr[Int32]
 
 def _ptex_load_main(arg: ThreadArg) -> ThreadArg:
-    var job = arg.unsafe_bitcast[_PtexLoadJob]()[unsafe_offset=0]
+    var job = arg.unsafe_bitcast[_PtexLoadJob]()[]
     var open_file = -1
     var tex = 0
     while True:
@@ -94,25 +95,25 @@ struct PtexCache(Movable):
     var patches: List[Int]      # file, face of entries changed since take_patches (the viewer's small uploads)
     var top0: Int               # pool top before the load in flight
     var loading: Bool           # between begin() and finish()
-    var job: Pointer[_PtexLoadJob, MutUntrackedOrigin]
+    var job: Ptr[_PtexLoadJob]
     var threads: List[OsThread]
 
     def __init__(out self, pool_bytes: Int):
         self.names = List[_Bytes](); self.base = List[_Bytes](); self.cur = List[_Bytes]()
         self.n_faces = List[Int](); self.changed = List[Bool](); self.full = List[_Bytes]()
         self.cap = min(pool_bytes // 3, 0xFFFFFFFF)
-        self.pool = unsafe_alloc[UInt8](max(self.cap * 3, 8)).unsafe_origin_cast[MutUntrackedOrigin]()
+        self.pool = untracked(unsafe_alloc[UInt8](max(self.cap * 3, 8)))
         for i in range(8): self.pool[unsafe_offset=i] = UInt8(0)
-        self.pool[unsafe_offset=0] = UInt8(1)
+        self.pool[] = UInt8(1)
         self.top = PTEX_HEADER_TEXELS; self.dead = 0
         self.chunks = List[Int](); self.requests = List[Int]()
         self.loaded = 0; self.evicted = 0; self.denied = 0
         self.denied_now = 0; self.denied_faces = List[Int](); self.patches = List[Int]()
         self.top0 = PTEX_HEADER_TEXELS; self.loading = False
-        self.job = unsafe_alloc[_PtexLoadJob](1).unsafe_origin_cast[MutUntrackedOrigin]()
-        self.job[unsafe_offset=0] = _PtexLoadJob(
-            Pointer[Int, MutUntrackedOrigin].unsafe_dangling(), 0, Pointer[_Bytes, MutUntrackedOrigin].unsafe_dangling(), self.pool,
-            unsafe_alloc[Int32](1).unsafe_origin_cast[MutUntrackedOrigin](), unsafe_alloc[Int32](1).unsafe_origin_cast[MutUntrackedOrigin]())
+        self.job = untracked(unsafe_alloc[_PtexLoadJob](1))
+        self.job[] = _PtexLoadJob(
+            Ptr[Int].unsafe_dangling(), 0, Ptr[_Bytes].unsafe_dangling(), self.pool,
+            untracked(unsafe_alloc[Int32](1)), untracked(unsafe_alloc[Int32](1)))
         self.threads = List[OsThread]()
 
     def __deinit__(deinit self):
@@ -122,15 +123,15 @@ struct PtexCache(Movable):
             if _is_real_ptr(self.full[i]):
                 self.full[i].unsafe_free()
         self.pool.unsafe_free()
-        self.job[unsafe_offset=0].cursor.unsafe_free(); self.job[unsafe_offset=0].done.unsafe_free()
+        self.job[].cursor.unsafe_free(); self.job[].done.unsafe_free()
         self.job.unsafe_free()
 
     def add_file(mut self, name: _Bytes, table: _Bytes, n_faces: Int) -> Int:
         var n = 0
         while name[unsafe_offset=n] != UInt8(0): n += 1
-        var nm = unsafe_alloc[UInt8](n + 1).unsafe_origin_cast[MutUntrackedOrigin]()
-        var b = unsafe_alloc[UInt8](n_faces * 8).unsafe_origin_cast[MutUntrackedOrigin]()
-        var c = unsafe_alloc[UInt8](n_faces * 8).unsafe_origin_cast[MutUntrackedOrigin]()
+        var nm = untracked(unsafe_alloc[UInt8](n + 1))
+        var b = untracked(unsafe_alloc[UInt8](n_faces * 8))
+        var c = untracked(unsafe_alloc[UInt8](n_faces * 8))
         unsafe_memcpy(dest=nm, src=name, count=n + 1)
         unsafe_memcpy(dest=b, src=table, count=n_faces * 8)
         unsafe_memcpy(dest=c, src=table, count=n_faces * 8)
@@ -150,7 +151,7 @@ struct PtexCache(Movable):
                 continue
             self._ask(id, f, want)
 
-    def feed_queue(mut self, q: Pointer[UInt32, MutUntrackedOrigin], n: Int):
+    def feed_queue(mut self, q: Ptr[UInt32], n: Int):
         """Take the viewer's request queue: n pairs (file << 4 | wanted log2, face)."""
         # A face raised twice is queued twice: keep its highest level.
         var best = Dict[Int, Int]()
@@ -166,14 +167,14 @@ struct PtexCache(Movable):
     def _full_res(mut self, id: Int) -> _Bytes:
         """File id's full face resolutions (log2 width, log2 height a face), read once."""
         if not _is_real_ptr(self.full[id]):
-            var r = unsafe_alloc[UInt8](self.n_faces[id] * 2).unsafe_origin_cast[MutUntrackedOrigin]()
+            var r = untracked(unsafe_alloc[UInt8](self.n_faces[id] * 2))
             for i in range(self.n_faces[id] * 2): r[unsafe_offset=i] = UInt8(0)
             var tex = external_call["ptex_open", Int, _Bytes](self.names[id])
             if tex != 0:
-                var res = unsafe_alloc[Int32](2).unsafe_origin_cast[MutUntrackedOrigin]()
+                var res = untracked(unsafe_alloc[Int32](2))
                 for f in range(self.n_faces[id]):
-                    _ = external_call["ptex_face_res", NoneType, Int, Int32, Pointer[Int32, MutUntrackedOrigin]](tex, Int32(f), res)
-                    r[unsafe_offset=f * 2] = UInt8(res[unsafe_offset=0]); r[unsafe_offset=f * 2 + 1] = UInt8(res[unsafe_offset=1])
+                    _ = external_call["ptex_face_res", NoneType, Int, Int32, Ptr[Int32]](tex, Int32(f), res)
+                    r[unsafe_offset=f * 2] = UInt8(res[]); r[unsafe_offset=f * 2 + 1] = UInt8(res[unsafe_offset=1])
                 res.unsafe_free()
                 _ = external_call["ptex_close", NoneType, Int](tex)
             self.full[id] = r
@@ -260,12 +261,12 @@ struct PtexCache(Movable):
         self.loading = True
         if n == 0:
             return 0
-        self.job[unsafe_offset=0] = _PtexLoadJob(
-            self.requests.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), n,
-            self.names.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), self.pool,
-            self.job[unsafe_offset=0].cursor, self.job[unsafe_offset=0].done)
-        self.job[unsafe_offset=0].cursor[unsafe_offset=0] = Int32(0)
-        self.job[unsafe_offset=0].done[unsafe_offset=0] = Int32(0)
+        self.job[] = _PtexLoadJob(
+            untracked(self.requests.unsafe_ptr()), n,
+            untracked(self.names.unsafe_ptr()), self.pool,
+            self.job[].cursor, self.job[].done)
+        self.job[].cursor[] = Int32(0)
+        self.job[].done[] = Int32(0)
         # Plain threads: the renderer keeps running meanwhile, and a long task in the Mojo worker pool would stall it.
         var n_threads = min(num_performance_cores(), n // 64 + 1)
         for t in range(n_threads):
@@ -275,7 +276,7 @@ struct PtexCache(Movable):
 
     def ready(self) -> Bool:
         """Whether the load begin() started has finished reading."""
-        return self.loading and Int(self.job[unsafe_offset=0].done[unsafe_offset=0]) >= len(self.threads)
+        return self.loading and Int(self.job[].done[]) >= len(self.threads)
 
     def finish(mut self, may_evict: Bool) -> Tuple[Int, Int, Int]:
         """Wait for the load and switch the loaded faces in; with may_evict, make room if some request
@@ -332,6 +333,6 @@ struct PtexCache(Movable):
         for p in range(len(self.patches) // 2):
             var id = self.patches[p * 2]; var f = self.patches[p * 2 + 1]
             var w = self.cur[id].unsafe_offset(f * 8).unsafe_bitcast[UInt32]()
-            out.append(UInt32(id)); out.append(UInt32(f)); out.append(w[unsafe_offset=0]); out.append(w[unsafe_offset=1])
+            out.append(UInt32(id)); out.append(UInt32(f)); out.append(w[]); out.append(w[unsafe_offset=1])
         self.patches.clear()
         return out^

@@ -8,6 +8,7 @@ on the core (Point3f/Vec3f/RGB/Frame) plus the same external modules
 geometry.mojo already imported for them (nanovdb.mojo, spectrum.mojo,
 rng.mojo), confirmed by a symbol-reference scan of each block with comments
 and docstrings stripped before moving it."""
+from gonzales.core.ptr import Ptr
 from std.math import sqrt, cos, sin, min, max, abs, floor, log, exp
 from gonzales.core.spectrum import SampledWavelengths, SpectralHandle, SpectralSample, spec_refl_unbounded, rgb_illuminant_to_spectral_sample
 from gonzales.scene.appearance.nanovdb import nvdb_sample_index, nvdb_majorant_at, nvdb_leaf_base, nvdb_leaf_value
@@ -356,11 +357,11 @@ def sample_homogeneous_free_flight(
 @always_inline
 def medium_sigma_t_spectral(
     med: Medium, wavelengths: SampledWavelengths,
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32], spectral_res: Int,
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
 ) -> SpectralSample:
     """sigma_t on the 4 hero lanes as pbrt's HomogeneousMedium has it: sigma_a and sigma_s each upsampled
     (spec_refl_unbounded, pbrt's RGBUnboundedSpectrum), then summed. Shared by every free flight, transmittance and
@@ -373,11 +374,11 @@ def medium_sigma_t_spectral(
 @always_inline
 def medium_sigma_a_spectral(
     med: Medium, wavelengths: SampledWavelengths,
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32], spectral_res: Int,
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
 ) -> SpectralSample:
     return spec_refl_unbounded(spectral_coeffs, spectral_res, spectral_cie_x, spectral_cie_y, spectral_cie_z,
                                spectral_d65, med.sigma_a.r, med.sigma_a.g, med.sigma_a.b, wavelengths)
@@ -385,11 +386,11 @@ def medium_sigma_a_spectral(
 @always_inline
 def medium_sigma_s_spectral(
     med: Medium, wavelengths: SampledWavelengths,
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32], spectral_res: Int,
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
 ) -> SpectralSample:
     """sigma_s on the 4 hero lanes, the half of medium_sigma_t_spectral that scatters. Both halves are non-negative
     curves, so sigma_s(lambda) <= sigma_t(lambda) and the albedo stays <= 1 on every lane by construction.
@@ -411,11 +412,11 @@ def medium_albedo_spectral(med: Medium, wl: SampledWavelengths, h: SpectralHandl
 @always_inline
 def medium_transmittance_ratio_spectral(
     med: Medium, t: Float32, pdf: Float32, wavelengths: SampledWavelengths,
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32], spectral_res: Int,
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
 ) -> SpectralSample:
     """The chromatic RATIO of each hero wavelength's transmittance over a
     homogeneous segment of length `t` to the density it was actually SAMPLED
@@ -445,11 +446,11 @@ def medium_transmittance_ratio_spectral(
 @always_inline
 def spectral_free_flight_weight(
     med: Medium, ff: FreeFlight, t_surf: Float32, wavelengths: SampledWavelengths,
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32], spectral_res: Int,
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
 ) -> SpectralSample:
     """Replaces `rgb_bands_to_spectral_sample(ff.weight.r, .g, .b, wl)` at
     every chromatic-media consumer. `ff` must come from
@@ -512,7 +513,7 @@ struct Grid(TrivialRegisterPassable):
     as transform.mojo's transform_points: m[0],m[4],m[8],m[12] combine for x).
     max_density is the majorant used for delta-tracking free-flight sampling.
     """
-    var density: Pointer[Float32, MutUntrackedOrigin]  # flat, nz-major: idx = (z*ny + y)*nx + x
+    var density: Ptr[Float32]  # flat, nz-major: idx = (z*ny + y)*nx + x
     var nx: Int32
     var ny: Int32
     var nz: Int32
@@ -593,7 +594,7 @@ struct NvdbGrid(TrivialRegisterPassable):
     -flight sampling, same role as Grid.max_density -- coarser than a
     per-leaf majorant would be, a documented, deliberate v1 scope choice.
     """
-    var blob: Pointer[UInt8, MutUntrackedOrigin]
+    var blob: Ptr[UInt8]
     var blob_size: Int64  # bytes -- CPU sampling never needs this (pure offset
                            # arithmetic, no bounds check), only the GPU upload's
                            # memcpy does; kept here rather than threaded as a
@@ -1080,7 +1081,7 @@ def medium_is_heterogeneous(med: Medium) -> Bool:
 
 @always_inline
 def medium_grid_for(
-    med: Medium, grids: Pointer[Grid, MutUntrackedOrigin]
+    med: Medium, grids: Ptr[Grid]
 ) -> Grid:
     """`grids[med.grid_idx]`, or an inert zero-extent placeholder when this
     medium has no dense grid -- a homogeneous or nanovdb medium has
@@ -1089,7 +1090,7 @@ def medium_grid_for(
     scope (free-flight sampling, NEE ratio tracking, shadow rays)."""
     if med.grid_idx < Int32(0):
         return Grid(
-            Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+            Ptr[Float32].unsafe_dangling(),
             Int32(0), Int32(0), Int32(0),
             Point3f(Float32(0), Float32(0), Float32(0)),
             Point3f(Float32(0), Float32(0), Float32(0)),
@@ -1098,12 +1099,12 @@ def medium_grid_for(
 
 @always_inline
 def medium_nvdb_for(
-    med: Medium, nvdb_grids: Pointer[NvdbGrid, MutUntrackedOrigin]
+    med: Medium, nvdb_grids: Ptr[NvdbGrid]
 ) -> NvdbGrid:
     """`nvdb_grids[med.nvdb_idx]`, or an inert placeholder. See medium_grid_for."""
     if med.nvdb_idx < Int32(0):
         return NvdbGrid(
-            Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
+            Ptr[UInt8].unsafe_dangling(), Int64(0),
             SIMD[DType.float32, 16](0), SIMD[DType.float32, 16](0),
             Vec3f(Float32(0), Float32(0), Float32(0)),
             Point3f(Float32(0), Float32(0), Float32(0)),
@@ -1113,11 +1114,11 @@ def medium_nvdb_for(
 @always_inline
 def medium_emission_spectral(
     c: RGB, wl: SampledWavelengths,
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32], spectral_res: Int,
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
 ) -> SpectralSample:
     """RGB emission/radiance -> spectral, at the light boundary inside a medium.
     Falls back to a flat spectrum when no spectral table is loaded, so a
@@ -1129,7 +1130,7 @@ def medium_emission_spectral(
     return rgb_illuminant_to_spectral_sample(spectral_coeffs, spectral_res,
         spectral_cie_x, spectral_cie_y, spectral_cie_z, spectral_d65, c.r, c.g, c.b, wl)
 
-def _medium_density_at(med: Medium, grids: Pointer[Grid, MutUntrackedOrigin], nvdb_grids: Pointer[NvdbGrid, MutUntrackedOrigin], p: Vec3f) -> Float32:
+def _medium_density_at(med: Medium, grids: Ptr[Grid], nvdb_grids: Ptr[NvdbGrid], p: Vec3f) -> Float32:
     if not medium_is_heterogeneous(med):
         return Float32(1)
     if med.nvdb_idx >= Int32(0):
@@ -1137,7 +1138,7 @@ def _medium_density_at(med: Medium, grids: Pointer[Grid, MutUntrackedOrigin], nv
     return grid_sample_density(medium_grid_for(med, grids), p)
 
 
-def medium_kernel_radius(med: Medium, grids: Pointer[Grid, MutUntrackedOrigin], nvdb_grids: Pointer[NvdbGrid, MutUntrackedOrigin], p: Vec3f) -> Float32:
+def medium_kernel_radius(med: Medium, grids: Ptr[Grid], nvdb_grids: Ptr[NvdbGrid], p: Vec3f) -> Float32:
     """The widest photon kernel at p: half the shortest channel's mean free path. A ball wider than the mean free path
     reaches past the medium's boundary, where no photon can be, and reads dark. Huge where the density vanishes."""
     var t = med.sigma_a + med.sigma_s
@@ -1145,13 +1146,13 @@ def medium_kernel_radius(med: Medium, grids: Pointer[Grid, MutUntrackedOrigin], 
 
 
 def medium_sigma_t_at_spectral(
-    med: Medium, grids: Pointer[Grid, MutUntrackedOrigin], nvdb_grids: Pointer[NvdbGrid, MutUntrackedOrigin],
+    med: Medium, grids: Ptr[Grid], nvdb_grids: Ptr[NvdbGrid],
     p: Vec3f, wl: SampledWavelengths,
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32], spectral_res: Int,
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
 ) -> SpectralSample:
     """sigma_t at p, density included."""
     var sig = medium_sigma_t_spectral(med, wl, spectral_coeffs, spectral_res, spectral_cie_x, spectral_cie_y, spectral_cie_z, spectral_d65)
@@ -1159,13 +1160,13 @@ def medium_sigma_t_at_spectral(
 
 
 def medium_inv_sigma_t_spectral(
-    med: Medium, grids: Pointer[Grid, MutUntrackedOrigin], nvdb_grids: Pointer[NvdbGrid, MutUntrackedOrigin],
+    med: Medium, grids: Ptr[Grid], nvdb_grids: Ptr[NvdbGrid],
     p: Vec3f, wl: SampledWavelengths,
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32], spectral_res: Int,
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
 ) -> SpectralSample:
     """1 / sigma_t at p: a volume density estimate needs it, because photons are stored at collisions, whose density
     goes as sigma_t."""
@@ -1177,8 +1178,8 @@ def medium_inv_sigma_t_spectral(
 
 def sample_free_flight(
     med: Medium,
-    grids: Pointer[Grid, MutUntrackedOrigin],
-    nvdb_grids: Pointer[NvdbGrid, MutUntrackedOrigin],
+    grids: Ptr[Grid],
+    nvdb_grids: Ptr[NvdbGrid],
     ray_org: Vec3f,
     ray_dir: Vec3f,
     t_surf: Float32,
@@ -1188,12 +1189,12 @@ def sample_free_flight(
     # takes its flat-spectrum fallback and never reads these.
     wavelengths: SampledWavelengths = SampledWavelengths(
         Float32(0.0), Float32(0.0), Float32(0.0), Float32(0.0)),
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+    spectral_coeffs: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
     spectral_res: Int = 0,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+    spectral_cie_x: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
+    spectral_cie_y: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
+    spectral_cie_z: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
+    spectral_d65: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
 ) -> FreeFlight:
     """Sample a free-flight distance through `med` along `ray_org + t*ray_dir`,
     up to the surface at `t_surf`. THE entry point every integrator should use:
@@ -1348,7 +1349,7 @@ def sample_free_flight(
 
 
 def medium_ratio_track(
-    med: Medium, grids: Pointer[Grid, MutUntrackedOrigin], nvdb_grids: Pointer[NvdbGrid, MutUntrackedOrigin],
+    med: Medium, grids: Ptr[Grid], nvdb_grids: Ptr[NvdbGrid],
     org: Vec3f, dir: Vec3f, t_lo: Float32, t_hi: Float32, sig: SpectralSample, mut pcg: PCG32,
 ) -> SpectralSample:
     """Ratio-tracked transmittance of a density field over [t_lo, t_hi], every lane of `sig` (per unit density) on one

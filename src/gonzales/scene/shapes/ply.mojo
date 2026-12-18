@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.memory import unsafe_memcpy
 from std.memory.alloc import unsafe_alloc
 
@@ -13,10 +14,10 @@ comptime PLY_NZ   = 8
 comptime PLY_MAX_PROPS = 32
 
 def _ply_read_line(
-    buf:      Pointer[UInt8, MutUntrackedOrigin],
+    buf:      Ptr[UInt8],
     size:     Int,
     pos:      Int,
-    line_buf: Pointer[UInt8, MutUntrackedOrigin],
+    line_buf: Ptr[UInt8],
     max:      Int,
 ) -> Int:
     var p = pos
@@ -31,7 +32,7 @@ def _ply_read_line(
         p += 1
     return p
 
-def _ply_word_start(line: Pointer[UInt8, MutUntrackedOrigin], n: Int) -> Int:
+def _ply_word_start(line: Ptr[UInt8], n: Int) -> Int:
     var i = 0
     var w = 0
     while line[unsafe_offset=i] != UInt8(0):
@@ -46,7 +47,7 @@ def _ply_word_start(line: Pointer[UInt8, MutUntrackedOrigin], n: Int) -> Int:
         w += 1
     return -1
 
-def _ply_word_eq(line: Pointer[UInt8, MutUntrackedOrigin], n: Int, literal: StringLiteral) -> Bool:
+def _ply_word_eq(line: Ptr[UInt8], n: Int, literal: StringLiteral) -> Bool:
     var si = _ply_word_start(line, n)
     if si < 0:
         return False
@@ -59,7 +60,7 @@ def _ply_word_eq(line: Pointer[UInt8, MutUntrackedOrigin], n: Int, literal: Stri
     var next = line[unsafe_offset=si + j]
     return next == UInt8(0) or next == UInt8(32) or next == UInt8(9)
 
-def _ply_word_to_int(line: Pointer[UInt8, MutUntrackedOrigin], n: Int) -> Int:
+def _ply_word_to_int(line: Ptr[UInt8], n: Int) -> Int:
     var si = _ply_word_start(line, n)
     if si < 0:
         return -1
@@ -74,7 +75,7 @@ def _ply_word_to_int(line: Pointer[UInt8, MutUntrackedOrigin], n: Int) -> Int:
 # line as a float (sign, integer part, optional fraction, optional exponent).
 # Self-contained (no lexer.mojo dependency) to match this file's existing
 # hand-rolled word-parsing style.
-def _ply_word_to_float(line: Pointer[UInt8, MutUntrackedOrigin], n: Int) -> Float32:
+def _ply_word_to_float(line: Ptr[UInt8], n: Int) -> Float32:
     var si = _ply_word_start(line, n)
     if si < 0:
         return Float32(0.0)
@@ -117,7 +118,7 @@ def _ply_word_to_float(line: Pointer[UInt8, MutUntrackedOrigin], n: Int) -> Floa
 
 # Returns byte size of a PLY scalar type name (e.g. "float", "double", "uchar", "int").
 # Returns 4 for unknown types (safe default for float/int).
-def _ply_type_size(line: Pointer[UInt8, MutUntrackedOrigin], word_n: Int) -> Int:
+def _ply_type_size(line: Ptr[UInt8], word_n: Int) -> Int:
     if _ply_word_eq(line, word_n, "float64") or _ply_word_eq(line, word_n, "double"):
         return 8
     if _ply_word_eq(line, word_n, "int8")   or _ply_word_eq(line, word_n, "char"):
@@ -131,57 +132,57 @@ def _ply_type_size(line: Pointer[UInt8, MutUntrackedOrigin], word_n: Int) -> Int
     return 4  # float32, float, int32, int, uint32, uint
 
 @always_inline
-def _ply_f32_le(buf: Pointer[UInt8, MutUntrackedOrigin], pos: Int) -> Float32:
-    return (buf.unsafe_offset(pos)).unsafe_bitcast[Float32]()[unsafe_offset=0]
+def _ply_f32_le(buf: Ptr[UInt8], pos: Int) -> Float32:
+    return (buf.unsafe_offset(pos)).unsafe_bitcast[Float32]()[]
 
 @always_inline
-def _ply_i32_le(buf: Pointer[UInt8, MutUntrackedOrigin], pos: Int) -> Int32:
-    return (buf.unsafe_offset(pos)).unsafe_bitcast[Int32]()[unsafe_offset=0]
+def _ply_i32_le(buf: Ptr[UInt8], pos: Int) -> Int32:
+    return (buf.unsafe_offset(pos)).unsafe_bitcast[Int32]()[]
 
 @always_inline
-def _ply_u8_at(buf: Pointer[UInt8, MutUntrackedOrigin], pos: Int) -> Int:
+def _ply_u8_at(buf: Ptr[UInt8], pos: Int) -> Int:
     return Int(buf[unsafe_offset=pos])
 
-def _ply_f32_be(buf: Pointer[UInt8, MutUntrackedOrigin], pos: Int) -> Float32:
+def _ply_f32_be(buf: Ptr[UInt8], pos: Int) -> Float32:
     var tmp = unsafe_alloc[UInt8](4)
-    tmp[unsafe_offset=0] = buf[unsafe_offset=pos + 3]; tmp[unsafe_offset=1] = buf[unsafe_offset=pos + 2]
+    tmp[] = buf[unsafe_offset=pos + 3]; tmp[unsafe_offset=1] = buf[unsafe_offset=pos + 2]
     tmp[unsafe_offset=2] = buf[unsafe_offset=pos + 1]; tmp[unsafe_offset=3] = buf[unsafe_offset=pos + 0]
-    var v = tmp.unsafe_bitcast[Float32]()[unsafe_offset=0]
+    var v = tmp.unsafe_bitcast[Float32]()[]
     tmp.unsafe_free()
     return v
 
-def _ply_i32_be(buf: Pointer[UInt8, MutUntrackedOrigin], pos: Int) -> Int32:
+def _ply_i32_be(buf: Ptr[UInt8], pos: Int) -> Int32:
     var tmp = unsafe_alloc[UInt8](4)
-    tmp[unsafe_offset=0] = buf[unsafe_offset=pos + 3]; tmp[unsafe_offset=1] = buf[unsafe_offset=pos + 2]
+    tmp[] = buf[unsafe_offset=pos + 3]; tmp[unsafe_offset=1] = buf[unsafe_offset=pos + 2]
     tmp[unsafe_offset=2] = buf[unsafe_offset=pos + 1]; tmp[unsafe_offset=3] = buf[unsafe_offset=pos + 0]
-    var v = tmp.unsafe_bitcast[Int32]()[unsafe_offset=0]
+    var v = tmp.unsafe_bitcast[Int32]()[]
     tmp.unsafe_free()
     return v
 
 # Read a 64-bit double and return as Float32 (for double-precision PLY positions).
-def _ply_f64_le(buf: Pointer[UInt8, MutUntrackedOrigin], pos: Int) -> Float32:
+def _ply_f64_le(buf: Ptr[UInt8], pos: Int) -> Float32:
     var tmp = unsafe_alloc[UInt8](8)
     for k in range(8):
         tmp[unsafe_offset=k] = buf[unsafe_offset=pos + k]
-    var d = tmp.unsafe_bitcast[Float64]()[unsafe_offset=0]
+    var d = tmp.unsafe_bitcast[Float64]()[]
     tmp.unsafe_free()
     return Float32(d)
 
-def _ply_f64_be(buf: Pointer[UInt8, MutUntrackedOrigin], pos: Int) -> Float32:
+def _ply_f64_be(buf: Ptr[UInt8], pos: Int) -> Float32:
     var tmp = unsafe_alloc[UInt8](8)
     for k in range(8):
         tmp[unsafe_offset=k] = buf[unsafe_offset=pos + 7 - k]
-    var d = tmp.unsafe_bitcast[Float64]()[unsafe_offset=0]
+    var d = tmp.unsafe_bitcast[Float64]()[]
     tmp.unsafe_free()
     return Float32(d)
 
 # Read a count from a face list field. type_size is 1, 2, or 4.
-def _ply_read_count(buf: Pointer[UInt8, MutUntrackedOrigin], pos: Int, type_size: Int, le: Bool) -> Int:
+def _ply_read_count(buf: Ptr[UInt8], pos: Int, type_size: Int, le: Bool) -> Int:
     if type_size == 1:
         return Int(buf[unsafe_offset=pos])
     if type_size == 2:
         if le:
-            return Int((buf.unsafe_offset(pos)).unsafe_bitcast[UInt16]()[unsafe_offset=0])
+            return Int((buf.unsafe_offset(pos)).unsafe_bitcast[UInt16]()[])
         else:
             return Int(UInt16(buf[unsafe_offset=pos]) << 8 | UInt16(buf[unsafe_offset=pos + 1]))
     # 4-byte count
@@ -191,21 +192,21 @@ def _ply_read_count(buf: Pointer[UInt8, MutUntrackedOrigin], pos: Int, type_size
         return Int(_ply_i32_be(buf, pos))
 
 def load_ply(
-    path_cstr:   Pointer[UInt8, MutUntrackedOrigin],
-    out_pts:     Pointer[Pointer[Float32, MutUntrackedOrigin], MutUntrackedOrigin],
-    out_n_verts: Pointer[Int32, MutUntrackedOrigin],
-    out_idx:     Pointer[Pointer[Int32, MutUntrackedOrigin], MutUntrackedOrigin],
-    out_n_tris:  Pointer[Int32, MutUntrackedOrigin],
-    out_uvs:     Pointer[Pointer[Float32, MutUntrackedOrigin], MutUntrackedOrigin],
-    out_has_uvs: Pointer[Int32, MutUntrackedOrigin],
-    out_normals: Pointer[Pointer[Float32, MutUntrackedOrigin], MutUntrackedOrigin],
-    out_has_normals: Pointer[Int32, MutUntrackedOrigin],
+    path_cstr:   Ptr[UInt8],
+    out_pts:     Ptr[Ptr[Float32]],
+    out_n_verts: Ptr[Int32],
+    out_idx:     Ptr[Ptr[Int32]],
+    out_n_tris:  Ptr[Int32],
+    out_uvs:     Ptr[Ptr[Float32]],
+    out_has_uvs: Ptr[Int32],
+    out_normals: Ptr[Ptr[Float32]],
+    out_has_normals: Ptr[Int32],
     quiet: Bool = False,
     want_face_ids: Bool = False,
-    out_face_ids: Pointer[Pointer[Int32, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[Int32, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
+    out_face_ids: Ptr[Ptr[Int32]] = Ptr[Ptr[Int32]].unsafe_dangling(),
 ) -> Int32:
     var path_str = String(unsafe_from_utf8_ptr=path_cstr.as_imm())
-    var file_buf: Pointer[UInt8, MutUntrackedOrigin]
+    var file_buf: Ptr[UInt8]
     var file_size: Int
     try:
         var bytes = open(path_str, "r").read_bytes()
@@ -232,7 +233,7 @@ def load_ply(
         # plymesh handler, which passes the decompressed sibling's path.
         if quiet:
             pass
-        elif file_size >= 2 and file_buf[unsafe_offset=0] == UInt8(0x1f) and file_buf[unsafe_offset=1] == UInt8(0x8b):
+        elif file_size >= 2 and file_buf[] == UInt8(0x1f) and file_buf[unsafe_offset=1] == UInt8(0x8b):
             print("PLY load FAILED (file is still gzip-compressed):", path_str)
         else:
             print("PLY load FAILED (missing 'ply' magic, not a PLY file):", path_str)
@@ -443,14 +444,14 @@ def load_ply(
             elif face_idx_size == 4:
                 face_idx[unsafe_offset=fi] = _ply_i32_le(file_buf, pos) if is_le else _ply_i32_be(file_buf, pos)
             elif face_idx_size == 2:
-                face_idx[unsafe_offset=fi] = Int32(file_buf.unsafe_offset(pos).unsafe_bitcast[Int16]()[unsafe_offset=0]) if is_le else Int32(Int16(file_buf[unsafe_offset=pos]) << 8 | Int16(file_buf[unsafe_offset=pos+1]))
+                face_idx[unsafe_offset=fi] = Int32(file_buf.unsafe_offset(pos).unsafe_bitcast[Int16]()[]) if is_le else Int32(Int16(file_buf[unsafe_offset=pos]) << 8 | Int16(file_buf[unsafe_offset=pos+1]))
             else:
                 face_idx[unsafe_offset=fi] = Int32(file_buf[unsafe_offset=pos])
             if not is_ascii:
                 pos += face_idx_size
         for ti in range(cnt - 2):
             if n_tris * 3 + 2 < max_idx:
-                idx_buf[unsafe_offset=n_tris*3+0] = face_idx[unsafe_offset=0]
+                idx_buf[unsafe_offset=n_tris*3+0] = face_idx[]
                 idx_buf[unsafe_offset=n_tris*3+1] = face_idx[unsafe_offset=ti + 1]
                 idx_buf[unsafe_offset=n_tris*3+2] = face_idx[unsafe_offset=ti + 2]
                 if have_ids:
@@ -463,33 +464,33 @@ def load_ply(
     line_buf.unsafe_free(); prop_roles.unsafe_free(); prop_sizes.unsafe_free()
     prop_is_double.unsafe_free(); file_buf.unsafe_free()
 
-    out_pts[unsafe_offset=0]     = pts
-    out_n_verts[unsafe_offset=0] = Int32(n_verts)
-    out_idx[unsafe_offset=0]     = idx_buf
-    out_n_tris[unsafe_offset=0]  = Int32(n_tris)
+    out_pts[]     = pts
+    out_n_verts[] = Int32(n_verts)
+    out_idx[]     = idx_buf
+    out_n_tris[]  = Int32(n_tris)
     if want_face_ids:
         if have_ids:
-            out_face_ids[unsafe_offset=0] = ids_buf
+            out_face_ids[] = ids_buf
         else:
             ids_buf.unsafe_free()
-            out_face_ids[unsafe_offset=0] = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
+            out_face_ids[] = Ptr[Int32].unsafe_dangling()
     else:
         ids_buf.unsafe_free()
 
     if found_uvs:
-        out_uvs[unsafe_offset=0]     = uvs_buf
-        out_has_uvs[unsafe_offset=0] = Int32(1)
+        out_uvs[]     = uvs_buf
+        out_has_uvs[] = Int32(1)
     else:
         uvs_buf.unsafe_free()
-        out_uvs[unsafe_offset=0]     = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
-        out_has_uvs[unsafe_offset=0] = Int32(0)
+        out_uvs[]     = Ptr[Float32].unsafe_dangling()
+        out_has_uvs[] = Int32(0)
 
     if found_normals:
-        out_normals[unsafe_offset=0]     = nrm_buf
-        out_has_normals[unsafe_offset=0] = Int32(1)
+        out_normals[]     = nrm_buf
+        out_has_normals[] = Int32(1)
     else:
         nrm_buf.unsafe_free()
-        out_normals[unsafe_offset=0]     = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
-        out_has_normals[unsafe_offset=0] = Int32(0)
+        out_normals[]     = Ptr[Float32].unsafe_dangling()
+        out_has_normals[] = Int32(0)
 
     return Int32(1)

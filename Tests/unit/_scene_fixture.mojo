@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.memory.alloc import unsafe_alloc
 from gonzales.scene.shapes.motion import MotionTable
 from gonzales.core.geometry import Point3f, RGB
@@ -26,19 +27,19 @@ from gonzales.scene.accel.bvh import BVH2Node, build_bvh2, traverse_bvh2_core
 
 @fieldwise_init
 struct TriangleSceneFixture(Movable):
-    var points:         Pointer[Float32, MutUntrackedOrigin]
-    var vertex_indices: Pointer[Int32, MutUntrackedOrigin]
-    var meshes:         Pointer[TriangleMesh, MutUntrackedOrigin]
-    var bvh_nodes:      Pointer[BVH2Node, MutUntrackedOrigin]
-    var prim_ids:       Pointer[PrimId, MutUntrackedOrigin]
-    var curves:         Pointer[Curve, MutUntrackedOrigin]
-    var materials:      Pointer[Material, MutUntrackedOrigin]
+    var points:         Ptr[Float32]
+    var vertex_indices: Ptr[Int32]
+    var meshes:         Ptr[TriangleMesh]
+    var bvh_nodes:      Ptr[BVH2Node]
+    var prim_ids:       Ptr[PrimId]
+    var curves:         Ptr[Curve]
+    var materials:      Ptr[Material]
     var n_tris:          Int32
 
     def intersect(self, ray: Ray, tMax: Float32) -> Intersection:
         var result = unsafe_alloc[Intersection](1)
         traverse_bvh2_core(self.bvh_nodes, self.prim_ids, self.meshes, self.curves, ray, tMax, result, motion=MotionTable.none())
-        var r = result[unsafe_offset=0]
+        var r = result[]
         result.unsafe_free()
         return r
 
@@ -67,12 +68,12 @@ def make_triangle_scene(verts: List[Point3f]) -> TriangleSceneFixture:
         vertex_indices[unsafe_offset=i] = Int32(i)
 
     var meshes = unsafe_alloc[TriangleMesh](1)
-    meshes[unsafe_offset=0] = TriangleMesh(
+    meshes[] = TriangleMesh(
         points,
-        Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),  # faceIndices, unused
+        Ptr[Int32].unsafe_dangling(),  # faceIndices, unused
         vertex_indices,
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),  # uvs
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),  # normals
+        Ptr[Float32].unsafe_dangling(),  # uvs
+        Ptr[Float32].unsafe_dangling(),  # normals
     )
 
     var bounds = unsafe_alloc[Float32](Int(n_tris) * 6)
@@ -98,7 +99,7 @@ def make_triangle_scene(verts: List[Point3f]) -> TriangleSceneFixture:
     order.unsafe_free()
 
     var materials = unsafe_alloc[Material](1)
-    materials[unsafe_offset=0] = Material(
+    materials[] = Material(
         MatKind.diffuse, Int8(0), Int8(0), Int8(0),
         RGB(Float32(0.8)),           # albedo
         RGB(Float32(0.0)),           # emission
@@ -121,6 +122,6 @@ def make_triangle_scene(verts: List[Point3f]) -> TriangleSceneFixture:
 
     return TriangleSceneFixture(
         points, vertex_indices, meshes, bvh_nodes, prim_ids,
-        Pointer[Curve, MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[Curve].unsafe_dangling(),
         materials, n_tris,
     )

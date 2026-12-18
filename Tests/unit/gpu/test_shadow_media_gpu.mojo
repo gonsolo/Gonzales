@@ -1,4 +1,5 @@
 """Media shadow rays through an instanced displaced quad: the GPU walk must match the CPU's ray for ray."""
+from gonzales.core.ptr import untracked
 from std.math import abs, sqrt
 from std.memory.alloc import unsafe_alloc
 from std.os import getenv
@@ -56,8 +57,8 @@ def test_gpu_matches_cpu() raises:
     var rd = ctx.enqueue_create_buffer[DType.float32](7 * N)
     ctx.enqueue_copy(rd, rays)
     var out = ctx.enqueue_create_buffer[DType.float32](N)
-    ctx.enqueue_function[shadow_media_batch_gpu](sd_gpu, rd.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-                                           out.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](), Int64(N),
+    ctx.enqueue_function[shadow_media_batch_gpu](sd_gpu, untracked(rd.unsafe_ptr()),
+                                           untracked(out.unsafe_ptr()), Int64(N),
                                            grid_dim=(N + 63) // 64, block_dim=64)
     ctx.synchronize()
     var lit = 0; var bad = 0

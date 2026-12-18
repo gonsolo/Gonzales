@@ -1,4 +1,5 @@
 """RMIP displacement: the pyramid's range queries and the traversal against brute force over the same micro-triangles."""
+from gonzales.core.ptr import Ptr
 from std.math import abs, sin, cos, min, max
 from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, TestSuite
@@ -10,7 +11,7 @@ from gonzales.scene.shapes.displacement import (Rmip, rmip_build, displaced_tri,
 comptime F2 = Point2f
 
 
-def _map(w: Int, hh: Int, mut rng: PCG32) -> Pointer[Float32, MutUntrackedOrigin]:
+def _map(w: Int, hh: Int, mut rng: PCG32) -> Ptr[Float32]:
     var h = unsafe_alloc[Float32](w * hh)
     for j in range(hh):
         for i in range(w):

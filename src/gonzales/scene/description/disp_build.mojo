@@ -1,6 +1,7 @@
 # Displaced Catmull-Clark meshes from a displacement Ptex (its cage in the meta data): patches, height chains and
 # nodes from src/oiio/disp.cc, sub-square levels per patch, the welded corner grid (displaced_patches.mojo).
 
+from gonzales.core.ptr import Ptr, untracked
 from std.ffi import external_call
 from std.os import getenv
 from std.time import perf_counter_ns
@@ -46,20 +47,20 @@ struct DispMesh(Copyable, Movable):
     var nchain: Int
     var ncg: Int
     var texels: Int
-    var patches: Pointer[BezierPatch, MutUntrackedOrigin]
-    var sq: Pointer[Float32, MutUntrackedOrigin]
-    var face: Pointer[Int32, MutUntrackedOrigin]
-    var hdr: Pointer[Int32, MutUntrackedOrigin]
-    var pyr: Pointer[UInt8, MutUntrackedOrigin]
-    var chain_off: Pointer[Int32, MutUntrackedOrigin]
-    var chain: Pointer[UInt8, MutUntrackedOrigin]
-    var fm: Pointer[Float32, MutUntrackedOrigin]
-    var greg: Pointer[UInt8, MutUntrackedOrigin]
-    var corners: Pointer[Float32, MutUntrackedOrigin]
-    var face_off: Pointer[Int32, MutUntrackedOrigin]     # per Ptex face its patches in face_patch (nf + 1)
-    var face_patch: Pointer[Int32, MutUntrackedOrigin]
+    var patches: Ptr[BezierPatch]
+    var sq: Ptr[Float32]
+    var face: Ptr[Int32]
+    var hdr: Ptr[Int32]
+    var pyr: Ptr[UInt8]
+    var chain_off: Ptr[Int32]
+    var chain: Ptr[UInt8]
+    var fm: Ptr[Float32]
+    var greg: Ptr[UInt8]
+    var corners: Ptr[Float32]
+    var face_off: Ptr[Int32]     # per Ptex face its patches in face_patch (nf + 1)
+    var face_patch: Ptr[Int32]
     var lv: Levels
-    var lvp: Pointer[Levels, MutUntrackedOrigin]   # a copy for its surfaces
+    var lvp: Ptr[Levels]   # a copy for its surfaces
     var lo: Vec3f
     var hi: Vec3f
 
@@ -83,22 +84,22 @@ struct DispMesh(Copyable, Movable):
 def empty_disp_mesh() -> DispMesh:
     """A mesh that failed to load: no patches."""
     var lv = Levels(SIMD[DType.int32, 8](0), SIMD[DType.int32, 8](0), SIMD[DType.int32, 8](0))
-    return DispMesh(0, 0, 0, 0, 0, 0, Pointer[BezierPatch, MutUntrackedOrigin].unsafe_dangling(), Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-                    Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-                    Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-                    Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(), Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-                    Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(), Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-                    Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), lv,
-                    Pointer[Levels, MutUntrackedOrigin].unsafe_dangling(), Vec3f(0, 0, 0), Vec3f(0, 0, 0))
+    return DispMesh(0, 0, 0, 0, 0, 0, Ptr[BezierPatch].unsafe_dangling(), Ptr[Float32].unsafe_dangling(),
+                    Ptr[Int32].unsafe_dangling(), Ptr[Int32].unsafe_dangling(),
+                    Ptr[UInt8].unsafe_dangling(), Ptr[Int32].unsafe_dangling(),
+                    Ptr[UInt8].unsafe_dangling(), Ptr[Float32].unsafe_dangling(),
+                    Ptr[UInt8].unsafe_dangling(), Ptr[Float32].unsafe_dangling(),
+                    Ptr[Int32].unsafe_dangling(), Ptr[Int32].unsafe_dangling(), lv,
+                    Ptr[Levels].unsafe_dangling(), Vec3f(0, 0, 0), Vec3f(0, 0, 0))
 
 
-def _put[T: AnyType](ctx: DeviceContext, mut bufs: List[DeviceBuffer[DType.uint8]], src: Pointer[T, MutUntrackedOrigin],
-                     n: Int) raises -> Pointer[T, MutUntrackedOrigin]:
+def _put[T: AnyType](ctx: DeviceContext, mut bufs: List[DeviceBuffer[DType.uint8]], src: Ptr[T],
+                     n: Int) raises -> Ptr[T]:
     """n elements to the device (dev_buf: in GONZALES_GPU_LOG's table), kept alive in bufs."""
     var buf = dev_buf(ctx, max(n, 1) * size_of[T]())
     if n > 0:
         ctx.enqueue_copy(buf, src.unsafe_bitcast[UInt8]())
-    var p = buf.unsafe_ptr().unsafe_bitcast[T]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+    var p = untracked(buf.unsafe_ptr().unsafe_bitcast[T]())
     bufs.append(buf^)
     return p
 
@@ -120,7 +121,7 @@ def upload_subdiv(ctx: DeviceContext, mut bufs: List[DeviceBuffer[DType.uint8]],
                          _put(ctx, bufs, s.face_patch, np), s.nf, s.npyr, s.nchain)
 
 
-def _cstr(s: String) -> Pointer[UInt8, MutUntrackedOrigin]:
+def _cstr(s: String) -> Ptr[UInt8]:
     var c = unsafe_alloc[UInt8](s.byte_length() + 1)
     for i in range(s.byte_length()):
         c[unsafe_offset=i] = s.unsafe_ptr()[unsafe_offset=i]
@@ -144,15 +145,15 @@ def disp_bounds(ptx: String) raises -> Tuple[Vec3f, Vec3f]:
     """The cage's box, from the meta data only."""
     var c = _cstr(ptx); var bb = unsafe_alloc[Float32](6)
     var ok = external_call["disp_bounds", Int32](c, bb)
-    var r = (Vec3f(bb[unsafe_offset=0], bb[unsafe_offset=1], bb[unsafe_offset=2]), Vec3f(bb[unsafe_offset=3], bb[unsafe_offset=4], bb[unsafe_offset=5]))
+    var r = (Vec3f(bb[], bb[unsafe_offset=1], bb[unsafe_offset=2]), Vec3f(bb[unsafe_offset=3], bb[unsafe_offset=4], bb[unsafe_offset=5]))
     c.unsafe_free(); bb.unsafe_free()
     if ok == 0:
         raise Error("cannot read " + ptx)
     return r
 
 
-def disp_levels(np: Int, patches: Pointer[BezierPatch, MutUntrackedOrigin], sq: Pointer[Float32, MutUntrackedOrigin],
-                face: Pointer[Int32, MutUntrackedOrigin], hdr: Pointer[Int32, MutUntrackedOrigin], fdrop: Pointer[UInt8, MutUntrackedOrigin],
+def disp_levels(np: Int, patches: Ptr[BezierPatch], sq: Ptr[Float32],
+                face: Ptr[Int32], hdr: Ptr[Int32], fdrop: Ptr[UInt8],
                 o: DispOptions, dt: DispSurface) -> List[Int]:
     """Each patch's sub-square level, from its full Ptex resolution (dropped height levels keep the grid); with o.eps, finer
     until every sub-square's bilinear base is within eps / 2 pixels of the limit surface (dt: the surface for that bound).
@@ -227,7 +228,7 @@ def load_disp_mesh(ptx: String, o: DispOptions, corners: Int = 0, cache: Int = 0
     var c = _cstr(ptx)
     var counts = unsafe_alloc[Int64](4)
     var view = unsafe_alloc[Float32](10)
-    view[unsafe_offset=0] = o.eye.x; view[unsafe_offset=1] = o.eye.y; view[unsafe_offset=2] = o.eye.z
+    view[] = o.eye.x; view[unsafe_offset=1] = o.eye.y; view[unsafe_offset=2] = o.eye.z
     view[unsafe_offset=3] = o.pixel; view[unsafe_offset=4] = o.lod if o.pixel > Float32(0) else Float32(0)
     view[unsafe_offset=5] = o.fwd.x; view[unsafe_offset=6] = o.fwd.y; view[unsafe_offset=7] = o.fwd.z
     view[unsafe_offset=8] = o.cos_cone; view[unsafe_offset=9] = o.far
@@ -242,7 +243,7 @@ def load_disp_mesh(ptx: String, o: DispOptions, corners: Int = 0, cache: Int = 0
     c.unsafe_free(); view.unsafe_free()
     if hd == 0:
         raise Error("cannot read " + ptx)
-    var np = Int(counts[unsafe_offset=0]); var nf = Int(counts[unsafe_offset=1]); var npyr = Int(counts[unsafe_offset=2]); var nchain = Int(counts[unsafe_offset=3])
+    var np = Int(counts[]); var nf = Int(counts[unsafe_offset=1]); var npyr = Int(counts[unsafe_offset=2]); var nchain = Int(counts[unsafe_offset=3])
     counts.unsafe_free()
     var cpf = unsafe_alloc[Float32](48 * np)
     var sq = unsafe_alloc[Float32](3 * np); var face = unsafe_alloc[Int32](np)
@@ -262,7 +263,7 @@ def load_disp_mesh(ptx: String, o: DispOptions, corners: Int = 0, cache: Int = 0
         patches[unsafe_offset=p] = BezierPatch(x, y, z)
     cpf.unsafe_free()
     var dt = DispSurface(patches, sq, face, hdr, pyr, o.hscale, o.eye, o.pixel, chain_off, chain, fm, greg,
-                         Pointer[Levels, MutUntrackedOrigin].unsafe_dangling(), Int32(5), Pointer[Float32, MutUntrackedOrigin].unsafe_dangling())
+                         Ptr[Levels].unsafe_dangling(), Int32(5), Ptr[Float32].unsafe_dangling())
     tm.append(Int(perf_counter_ns()))
     var plev = disp_levels(np, patches, sq, face, hdr, fdrop, o, dt)
     tm.append(Int(perf_counter_ns()))
@@ -300,9 +301,9 @@ def load_disp_mesh(ptx: String, o: DispOptions, corners: Int = 0, cache: Int = 0
         var f = Int(face2[unsafe_offset=p])
         fpat[unsafe_offset=Int(foff[unsafe_offset=f]) + Int(fill_at[f])] = Int32(p); fill_at[f] += 1
     var lvp = unsafe_alloc[Levels](1)
-    lvp[unsafe_offset=0] = lv
+    lvp[] = lv
     var m = DispMesh(np, nf, npyr, nchain, ncg, texels, p2, sq2, face2, hdr, pyr, chain_off, chain, fm2, greg2, cg, foff, fpat, lv, lvp,
-                     Vec3f(cbox[unsafe_offset=0], cbox[unsafe_offset=1], cbox[unsafe_offset=2]), Vec3f(cbox[unsafe_offset=3], cbox[unsafe_offset=4], cbox[unsafe_offset=5]))
+                     Vec3f(cbox[], cbox[unsafe_offset=1], cbox[unsafe_offset=2]), Vec3f(cbox[unsafe_offset=3], cbox[unsafe_offset=4], cbox[unsafe_offset=5]))
     cbox.unsafe_free()
     tm.append(Int(perf_counter_ns()))
     var d = m.surface(Float32(0), Vec3f(0, 0, 0), Float32(0), Int32(5))

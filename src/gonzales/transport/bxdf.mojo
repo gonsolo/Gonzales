@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.math import sqrt
 from gonzales.transport.layered import diel_f, diel_pdf, diel_sample, layered_f, layered_pdf, layered_sample
 from gonzales.core.geometry import RGB, Vec3f, dot, INV_PI, PI, Frame, INV_FOUR_PI, Point2f
@@ -749,16 +750,16 @@ struct LobeTables(TrivialRegisterPassable):
     takes the narrow win instead: one named thing to pass, produced from
     either context by a one-line accessor. If the two contexts are ever
     reconciled, this is what they should agree on first."""
-    var materials:      Pointer[Material, MutUntrackedOrigin]
-    var curves:         Pointer[Curve, MutUntrackedOrigin]
-    var measured_brdfs: Pointer[MeasuredBRDF, MutUntrackedOrigin]
+    var materials:      Ptr[Material]
+    var curves:         Ptr[Curve]
+    var measured_brdfs: Ptr[MeasuredBRDF]
     var spectral:       SpectralHandle   # RGB to spectrum for the lobes' colours
-    var media:          Pointer[Medium, MutUntrackedOrigin]   # a volume BSDF's mat_idx indexes this
+    var media:          Ptr[Medium]   # a volume BSDF's mat_idx indexes this
 
     @always_inline
-    def __init__(out self, materials: Pointer[Material, MutUntrackedOrigin], curves: Pointer[Curve, MutUntrackedOrigin],
-                 measured_brdfs: Pointer[MeasuredBRDF, MutUntrackedOrigin], spectral: SpectralHandle,
-                 media: Pointer[Medium, MutUntrackedOrigin] = Pointer[Medium, MutUntrackedOrigin].unsafe_dangling()):
+    def __init__(out self, materials: Ptr[Material], curves: Ptr[Curve],
+                 measured_brdfs: Ptr[MeasuredBRDF], spectral: SpectralHandle,
+                 media: Ptr[Medium] = Ptr[Medium].unsafe_dangling()):
         self.materials = materials
         self.curves = curves
         self.measured_brdfs = measured_brdfs
@@ -974,11 +975,11 @@ def _layered_pdfs[want_rev: Bool](c: BSDF, mat_ly: Material, wo_l: Vec3f, wi_l: 
 @always_inline
 def _hair_lobe_eval[want_pdfs: Bool, want_rev: Bool](
     c: BSDF, hc: HairLobeConstants, dir_to_other: Vec3f, tab: LobeTables,
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32], spectral_res: Int,
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
     wavelengths: SampledWavelengths,
 ) -> LobeEval:
     """_lobe_eval's hair lobe from a fibre setup already made for wo. Its cosine is the fibre's cos_ti, not |n.wi|."""
@@ -1006,11 +1007,11 @@ def _lobe_eval[want_pdfs: Bool = True, want_rev: Bool = True](
     c:   BSDF,
     dir_to_other:  Vec3f,
     tab: LobeTables,
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32], spectral_res: Int,
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
     wavelengths: SampledWavelengths,
 ) -> LobeEval:
     """THE lobe dispatch.
@@ -1258,11 +1259,11 @@ def _hair_mis_pdf(c: BSDF, tab: LobeTables, wo: Vec3f, wi: Vec3f) -> Float32:
 @always_inline
 def _hair_lobe_sample[want_rev: Bool](
     c: BSDF, hc: HairLobeConstants, uc: Float32, u: Point2f, u2: Float32, tab: LobeTables,
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32], spectral_res: Int,
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
     wavelengths: SampledWavelengths,
 ) -> LobeSample:
     """The 3-lobe Marschner sampler; its density is the fibre cosine times pdf_over_cos, _lobe_eval's pdf_fwd."""
@@ -1286,11 +1287,11 @@ def _lobe_sample[want_rev: Bool = True](
     u:   Point2f,
     u2:  Float32,
     tab: LobeTables,
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32], spectral_res: Int,
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
     wavelengths: SampledWavelengths,
 ) -> LobeSample:
     """THE lobe sampler: the same BSDF _lobe_eval takes, so the two see one
@@ -1455,11 +1456,11 @@ def _eval_conductor_ggx_spectral(
     wi:    Vec3f,
     alpha: Float32,
     f0: RGB,
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32], spectral_res: Int,
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
     wavelengths: SampledWavelengths,
 ) -> SpectralSample:
     """Spectral counterpart of _eval_conductor_ggx — same GGX/Schlick math,
@@ -1523,11 +1524,11 @@ def _nee_weight_lobe(
     ls:    LightSample,
     c:     BSDF,
     tab:   LobeTables,
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32], spectral_res: Int,
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
     wavelengths: SampledWavelengths,
     mis: MisPolicy = mis_policy_power(),
 ) -> SpectralSample:
@@ -1563,11 +1564,11 @@ def _nee_faces(ls: LightSample, c: BSDF) -> Bool:
 @always_inline
 def _nee_weight_of(
     ls: LightSample, c: BSDF, le: LobeEval,
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32], spectral_res: Int,
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
     wavelengths: SampledWavelengths,
     mis: MisPolicy,
 ) -> SpectralSample:
@@ -1605,11 +1606,11 @@ def _nee_weight_simple_spectral(
     alpha: Float32,
     n:     Vec3f,
     wo:    Vec3f,
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin], spectral_res: Int,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32], spectral_res: Int,
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
     wavelengths: SampledWavelengths,
     tab: LobeTables,
     mis: MisPolicy = mis_policy_power(),

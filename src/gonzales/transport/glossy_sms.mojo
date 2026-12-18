@@ -1,5 +1,6 @@
 """Glossy SMS: manifold next-event estimation from a glossy vertex through a chain of smooth dielectrics that may
 reflect as well as refract, seeded by the glossy lobe (Zeltner et al. 2020, with their reciprocal root estimate)."""
+from gonzales.core.ptr import Ptr
 from std.collections import Array
 from std.math import sqrt, abs
 from std.sys import get_defined_int
@@ -302,30 +303,30 @@ def gsms_queue_bytes(cap: Int) -> Int:
 
 
 @always_inline
-def gsms_queue_long(q: Pointer[UInt8, MutUntrackedOrigin]) -> Pointer[Int32, MutUntrackedOrigin]:
+def gsms_queue_long(q: Ptr[UInt8]) -> Ptr[Int32]:
     """The roots resolve_gsms_gpu's first pass left unfinished; their count is the head's third Int32."""
     var cap = Int(q.unsafe_bitcast[Int32]()[unsafe_offset=1])
     return q.unsafe_offset(_GSMS_HEAD + cap * (size_of[GsmsTask]() + _GSMS_ROOT_F * size_of[Float32]())).unsafe_bitcast[Int32]()
 
 
 @always_inline
-def gsms_queue_count(q: Pointer[UInt8, MutUntrackedOrigin]) -> Int:
+def gsms_queue_count(q: Ptr[UInt8]) -> Int:
     var h = q.unsafe_bitcast[Int32]()
-    return min(Int(h[unsafe_offset=0]), Int(h[unsafe_offset=1]))
+    return min(Int(h[]), Int(h[unsafe_offset=1]))
 
 
 @always_inline
-def gsms_queue_task(q: Pointer[UInt8, MutUntrackedOrigin], i: Int) -> Pointer[GsmsTask, MutUntrackedOrigin]:
+def gsms_queue_task(q: Ptr[UInt8], i: Int) -> Ptr[GsmsTask]:
     return q.unsafe_offset(_GSMS_HEAD).unsafe_bitcast[GsmsTask]().unsafe_offset(i)
 
 
 @always_inline
-def _gsms_queue_root(q: Pointer[UInt8, MutUntrackedOrigin], i: Int) -> Pointer[Float32, MutUntrackedOrigin]:
+def _gsms_queue_root(q: Ptr[UInt8], i: Int) -> Ptr[Float32]:
     var cap = Int(q.unsafe_bitcast[Int32]()[unsafe_offset=1])
     return q.unsafe_offset(_GSMS_HEAD + cap * size_of[GsmsTask]()).unsafe_bitcast[Float32]().unsafe_offset(i * _GSMS_ROOT_F)
 
 
-def gsms_queue_root(q: Pointer[UInt8, MutUntrackedOrigin], i: Int, n: Int) -> SMSRoot:
+def gsms_queue_root(q: Ptr[UInt8], i: Int, n: Int) -> SMSRoot:
     var p = _gsms_queue_root(q, i)
     var r = SMSRoot(fill=Vec3f(Float32(0)))
     for k in range(n):
@@ -333,7 +334,7 @@ def gsms_queue_root(q: Pointer[UInt8, MutUntrackedOrigin], i: Int, n: Int) -> SM
     return r^
 
 
-def gsms_park(q: Pointer[UInt8, MutUntrackedOrigin], task: GsmsTask, verts: SMSChain) -> Bool:
+def gsms_park(q: Ptr[UInt8], task: GsmsTask, verts: SMSChain) -> Bool:
     """Queues a root for resolve_gsms_gpu; False when the queue is full (the caller re-solves inline)."""
     var h = q.unsafe_bitcast[Int32]()
     var slot = Int(Atomic.fetch_add(h, Int32(1)))

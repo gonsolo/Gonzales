@@ -24,7 +24,7 @@ def _make_camera(distorted: Bool = False) -> Camera:
     for k in range(16): r2c[unsafe_offset=k] = Float32(0)
     # column-major, matching Camera.raster_to_camera's indexing:
     # cx = r2c[0]*fx + r2c[4]*fy + r2c[12]
-    r2c[unsafe_offset=0]  = Float32(2.0) / Float32(FW)        # fx -> x
+    r2c[]  = Float32(2.0) / Float32(FW)        # fx -> x
     r2c[unsafe_offset=12] = Float32(-1.0)
     r2c[unsafe_offset=5]  = Float32(-1.5) / Float32(FH)       # fy -> y (film y is flipped)
     r2c[unsafe_offset=13] = Float32(0.75)
@@ -33,9 +33,9 @@ def _make_camera(distorted: Bool = False) -> Camera:
 
     var c2w = unsafe_alloc[Float32](16)
     for k in range(16): c2w[unsafe_offset=k] = Float32(0)
-    c2w[unsafe_offset=0] = Float32(1); c2w[unsafe_offset=5] = Float32(1); c2w[unsafe_offset=10] = Float32(1); c2w[unsafe_offset=15] = Float32(1)
+    c2w[] = Float32(1); c2w[unsafe_offset=5] = Float32(1); c2w[unsafe_offset=10] = Float32(1); c2w[unsafe_offset=15] = Float32(1)
     if distorted:   # scale, shear and an offset: not a rigid transform
-        c2w[unsafe_offset=0] = Float32(2); c2w[unsafe_offset=4] = Float32(0.5); c2w[unsafe_offset=10] = Float32(1.5)
+        c2w[] = Float32(2); c2w[unsafe_offset=4] = Float32(0.5); c2w[unsafe_offset=10] = Float32(1.5)
         c2w[unsafe_offset=12] = Float32(1); c2w[unsafe_offset=13] = Float32(2); c2w[unsafe_offset=14] = Float32(3)
     var w2c = unsafe_alloc[Float32](16)
     var c2r = unsafe_alloc[Float32](9)
@@ -86,7 +86,7 @@ def test_reproject_inverts_a_scaled_and_sheared_camera() raises:
     for ty in range(0, Int(FH), 5):
         for tx in range(0, Int(FW), 5):
             var c = camera.raster_to_camera(Float32(tx) + Float32(0.5), Float32(ty) + Float32(0.5))
-            var w = Vec3f(c2w[unsafe_offset=0]*c.x + c2w[unsafe_offset=4]*c.y + c2w[unsafe_offset=8]*c.z + c2w[unsafe_offset=12],
+            var w = Vec3f(c2w[]*c.x + c2w[unsafe_offset=4]*c.y + c2w[unsafe_offset=8]*c.z + c2w[unsafe_offset=12],
                           c2w[unsafe_offset=1]*c.x + c2w[unsafe_offset=5]*c.y + c2w[unsafe_offset=9]*c.z + c2w[unsafe_offset=13],
                           c2w[unsafe_offset=2]*c.x + c2w[unsafe_offset=6]*c.y + c2w[unsafe_offset=10]*c.z + c2w[unsafe_offset=14])
             var r = camera.reproject(w)

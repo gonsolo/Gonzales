@@ -1,5 +1,6 @@
 """The denoising U-Net: OIDN's unet_large (training/model.py), run with weights we trained on our own renders (.tza).
 Inputs are the noisy HDR image, the albedo and the normal; the transfer function and autoexposure match OIDN's."""
+from gonzales.core.ptr import Ptr, untracked
 from gonzales.core.geometry import Resolution
 from std.math import ceildiv, log, exp, pow, log2, exp2
 from std.memory import bitcast
@@ -139,8 +140,8 @@ def autoexposure(color: Pointer[Float32, _], size: Resolution) -> Float32:
 
 
 def unet_input_gpu(
-    color: Pointer[Float32, MutUntrackedOrigin], albedo: Pointer[Float32, MutUntrackedOrigin],
-    normal: Pointer[Float32, MutUntrackedOrigin], res: Pointer[Float32, MutUntrackedOrigin],
+    color: Ptr[Float32], albedo: Ptr[Float32],
+    normal: Ptr[Float32], res: Ptr[Float32],
     w: Int32, h: Int32, pw: Int32, ph: Int32, exposure: Float32, norm: Float32,
 ):
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
@@ -163,8 +164,8 @@ def unet_input_gpu(
 
 @always_inline
 def _accum[UP: Bool](
-    mut acc: SIMD[DType.float32, _OB], src: Pointer[Float32, MutUntrackedOrigin], c0: Int, c1: Int, wt_c0: Int,
-    wt: Pointer[Float32, MutUntrackedOrigin], cop: Int, ob: Int, x: Int, y: Int, cw: Int, chh: Int,
+    mut acc: SIMD[DType.float32, _OB], src: Ptr[Float32], c0: Int, c1: Int, wt_c0: Int,
+    wt: Ptr[Float32], cop: Int, ob: Int, x: Int, y: Int, cw: Int, chh: Int,
 ):
     """Channels [c0, c1) of a planar tensor at the conv's size, or at half of it (nearest upsampling)."""
     var sw = cw // 2 if UP else cw
@@ -186,9 +187,9 @@ def _accum[UP: Bool](
 
 
 def unet_conv_gpu[POOL: Bool, UP: Bool](
-    a: Pointer[Float32, MutUntrackedOrigin], ca: Int32, b: Pointer[Float32, MutUntrackedOrigin], cb: Int32,
-    wt: Pointer[Float32, MutUntrackedOrigin], bias: Pointer[Float32, MutUntrackedOrigin],
-    res: Pointer[Float32, MutUntrackedOrigin], co: Int32, co_pad: Int32, cw_i: Int32, ch_i: Int32,
+    a: Ptr[Float32], ca: Int32, b: Ptr[Float32], cb: Int32,
+    wt: Ptr[Float32], bias: Ptr[Float32],
+    res: Ptr[Float32], co: Int32, co_pad: Int32, cw_i: Int32, ch_i: Int32,
 ):
     """3x3 conv + bias + ReLU over concat(up(a) if UP else a, b), max-pooled 2x2 if POOL; planar tensors."""
     var cw = Int(cw_i); var chh = Int(ch_i); var cop = Int(co_pad)
@@ -214,7 +215,7 @@ def unet_conv_gpu[POOL: Bool, UP: Bool](
 
 
 def unet_output_gpu(
-    src: Pointer[Float32, MutUntrackedOrigin], res: Pointer[Float32, MutUntrackedOrigin],
+    src: Ptr[Float32], res: Ptr[Float32],
     w: Int32, h: Int32, pw: Int32, ph: Int32, inv_exposure: Float32, inv_norm: Float32,
 ):
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
@@ -289,10 +290,10 @@ def unet_denoise(
     ctx.enqueue_function[unet_output_gpu](
         _p(ta), _p(d_col), Int32(w), Int32(h), Int32(pw), Int32(ph), Float32(1) / exposure, Float32(1) / norm,
         grid_dim=ceildiv(w * h, _BLOCK), block_dim=_BLOCK)
-    ctx.enqueue_copy(res.unsafe_origin_cast[MutUntrackedOrigin](), d_col)
+    ctx.enqueue_copy(untracked(res), d_col)
     ctx.synchronize()
 
 
 @always_inline
-def _p(b: DeviceBuffer[DType.float32]) -> Pointer[Float32, MutUntrackedOrigin]:
-    return b.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+def _p(b: DeviceBuffer[DType.float32]) -> Ptr[Float32]:
+    return untracked(b.unsafe_ptr())

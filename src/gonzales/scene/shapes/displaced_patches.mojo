@@ -3,6 +3,7 @@
 # unit normal (interval arithmetic over the derivative nets, after Munkberg et al. 2010). Gregory patches are exact: their
 # rational interior points become boxes over the sub-domain's blend range (Binder and Keller 3.2). Leaves are boxes no
 # larger than the camera's footprint at them, so every ray sees the same surface and neighbouring depths cannot open cracks.
+from gonzales.core.ptr import Ptr
 from std.memory import MutOpaquePointer
 from std.bit import count_leading_zeros
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
@@ -13,9 +14,9 @@ from std.sys import get_defined_int
 comptime _SLAB_CHECK = get_defined_int["GZ_SLAB_CHECK", 0]() != 0
 from gonzales.scene.shapes.patches import BezierPatch, patch_eval, _crop, _blossom, _domain, PATCH_MAX_DEPTH
 
-comptime _U8 = Pointer[UInt8, MutUntrackedOrigin]
-comptime _I32 = Pointer[Int32, MutUntrackedOrigin]
-comptime _F32 = Pointer[Float32, MutUntrackedOrigin]
+comptime _U8 = Ptr[UInt8]
+comptime _I32 = Ptr[Int32]
+comptime _F32 = Ptr[Float32]
 comptime NODE_B = 6   # bytes a height node (src/oiio/disp.cc)
 
 
@@ -87,7 +88,7 @@ struct DispSurface(TrivialRegisterPassable, DevicePassable):
     def get_type_name() -> String:
         return "DispSurface"
 
-    var patches: Pointer[BezierPatch, MutUntrackedOrigin]
+    var patches: Ptr[BezierPatch]
     var sq: _F32
     var face: _I32
     var hdr: _I32        # per face: node offset, log2 width, log2 height
@@ -99,7 +100,7 @@ struct DispSurface(TrivialRegisterPassable, DevicePassable):
     var chain: _U8
     var fm: _F32         # per patch: the Fm interior points (1,1), (2,1), (2,2), (1,2), 12 floats; patches hold Fp there
     var greg: _U8        # per patch: 1 for a Gregory patch, 2 for an end cap fitted as Bezier
-    var lv: Pointer[Levels, MutUntrackedOrigin]   # the BVH's primitives: each patch's 2^l x 2^l sub-squares (behind a pointer: fewer live registers in the walk)
+    var lv: Ptr[Levels]   # the BVH's primitives: each patch's 2^l x 2^l sub-squares (behind a pointer: fewer live registers in the walk)
     var leaf_mode: Int32   # 0: box leaves no larger than the footprint; 1: exact bilinear leaves at a texel or a pixel; 2: at a texel only;
                            # 3: as 1, cells walked in the sub-square's affine (s, t, h) frame; 4: as 1, every box cropped from the patch
                            # 5 (6: at a texel only): the sub-square's base bilinear through its limit corners
@@ -1044,8 +1045,8 @@ def corner_grid(d: DispSurface, pi: Int, lo: Vec3f, step: Float32, dst: _F32):
     a point store the same one), unit normals octahedral; (0, 0) is a degenerate normal."""
     var n = 1 << patch_level(d, pi)
     var k = Vec3f(floor(lo.x / step), floor(lo.y / step), floor(lo.z / step))
-    dst[unsafe_offset=0] = k.x * step; dst[unsafe_offset=1] = k.y * step; dst[unsafe_offset=2] = k.z * step; dst[unsafe_offset=3] = step
-    dst.unsafe_offset(4).unsafe_bitcast[UInt32]()[unsafe_offset=0] = UInt32(0)
+    dst[] = k.x * step; dst[unsafe_offset=1] = k.y * step; dst[unsafe_offset=2] = k.z * step; dst[unsafe_offset=3] = step
+    dst.unsafe_offset(4).unsafe_bitcast[UInt32]()[] = UInt32(0)
     var q = dst.unsafe_offset(5).unsafe_bitcast[UInt16]()
     for j in range(n + 1):
         for i in range(n + 1):
@@ -1078,7 +1079,7 @@ def weld_corner_grid(np: Int, lv: Levels, grid: _F32) raises:
         return r
     def gpos(p: Int, o: Int) {imm} -> Tuple[Int, Int, Int]:
         var g = grid.unsafe_offset(corner_off(lv, p)); var st = g[unsafe_offset=3]; var q = g.unsafe_offset(5).unsafe_bitcast[UInt16]()
-        return (Int(g[unsafe_offset=0] / st) + Int(q[unsafe_offset=5 * o]), Int(g[unsafe_offset=1] / st) + Int(q[unsafe_offset=5 * o + 1]),
+        return (Int(g[] / st) + Int(q[unsafe_offset=5 * o]), Int(g[unsafe_offset=1] / st) + Int(q[unsafe_offset=5 * o + 1]),
                 Int(g[unsafe_offset=2] / st) + Int(q[unsafe_offset=5 * o + 2]))
     def key(p: Tuple[Int, Int, Int]) -> String:
         return String(p[0] // 64) + "," + String(p[1] // 64) + "," + String(p[2] // 64)
@@ -1106,7 +1107,7 @@ def weld_corner_grid(np: Int, lv: Levels, grid: _F32) raises:
                 while (1 << b) < r:
                     b += 1
                 var w = grid.unsafe_offset(corner_off(lv, pf) + 4).unsafe_bitcast[UInt32]()
-                w[unsafe_offset=0] = w[unsafe_offset=0] | UInt32(b << (4 * ef)); mixed += 1
+                w[] = w[] | UInt32(b << (4 * ef)); mixed += 1
     var slot = Dict[Int, Int](); var sp = List[Int](); var sn = List[Vec3f]()   # per group: x, y, z sums and count; normal sum
     var owner = List[Int32](length=pb[np], fill=Int32(0))
     for p in range(np):
@@ -1148,8 +1149,8 @@ def _bl_frame(d: DispSurface, pi: Int, k: Int, org: Vec3f) -> BLFrame:
                     SIMD[DType.float32, 4](0), SIMD[DType.float32, 4](0))
     var g = d.corners.unsafe_offset(corner_off(d.lv[], pi))
     var st = g[unsafe_offset=3]
-    var b = Vec3f(g[unsafe_offset=0], g[unsafe_offset=1], g[unsafe_offset=2])
-    var ew = g.unsafe_offset(4).unsafe_bitcast[UInt32]()[unsafe_offset=0]
+    var b = Vec3f(g[], g[unsafe_offset=1], g[unsafe_offset=2])
+    var ew = g.unsafe_offset(4).unsafe_bitcast[UInt32]()[]
     var q = g.unsafe_offset(5).unsafe_bitcast[UInt16]()
     comptime for c in range(4):   # b + q st is exact, the same float in every patch that stores the point
         var o = 5 * ((kv + (1 if c >= 2 else 0)) * (n + 1) + ku + (1 if c == 1 or c == 2 else 0))
@@ -1630,9 +1631,9 @@ def subdiv_hit_normal(sub: SubdivSurface, f: Int, uv: Point2f, t_hit: Float32) -
     return displaced_normal(sub.d, r[0], r[1], step)
 
 
-def subdiv_tri_normal(sub: Pointer[SubdivSurface, MutUntrackedOrigin], bv: Int, b1: Float32, b2: Float32, t_hit: Float32) -> Vec3f:
+def subdiv_tri_normal(sub: Ptr[SubdivSurface], bv: Int, b1: Float32, b2: Float32, t_hit: Float32) -> Vec3f:
     """The normal at a hit reported as cage triangle bv // 3 (scene/accel/xert.mojo): Ptex face tri // 2, face (u, v) from the
     barycentrics, (0,0) (1,0) (1,1) for the face's first triangle and (0,0) (1,1) (0,1) for its second."""
     var tri = bv // 3
     var upper = tri % 2 == 1
-    return subdiv_hit_normal(sub[unsafe_offset=0], tri // 2, Point2f(b1 if upper else b1 + b2, b1 + b2 if upper else b2), t_hit)
+    return subdiv_hit_normal(sub[], tri // 2, Point2f(b1 if upper else b1 + b2, b1 + b2 if upper else b2), t_hit)

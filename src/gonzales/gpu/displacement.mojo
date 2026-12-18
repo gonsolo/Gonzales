@@ -1,11 +1,12 @@
 """Displaced-triangle intersection as a batch kernel: the GPU check of scene/shapes/displacement.mojo, and its benchmark."""
+from gonzales.core.ptr import Ptr
 from max.gpu import block_dim, block_idx, thread_idx
 from gonzales.core.geometry import Vec3f
 from gonzales.scene.shapes.displacement import DisplacedMesh, displaced_hit
 
 
-def intersect_displaced_batch_gpu(dm: Pointer[DisplacedMesh, MutUntrackedOrigin], rays: Pointer[Float32, MutUntrackedOrigin],
-                                  res: Pointer[Float32, MutUntrackedOrigin], n: Int64):
+def intersect_displaced_batch_gpu(dm: Ptr[DisplacedMesh], rays: Ptr[Float32],
+                                  res: Ptr[Float32], n: Int64):
     """Ray i (origin, direction: 6 floats) against triangle 0 of dm: (hit, t) at res[2i]."""
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
     if i >= Int(n):

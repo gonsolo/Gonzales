@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.memory.alloc import unsafe_alloc
 from std.sys import has_accelerator
 from std.testing import assert_true, TestSuite
@@ -29,7 +30,7 @@ def test_vulkanrt_trace_rays_batches_and_matches_cpu_barycentrics() raises:
     for i in range(12):
         pts0[unsafe_offset=i] = tri0[i]
     var idx0 = unsafe_alloc[Int32](3)
-    idx0[unsafe_offset=0] = 0; idx0[unsafe_offset=1] = 1; idx0[unsafe_offset=2] = 2
+    idx0[] = 0; idx0[unsafe_offset=1] = 1; idx0[unsafe_offset=2] = 2
 
     # Mesh 1: triangle (5,0,0)-(6,0,0)-(5,1,0) at z=0, far away in x.
     var pts1 = unsafe_alloc[Float32](12)
@@ -37,24 +38,24 @@ def test_vulkanrt_trace_rays_batches_and_matches_cpu_barycentrics() raises:
     for i in range(12):
         pts1[unsafe_offset=i] = tri1[i]
     var idx1 = unsafe_alloc[Int32](3)
-    idx1[unsafe_offset=0] = 0; idx1[unsafe_offset=1] = 1; idx1[unsafe_offset=2] = 2
+    idx1[] = 0; idx1[unsafe_offset=1] = 1; idx1[unsafe_offset=2] = 2
 
     var meshes = unsafe_alloc[TriangleMesh](2)
-    meshes[unsafe_offset=0] = TriangleMesh(
-        pts0, Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), idx0,
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+    meshes[] = TriangleMesh(
+        pts0, Ptr[Int32].unsafe_dangling(), idx0,
+        Ptr[Float32].unsafe_dangling(),
+        Ptr[Float32].unsafe_dangling(),
     )
     meshes[unsafe_offset=1] = TriangleMesh(
-        pts1, Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), idx1,
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+        pts1, Ptr[Int32].unsafe_dangling(), idx1,
+        Ptr[Float32].unsafe_dangling(),
+        Ptr[Float32].unsafe_dangling(),
     )
 
     var point_counts = unsafe_alloc[Int64](2)
-    point_counts[unsafe_offset=0] = 3; point_counts[unsafe_offset=1] = 3
+    point_counts[] = 3; point_counts[unsafe_offset=1] = 3
     var idx_counts = unsafe_alloc[Int64](2)
-    idx_counts[unsafe_offset=0] = 3; idx_counts[unsafe_offset=1] = 3
+    idx_counts[] = 3; idx_counts[unsafe_offset=1] = 3
 
     var scene = vulkanrt_build_scene(meshes, Int64(2), point_counts, idx_counts)
     assert_true(Int(scene) != 0)
@@ -64,7 +65,7 @@ def test_vulkanrt_trace_rays_batches_and_matches_cpu_barycentrics() raises:
     comptime N = 4
     var rays = unsafe_alloc[Float32](N * 8)
     # ray 0: hits mesh 0 at (0.25, 0.25)
-    rays[unsafe_offset=0] = 0.25; rays[unsafe_offset=1] = 0.25; rays[unsafe_offset=2] = -1.0; rays[unsafe_offset=3] = 0.001
+    rays[] = 0.25; rays[unsafe_offset=1] = 0.25; rays[unsafe_offset=2] = -1.0; rays[unsafe_offset=3] = 0.001
     rays[unsafe_offset=4] = 0.0; rays[unsafe_offset=5] = 0.0; rays[unsafe_offset=6] = 1.0; rays[unsafe_offset=7] = 10.0
     # ray 1: hits mesh 1 at (5.25, 0.25)
     rays[unsafe_offset=8] = 5.25; rays[unsafe_offset=9] = 0.25; rays[unsafe_offset=10] = -1.0; rays[unsafe_offset=11] = 0.001
@@ -87,9 +88,9 @@ def test_vulkanrt_trace_rays_batches_and_matches_cpu_barycentrics() raises:
                                   out_mesh, out_tri, out_hit)
     assert_true(Int(rc) == 1)
 
-    assert_true(Int(out_hit[unsafe_offset=0]) == 1)
-    assert_true(Int(out_mesh[unsafe_offset=0]) == 0)
-    assert_true(Int(out_tri[unsafe_offset=0]) == 0)
+    assert_true(Int(out_hit[]) == 1)
+    assert_true(Int(out_mesh[]) == 0)
+    assert_true(Int(out_tri[]) == 0)
 
     assert_true(Int(out_hit[unsafe_offset=1]) == 1)
     assert_true(Int(out_mesh[unsafe_offset=1]) == 1)
@@ -112,9 +113,9 @@ def test_vulkanrt_trace_rays_batches_and_matches_cpu_barycentrics() raises:
         Float32(10.0),
     )
     assert_true(cpu0[0])
-    assert_true(abs(out_t[unsafe_offset=0] - cpu0[1]) < EPS)
-    assert_true(abs(out_u[unsafe_offset=0] - cpu0[2]) < EPS)
-    assert_true(abs(out_v[unsafe_offset=0] - cpu0[3]) < EPS)
+    assert_true(abs(out_t[] - cpu0[1]) < EPS)
+    assert_true(abs(out_u[] - cpu0[2]) < EPS)
+    assert_true(abs(out_v[] - cpu0[3]) < EPS)
 
     var cpu3 = intersect_triangle(
         Vec3f(0.1, 0.1, -1.0),

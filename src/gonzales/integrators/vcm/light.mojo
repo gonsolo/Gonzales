@@ -1,6 +1,7 @@
 # BDPT/VCM light subpath: state, init and the per-bounce step.
 # Part of the BDPT/VCM machinery that used to be one file (bdpt_*.mojo).
 
+from gonzales.core.ptr import Ptr
 from std.math import sqrt, cos, sin, log, exp, max
 from gonzales.scene.appearance.lights import point_light_at, distant_light_at
 from gonzales.scene.shapes.motion import MotionTable
@@ -96,8 +97,8 @@ def _bdpt_light_path_init[use_gpu: Bool](
     mut pcg: PCG32,
     default_emit_med: Int32,
     lp_idx: Int,
-    lvc: Pointer[BDPTVertex, MutUntrackedOrigin],
-    lvc_path_len: Pointer[Int32, MutUntrackedOrigin],
+    lvc: Ptr[BDPTVertex],
+    lvc_path_len: Ptr[Int32],
     mis_vc_weight_factor: Float32,
     pass_wl: SampledWavelengths,
     time: Float32,
@@ -279,7 +280,7 @@ def _bdpt_light_path_init[use_gpu: Bool](
 
 def _vcm_skin_arrival(
     ref sd: SceneView, inter: Intersection, mat: Material, hit: Point3f, ray_dir: Vec3f, mis_vm: Float32,
-    mut pcg: PCG32, lvc: Pointer[BDPTVertex, MutUntrackedOrigin], lp_idx: Int, mut st: VCMLightPathState,
+    mut pcg: PCG32, lvc: Ptr[BDPTVertex], lp_idx: Int, mut st: VCMLightPathState,
     mut dvcm_in: Float32, dvc_in: Float32, dvm_in: Float32,
 ) -> Float32:
     """A photon arriving at skin, stored before the boundary chooses for camera walk exits to merge
@@ -325,13 +326,13 @@ def _bdpt_light_path_bounce[use_gpu: Bool, defer_walk: Bool = False](
     mut pcg: PCG32,
     has_med: Bool,
     inter: Intersection,
-    lvc:      Pointer[BDPTVertex, MutUntrackedOrigin],
+    lvc:      Ptr[BDPTVertex],
     lp_idx:   Int,
     mis_vc_weight_factor: Float32,
     mis_vm_weight_factor: Float32,
     mut st: VCMLightPathState,
-    walkers: Pointer[PathState, MutUntrackedOrigin] = Pointer[PathState, MutUntrackedOrigin].unsafe_dangling(),
-    walk_resume: Pointer[VcmWalkResume, MutUntrackedOrigin] = Pointer[VcmWalkResume, MutUntrackedOrigin].unsafe_dangling(),
+    walkers: Ptr[PathState] = Ptr[PathState].unsafe_dangling(),
+    walk_resume: Ptr[VcmWalkResume] = Ptr[VcmWalkResume].unsafe_dangling(),
 ) -> Bool:
     """One bounce of a light subpath, shared by the per-path loop and the wavefront kernels; False ends the path.
     `defer_walk`: as _bdpt_camera_path_bounce's, _vcm_light_walk_exit ends the bounce."""
@@ -541,7 +542,7 @@ def _bdpt_light_path_bounce[use_gpu: Bool, defer_walk: Bool = False](
         return True   # bounce processed normally, path continues
 
 
-def _vcm_light_walk_exit(ref sd: SceneView, ex: SssExit, mut pcg: PCG32, lvc: Pointer[BDPTVertex, MutUntrackedOrigin],
+def _vcm_light_walk_exit(ref sd: SceneView, ex: SssExit, mut pcg: PCG32, lvc: Ptr[BDPTVertex],
                          lp_idx: Int, mis_vc_weight_factor: Float32, mut st: VCMLightPathState,
                          *, motion: MotionTable,) -> Bool:
     """The light bounce after a walk: its exit vertex stored and the scatter out; False ends the path."""
@@ -561,10 +562,10 @@ def _bdpt_trace_light_path[use_gpu: Bool](
     mut pcg: PCG32,
     has_med: Bool,
     default_emit_med: Int32,
-    scratch: Pointer[Intersection, MutUntrackedOrigin],
-    lvc:      Pointer[BDPTVertex, MutUntrackedOrigin],
+    scratch: Ptr[Intersection],
+    lvc:      Ptr[BDPTVertex],
     lp_idx:   Int,
-    lvc_path_len: Pointer[Int32, MutUntrackedOrigin],
+    lvc_path_len: Ptr[Int32],
     mis_vc_weight_factor: Float32,
     mis_vm_weight_factor: Float32,
     pass_wl: SampledWavelengths,
@@ -586,13 +587,13 @@ def _bdpt_trace_light_path[use_gpu: Bool](
         # kept here rather than inside the bounce because this one step is
         # the eventual Vulkan RT swap point on the wavefront side.
         var ray = Ray(st.ro, st.rd)
-        scratch[unsafe_offset=0].hit = Int8(0)
+        scratch[].hit = Int8(0)
         traverse_dispatch(sd.bvh4, sd.bvh2Nodes, sd.primIds, sd.meshes, sd.curves, ray, Float32(1e38), scratch,
                            sd.blasNodesArr, sd.blasPrimIdsArr, sd.instances, motion=motion)
         test_spheres(sd.spheres, Int(sd.sphereCount), ray, scratch, motion=motion)
         # A miss is handled inside the step (returns False).
         if not _bdpt_light_path_bounce[use_gpu](
-            sd, pcg, has_med, scratch[unsafe_offset=0], lvc, lp_idx,
+            sd, pcg, has_med, scratch[], lvc, lp_idx,
             mis_vc_weight_factor, mis_vm_weight_factor, st):
             break
 

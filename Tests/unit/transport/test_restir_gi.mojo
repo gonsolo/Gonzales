@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr, untracked
 from std.math import abs
 from std.testing import assert_true, TestSuite
 from gonzales.core.geometry import RGB, INV_PI, Vec3f
@@ -166,11 +167,11 @@ def test_gi_combine_temporal_accumulates_confidence_regardless_of_winner() raise
     var write_buf = List[GIReservoir]()
     write_buf.append(gi_reservoir_init())
     var io = GIReservoirIO(
-        read=prev_buf.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](), write=write_buf.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-        gbuf_normal=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_depth=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_material_id=Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_world_pos=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+        read=untracked(prev_buf.unsafe_ptr()), write=untracked(write_buf.unsafe_ptr()),
+        gbuf_normal=Ptr[Float32].unsafe_dangling(),
+        gbuf_depth=Ptr[Float32].unsafe_dangling(),
+        gbuf_material_id=Ptr[Int32].unsafe_dangling(),
+        gbuf_world_pos=Ptr[Float32].unsafe_dangling(),
         frame_w=Int32(0), frame_h=Int32(0),  # spatial disabled -- isolates temporal-only behavior
     )
     var pcg = PCG32(UInt64(12345), UInt64(1))
@@ -200,11 +201,11 @@ def test_gi_combine_rejects_delta_flagged_previous_reservoir_entirely() raises:
     var write_buf = List[GIReservoir]()
     write_buf.append(gi_reservoir_init())
     var io = GIReservoirIO(
-        read=prev_buf.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](), write=write_buf.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-        gbuf_normal=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_depth=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_material_id=Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_world_pos=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+        read=untracked(prev_buf.unsafe_ptr()), write=untracked(write_buf.unsafe_ptr()),
+        gbuf_normal=Ptr[Float32].unsafe_dangling(),
+        gbuf_depth=Ptr[Float32].unsafe_dangling(),
+        gbuf_material_id=Ptr[Int32].unsafe_dangling(),
+        gbuf_world_pos=Ptr[Float32].unsafe_dangling(),
         frame_w=Int32(0), frame_h=Int32(0),
     )
     var pcg = PCG32(UInt64(12345), UInt64(1))
@@ -232,11 +233,11 @@ def test_gi_combine_rejects_invalid_previous_reservoir() raises:
     var write_buf = List[GIReservoir]()
     write_buf.append(gi_reservoir_init())
     var io = GIReservoirIO(
-        read=prev_buf.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](), write=write_buf.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-        gbuf_normal=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_depth=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_material_id=Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_world_pos=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+        read=untracked(prev_buf.unsafe_ptr()), write=untracked(write_buf.unsafe_ptr()),
+        gbuf_normal=Ptr[Float32].unsafe_dangling(),
+        gbuf_depth=Ptr[Float32].unsafe_dangling(),
+        gbuf_material_id=Ptr[Int32].unsafe_dangling(),
+        gbuf_world_pos=Ptr[Float32].unsafe_dangling(),
         frame_w=Int32(0), frame_h=Int32(0),
     )
     var pcg = PCG32(UInt64(12345), UInt64(1))

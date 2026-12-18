@@ -1,4 +1,5 @@
 """Tiled Ptex paging: with every tile loaded, a tiled lookup reads exactly what the full, untiled face does."""
+from gonzales.core.ptr import Ptr
 from std.ffi import external_call
 from std.math import abs
 from std.memory.alloc import unsafe_alloc
@@ -10,7 +11,7 @@ from gonzales.scene.appearance.tile_cache import (TileCache, PTEX_SLOT_BYTES, TI
                                                   TILE_SLOTS, TILE_SLOTS_OFF, TILE_REQS)
 from gonzales.transport.texturing import _sample_ptex
 
-comptime _Bytes = Pointer[UInt8, MutUntrackedOrigin]
+comptime _Bytes = Ptr[UInt8]
 comptime SIDE = 1024
 
 
@@ -32,7 +33,7 @@ def _write_tile(path: String) raises:
             px[unsafe_offset=i + 1] = Float32(y) / Float32(SIDE)
             px[unsafe_offset=i + 2] = pcg.next_float()
     var c = _cstr(path)
-    var ok = external_call["write_image_rgb", Int32, _Bytes, Pointer[Float32, MutUntrackedOrigin], Int32, Int32, Int32, Int32](
+    var ok = external_call["write_image_rgb", Int32, _Bytes, Ptr[Float32], Int32, Int32, Int32, Int32](
         c, px, Int32(SIDE), Int32(SIDE), Int32(0), Int32(0))
     c.unsafe_free(); px.unsafe_free()
     assert_equal(ok, Int32(1))
@@ -40,11 +41,11 @@ def _write_tile(path: String) raises:
 
 def _pack(name: _Bytes) raises -> Tuple[_Bytes, Int]:
     var nbytes = unsafe_alloc[Int64](1); var nfaces = unsafe_alloc[Int32](1); var paged = unsafe_alloc[Int32](1)
-    assert_equal(external_call["ptex_packed_size", Int32, _Bytes, Pointer[Int64, MutUntrackedOrigin], Pointer[Int32, MutUntrackedOrigin],
-                               Pointer[Int32, MutUntrackedOrigin]](name, nbytes, nfaces, paged), Int32(1))
-    var blob = unsafe_alloc[UInt8](Int(nbytes[unsafe_offset=0]))
+    assert_equal(external_call["ptex_packed_size", Int32, _Bytes, Ptr[Int64], Ptr[Int32],
+                               Ptr[Int32]](name, nbytes, nfaces, paged), Int32(1))
+    var blob = unsafe_alloc[UInt8](Int(nbytes[]))
     _ = external_call["ptex_packed_take", Int32, _Bytes, _Bytes](name, blob)
-    var n = Int(nfaces[unsafe_offset=0])
+    var n = Int(nfaces[])
     nbytes.unsafe_free(); nfaces.unsafe_free(); paged.unsafe_free()
     return (blob, n)
 
@@ -71,7 +72,7 @@ def test_all_tiles_loaded_match_the_full_face() raises:
     var tc = TileCache(1 << 30)
     _ = tc.add_file(name, tiled, n_faces)
     var info = tiled.unsafe_offset(n_faces * 8)
-    var first = Int(info.unsafe_bitcast[UInt32]()[unsafe_offset=0])
+    var first = Int(info.unsafe_bitcast[UInt32]()[])
     var last = first
     for f in range(n_faces):   # the page tables end where the last face's ends
         var e = info.unsafe_offset(f * 8)
@@ -79,16 +80,16 @@ def test_all_tiles_loaded_match_the_full_face() raises:
         for l in range(Int(e[unsafe_offset=6])):
             var ul = max(Int(e[unsafe_offset=4]) - l, 0); var vl = max(Int(e[unsafe_offset=5]) - l, 0)
             pages += (1 << max(ul - 6, 0)) * (1 << max(vl - 6, 0))
-        last = max(last, Int(e.unsafe_bitcast[UInt32]()[unsafe_offset=0]) + pages * 4)
+        last = max(last, Int(e.unsafe_bitcast[UInt32]()[]) + pages * 4)
     var n_pages = (last - first) // 4
     assert_true(n_pages > 0)
     var slots_off = (TILE_REQS + n_pages + 63) // 64 * 64   # a used byte per slot before the slots
     var pool = unsafe_alloc[UInt8](slots_off + n_pages * PTEX_SLOT_BYTES + 64)
     for i in range(slots_off): pool[unsafe_offset=i] = UInt8(0)
-    pool.unsafe_offset(TILE_REQ_CAP).unsafe_bitcast[UInt32]()[unsafe_offset=0] = UInt32(0)
-    pool.unsafe_offset(TILE_USED_OFF).unsafe_bitcast[UInt64]()[unsafe_offset=0] = UInt64(TILE_REQS)
-    pool.unsafe_offset(TILE_SLOTS).unsafe_bitcast[UInt32]()[unsafe_offset=0] = UInt32(n_pages)
-    pool.unsafe_offset(TILE_SLOTS_OFF).unsafe_bitcast[UInt64]()[unsafe_offset=0] = UInt64(slots_off)
+    pool.unsafe_offset(TILE_REQ_CAP).unsafe_bitcast[UInt32]()[] = UInt32(0)
+    pool.unsafe_offset(TILE_USED_OFF).unsafe_bitcast[UInt64]()[] = UInt64(TILE_REQS)
+    pool.unsafe_offset(TILE_SLOTS).unsafe_bitcast[UInt32]()[] = UInt32(n_pages)
+    pool.unsafe_offset(TILE_SLOTS_OFF).unsafe_bitcast[UInt64]()[] = UInt64(slots_off)
     var tex_h = external_call["ptex_open", Int, _Bytes](name)
     assert_true(tex_h != 0)
     var level = unsafe_alloc[UInt8](((1 << 7) + 2) * ((1 << 7) + 2) * 3)
@@ -98,7 +99,7 @@ def test_all_tiles_loaded_match_the_full_face() raises:
         _ = external_call["ptex_read_level", NoneType, Int, Int32, Int32, Int32, _Bytes](tex_h, Int32(face), Int32(ul), Int32(vl), level)
         _ = external_call["ptex_crop_tile", NoneType, _Bytes, Int32, Int32, Int32, Int32, _Bytes](
             level, Int32(ul), Int32(vl), Int32(tx), Int32(ty), pool.unsafe_offset(slots_off + k * PTEX_SLOT_BYTES))
-        tiled.unsafe_offset(entry).unsafe_bitcast[UInt32]()[unsafe_offset=0] = UInt32(16 + k)
+        tiled.unsafe_offset(entry).unsafe_bitcast[UInt32]()[] = UInt32(16 + k)
     _ = external_call["ptex_close", NoneType, Int](tex_h)
     var lut = unsafe_alloc[Float32](256)
     for i in range(256): lut[unsafe_offset=i] = Float32(i) / Float32(255)
@@ -115,7 +116,7 @@ def test_all_tiles_loaded_match_the_full_face() raises:
         var d = abs(ca.r - cb.r) + abs(ca.g - cb.g) + abs(ca.b - cb.b)
         assert_true(d < 1e-5, "u " + String(u) + " v " + String(v) + " fp " + String(fp) + ": " + String(d))
     # Nothing was asked for: every needed tile was there.
-    assert_equal(pool.unsafe_offset(TILE_REQ_COUNT).unsafe_bitcast[UInt32]()[unsafe_offset=0], UInt32(0))
+    assert_equal(pool.unsafe_offset(TILE_REQ_COUNT).unsafe_bitcast[UInt32]()[], UInt32(0))
     full.unsafe_free(); tiled.unsafe_free(); pool.unsafe_free(); level.unsafe_free(); lut.unsafe_free(); name.unsafe_free()
 
 

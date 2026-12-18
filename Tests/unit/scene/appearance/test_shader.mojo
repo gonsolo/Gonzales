@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr, untracked
 from std.math import abs, sqrt
 from std.memory import bitcast
 from std.memory.alloc import unsafe_alloc
@@ -33,10 +34,10 @@ struct Prog(Movable):
             self.w.append(bitcast[DType.int32](f))
 
     def run(mut self, out_reg: Int, u: Float32 = 0, v: Float32 = 0,
-            textures: Pointer[GpuTexture, MutUntrackedOrigin] = Pointer[GpuTexture, MutUntrackedOrigin].unsafe_dangling(),
+            textures: Ptr[GpuTexture] = Ptr[GpuTexture].unsafe_dangling(),
             n_textures: Int = 0) -> F4:
         self.w[0] = Int32(out_reg)
-        return eval_shader(self.w.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](), len(self.w), u, v, Float32(0),
+        return eval_shader(untracked(self.w.unsafe_ptr()), len(self.w), u, v, Float32(0),
                            textures, n_textures)
 
 
@@ -173,8 +174,8 @@ def test_image() raises:
             data[unsafe_offset=3 * (2 * y + x) + 1] = Float32(y)
             data[unsafe_offset=3 * (2 * y + x) + 2] = Float32(0.5)
     var tex = unsafe_alloc[GpuTexture](1)
-    tex[unsafe_offset=0] = GpuTexture(data.unsafe_bitcast[UInt8](), Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-                                      Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(), 2, 2, 1, 3, Int32(GpuTexture.FORMAT_F32), GpuTexture.UV_IDENTITY)
+    tex[] = GpuTexture(data.unsafe_bitcast[UInt8](), Ptr[Float32].unsafe_dangling(),
+                                      Ptr[UInt8].unsafe_dangling(), 2, 2, 1, 3, Int32(GpuTexture.FORMAT_F32), GpuTexture.UV_IDENTITY)
     var p = Prog()
     p.op(ShaderOp.uv, 0)
     p.op(ShaderOp.image, 1, 0, i0=0)
@@ -199,7 +200,7 @@ def test_texture_name_round_trip() raises:
     p.op(ShaderOp.image, 4, 0, i0=9)
     var name = shader_texture_name(p.w)
     var c = name + "\0"
-    var ptr = c.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]().unsafe_mut_cast[True]()
+    var ptr = untracked(c.unsafe_ptr()).unsafe_mut_cast[True]()
     assert_true(is_shader_name(ptr))
     var back = shader_words(ptr)
     assert_equal(len(back), len(p.w))

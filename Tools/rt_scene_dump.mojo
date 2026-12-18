@@ -5,6 +5,7 @@
 spec.bin: int32 n_blas, int32 n_inst; per BLAS: int32 n_tris then nine float32 per triangle; per instance: int32 blas,
 twelve float32 (world-to-object, the top three rows of a column-major matrix). Writes outdir/tlas.bin, blas<k>.bin,
 blas<k>.gid (int32 per primitive id) and refs.txt (hex record pointer offset and structure index)."""
+from gonzales.core.ptr import Ptr
 from gonzales.scene.accel.rt_build import rt_build_blas, rt_build_tlas, RtBlas, RtTlas
 from std.memory.alloc import unsafe_alloc
 from std.sys import argv
@@ -14,7 +15,7 @@ def _i32(data: List[UInt8], off: Int) -> Int:
     return Int(data[off]) | (Int(data[off + 1]) << 8) | (Int(data[off + 2]) << 16) | (Int(data[off + 3]) << 24)
 
 
-def _write(path: String, ptr: Pointer[UInt8, MutUntrackedOrigin], n: Int) raises:
+def _write(path: String, ptr: Ptr[UInt8], n: Int) raises:
     var l = List[UInt8](length=n, fill=UInt8(0))
     for i in range(n): l[i] = ptr[unsafe_offset=i]
     with open(path, "w") as f:

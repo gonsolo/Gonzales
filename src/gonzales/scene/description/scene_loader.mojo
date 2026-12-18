@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from gonzales.scene.description.pbrt_parser import ParsedScene_Mojo, mojo_parse_scene
 from gonzales.scene.shapes.ply_prefetch import PlyPrefetch
 from gonzales.scene.description.mitsuba_parser import mojo_parse_mitsuba_scene
@@ -14,7 +15,7 @@ from std.memory.alloc import unsafe_alloc
 # ParsedScene_Mojo/finalize_scene, so the reverse dependency has to live
 # elsewhere.
 # GONZALES_CAMERA_SCENE=<pbrt file>: take camera and maxdepth from it, so one scene cache serves several views.
-def _camera_override(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]):
+def _camera_override(psc: Ptr[ParsedScene_Mojo]):
     var env = env_str["GONZALES_CAMERA_SCENE"]()
     if env.byte_length() == 0:
         return
@@ -22,17 +23,17 @@ def _camera_override(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]):
     for k in range(env.byte_length()):
         cpath[unsafe_offset=k] = env.as_bytes()[k]
     cpath[unsafe_offset=env.byte_length()] = UInt8(0)
-    var cam = mojo_parse_scene(cpath, False, Pointer[PlyPrefetch, MutUntrackedOrigin].unsafe_dangling())
+    var cam = mojo_parse_scene(cpath, False, Ptr[PlyPrefetch].unsafe_dangling())
     cpath.unsafe_free()
-    psc[unsafe_offset=0].matrices.copy_pose(cam[unsafe_offset=0].matrices)
-    psc[unsafe_offset=0].optics.copy_projection(cam[unsafe_offset=0].optics)
-    psc[unsafe_offset=0].max_depth = cam[unsafe_offset=0].max_depth
-    psc[unsafe_offset=0].set_resolution(psc[unsafe_offset=0].resolution())
+    psc[].matrices.copy_pose(cam[].matrices)
+    psc[].optics.copy_projection(cam[].optics)
+    psc[].max_depth = cam[].max_depth
+    psc[].set_resolution(psc[].resolution())
 
-def mojo_parse_scene_any(path: Pointer[UInt8, MutUntrackedOrigin],
+def mojo_parse_scene_any(path: Ptr[UInt8],
                          verbose: Bool = False,
-                         plys: Pointer[PlyPrefetch, MutUntrackedOrigin] = Pointer[PlyPrefetch, MutUntrackedOrigin].unsafe_dangling(),
-                        ) -> Pointer[ParsedScene_Mojo, MutUntrackedOrigin]:
+                         plys: Ptr[PlyPrefetch] = Ptr[PlyPrefetch].unsafe_dangling(),
+                        ) -> Ptr[ParsedScene_Mojo]:
     var pi = 0
     while path[unsafe_offset=pi] != UInt8(0):
         pi += 1

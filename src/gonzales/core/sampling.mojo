@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.math import sqrt, log, exp, cos, sin
 from std.bit import count_trailing_zeros
 from gonzales.core.rng import mix_bits_u64
@@ -147,7 +148,7 @@ def sample_ggx_vndf(
 
 @fieldwise_init
 struct TileSamplerParams(TrivialRegisterPassable):
-    var sobolMatrices: Pointer[UInt32, MutUntrackedOrigin]
+    var sobolMatrices: Ptr[UInt32]
     var rngSeed: UInt64
     var log2SamplesPerPixel: Int32
     var nBase4Digits: Int32
@@ -295,7 +296,7 @@ def sobol_get_sample_index(
 @always_inline
 def sobol_sample(
     index: Int, dim: Int, seed: UInt32,
-    matrices: Pointer[UInt32, MutUntrackedOrigin],
+    matrices: Ptr[UInt32],
 ) -> Float32:
     var acc: UInt32 = 0
     var cur = index
@@ -314,7 +315,7 @@ def sobol_sample(
 @always_inline
 def sobol_sample_n[N: Int](
     index: Int, dim0: Int, seeds: SIMD[DType.uint32, N],
-    matrices: Pointer[UInt32, MutUntrackedOrigin],
+    matrices: Ptr[UInt32],
 ) -> SIMD[DType.float32, N]:
     var acc = SIMD[DType.uint32, N](0)
     var cur = index
@@ -422,7 +423,7 @@ def gaussian_filter_sample_1d(u: Float32, sigma: Float32, radius: Float32) -> Fl
 # for a given (sigma, radius), so the GPU path tabulates it once per axis and interpolates linearly.
 comptime FILTER_LUT_N = 4097
 
-def fill_filter_lut(dst: Pointer[Float32, MutUntrackedOrigin], sigma: Float32, radius_x: Float32, radius_y: Float32):
+def fill_filter_lut(dst: Ptr[Float32], sigma: Float32, radius_x: Float32, radius_y: Float32):
     """dst holds 2 * FILTER_LUT_N floats: the x axis table, then the y axis table."""
     for k in range(FILTER_LUT_N):
         var u = Float32(k) / Float32(FILTER_LUT_N - 1)
@@ -430,7 +431,7 @@ def fill_filter_lut(dst: Pointer[Float32, MutUntrackedOrigin], sigma: Float32, r
         dst[unsafe_offset=FILTER_LUT_N + k] = gaussian_filter_sample_1d(u, sigma, radius_y)
 
 @always_inline
-def filter_lut_lookup(lut: Pointer[Float32, MutUntrackedOrigin], u: Float32) -> Float32:
+def filter_lut_lookup(lut: Ptr[Float32], u: Float32) -> Float32:
     var f = u * Float32(FILTER_LUT_N - 1)
     var i = Int(f)
     if i > FILTER_LUT_N - 2:
@@ -441,7 +442,7 @@ def filter_lut_lookup(lut: Pointer[Float32, MutUntrackedOrigin], u: Float32) -> 
 @always_inline
 def filter_sample_2d(u: Point2f, filter_type: Int32, sigma: Float32,
                      radius_x: Float32, radius_y: Float32,
-                     lut: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+                     lut: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
                      ) -> Vec2f:
     """Film-plane offset from the pixel CENTRE for one camera sample, drawn in
     proportion to the scene's PixelFilter. THE one filter sampler: the path
@@ -618,7 +619,7 @@ def sobol_dim_seed(seed: UInt32, dim: Int) -> UInt32:
 
 
 @always_inline
-def camera_sample_time(lens: ThinLens, sobol_idx: UInt64, sobol_seed: UInt32, sobol_matrices: Pointer[UInt32, MutUntrackedOrigin]) -> Float32:
+def camera_sample_time(lens: ThinLens, sobol_idx: UInt64, sobol_seed: UInt32, sobol_matrices: Ptr[UInt32]) -> Float32:
     """The time of a camera sample in the shutter interval: its own Sobol dimension, the last before the first bounce."""
     if not lens.timed:
         return Float32(0)

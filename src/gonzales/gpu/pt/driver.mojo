@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr, untracked
 from gonzales.core.camera import Camera
 from gonzales.scene.accel.bvh import SceneView
 from gonzales.scene.accel.xert import xert_active, xert_alpha, xert_scene
@@ -26,15 +27,15 @@ from gonzales.gpu.pt.wavefront import sw_pack_shadow_tasks_gpu, sw_add_shadow_gp
 
 
 def _enqueue_traverse[rare_on: Bool, alpha_on: Bool](
-    handle: Pointer[GpuSceneHandle, MutUntrackedOrigin],
+    handle: Ptr[GpuSceneHandle],
     sd: SceneView, n: Int, max_depth: Int32, fuse_cone: Bool,
-    live_idx: Pointer[Int32, MutUntrackedOrigin], live_count: Pointer[Int32, MutUntrackedOrigin],
+    live_idx: Ptr[Int32], live_count: Ptr[Int32],
     grid_dim: Int, block_size: Int,
 ) raises:
     handle[].ctx.enqueue_function[traverse_paths_gpu[rare_on, alpha_on]](
         sd,
-        handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-        handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+        untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+        untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
         handle[].curves.cand_prim_ptr(),
         handle[].curves.cand_count_ptr(),
         Int64(n),
@@ -52,28 +53,28 @@ def _stop_if_out_of_memory(msg: String):
         _ = external_call["exit", NoneType, Int32](Int32(1))
 
 # The glossy SMS roots the conductor kernel parks during a sample's rounds; dangling when the scene has no glass.
-def _gsms_queue(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) -> Pointer[UInt8, MutUntrackedOrigin]:
+def _gsms_queue(handle: Ptr[GpuSceneHandle]) -> Ptr[UInt8]:
     if handle[].gsms_cap == 0:
-        return Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling()
-    return handle[].gsms_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+        return Ptr[UInt8].unsafe_dangling()
+    return untracked(handle[].gsms_buf.unsafe_ptr())
 
-def _gsms_begin(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises:
+def _gsms_begin(handle: Ptr[GpuSceneHandle]) raises:
     if handle[].gsms_cap > 0:
         handle[].ctx.enqueue_function[gsms_queue_reset_gpu](_gsms_queue(handle), Int32(handle[].gsms_cap), grid_dim=1, block_dim=1)
 
 # After the rounds, before the film: the reciprocal estimates of every root parked during them.
-def _gsms_resolve(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]) raises:
+def _gsms_resolve(handle: Ptr[GpuSceneHandle]) raises:
     if handle[].gsms_cap > 0:
         var sd = handle[].scene_descriptor()
         handle[].ctx.enqueue_function[resolve_gsms_gpu[False]](sd, _gsms_queue(handle), grid_dim=GSMS_GROUPS, block_dim=GSMS_GROUP)
         handle[].ctx.enqueue_function[resolve_gsms_gpu[True]](sd, _gsms_queue(handle), grid_dim=GSMS_GROUPS, block_dim=GSMS_GROUP)
         handle[].ctx.enqueue_function[finish_gsms_gpu](
-            handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
             sd, _gsms_queue(handle), grid_dim=(handle[].gsms_cap + 255) // 256, block_dim=256,
         )
 
 # Trace-timing bench mode: wait for the queue, charge the time since the last mark to a stage slot.
-def _bench_stage(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], slot: Int, count_index: Int = -1, count_slot: Int = 0) raises:
+def _bench_stage(handle: Ptr[GpuSceneHandle], slot: Int, count_index: Int = -1, count_slot: Int = 0) raises:
     if handle[].bench[unsafe_offset=3] != 2:
         return
     if count_index >= 0:
@@ -85,13 +86,13 @@ def _bench_stage(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], slot: Int,
     handle[].bench[unsafe_offset=8] = now
 
 # GONZALES_TRAVERSE_COUNT: re-trace the round's rays with step counters, print the means per ray, stop after six rounds.
-def _count_steps(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], sd: SceneView, n: Int, max_depth: Int32, alpha: Bool,
-                 live_idx: Pointer[Int32, MutUntrackedOrigin], live_count: Pointer[Int32, MutUntrackedOrigin],
+def _count_steps(handle: Ptr[GpuSceneHandle], sd: SceneView, n: Int, max_depth: Int32, alpha: Bool,
+                 live_idx: Ptr[Int32], live_count: Ptr[Int32],
                  grid_dim: Int, block_size: Int) raises:
     var scratch = handle[].ctx.enqueue_create_buffer[DType.uint8](n * size_of[Intersection]())
     handle[].ctx.enqueue_memset(scratch, UInt8(0))
-    var res = scratch.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
-    var paths = handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+    var res = untracked(scratch.unsafe_ptr().unsafe_bitcast[Intersection]())
+    var paths = untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]())
     handle[].ctx.synchronize()
     var t0 = perf_counter_ns()
     if alpha:
@@ -129,10 +130,10 @@ def _count_steps(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], sd: SceneV
     var r = Float64(max(rays, 1))
     print("steps round", handle[].bench[unsafe_offset=11], "trace ms", trace_ms, "ns/ray", trace_ms * 1.0e6 / r)
     print("steps round", handle[].bench[unsafe_offset=11], "rays", rays,
-          "top nodes", Float64(sums[unsafe_offset=0]) / r, "top tris", Float64(sums[unsafe_offset=1]) / r,
+          "top nodes", Float64(sums[]) / r, "top tris", Float64(sums[unsafe_offset=1]) / r,
           "inst nodes", Float64(sums[unsafe_offset=2]) / r, "inst entered", Float64(sums[unsafe_offset=3]) / r,
           "blas nodes", Float64(sums[unsafe_offset=4]) / r, "blas tris", Float64(sums[unsafe_offset=5]) / r, "curve prims", Float64(sums[unsafe_offset=6]) / r)
-    print("steps max: top nodes", maxs[unsafe_offset=0], "top tris", maxs[unsafe_offset=1], "inst nodes", maxs[unsafe_offset=2], "inst entered", maxs[unsafe_offset=3],
+    print("steps max: top nodes", maxs[], "top tris", maxs[unsafe_offset=1], "inst nodes", maxs[unsafe_offset=2], "inst entered", maxs[unsafe_offset=3],
           "blas nodes", maxs[unsafe_offset=4], "blas tris", maxs[unsafe_offset=5], "curve prims", maxs[unsafe_offset=6])
     sums.unsafe_free(); maxs.unsafe_free()
     handle[].bench[unsafe_offset=11] += 1
@@ -140,11 +141,11 @@ def _count_steps(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], sd: SceneV
         _ = external_call["exit", NoneType, Int32](Int32(0))
 
 def _gpu_bounce_kernels(
-    handle: Pointer[GpuSceneHandle, MutUntrackedOrigin],
+    handle: Ptr[GpuSceneHandle],
     n: Int, grid_full: Int,
     max_depth: Int32,
     use_vulkan_rt: Bool = False,
-    interop_scene: VulkanInteropRtSceneHandle = Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(),
+    interop_scene: VulkanInteropRtSceneHandle = Ptr[UInt8].unsafe_dangling(),
     interop_rays_buf: Optional[DeviceBuffer[DType.float32]] = None,
     interop_results_buf: Optional[DeviceBuffer[DType.float32]] = None,
     mesh_material_idx_buf: Optional[DeviceBuffer[DType.uint8]] = None,
@@ -153,22 +154,22 @@ def _gpu_bounce_kernels(
     # ReSTIR DI: only gpu_render_sample passes these (one path per pixel, so
     # tid is a valid pixel index). gpu_render_wavefront leaves them inert.
     use_restir: Bool = False,
-    restir_read: Pointer[DIReservoir, MutUntrackedOrigin] = Pointer[DIReservoir, MutUntrackedOrigin].unsafe_dangling(),
-    restir_write: Pointer[DIReservoir, MutUntrackedOrigin] = Pointer[DIReservoir, MutUntrackedOrigin].unsafe_dangling(),
+    restir_read: Ptr[DIReservoir] = Ptr[DIReservoir].unsafe_dangling(),
+    restir_write: Ptr[DIReservoir] = Ptr[DIReservoir].unsafe_dangling(),
     # Phase 7.3: same "only gpu_render_sample passes these" contract as
     # use_restir/restir_read/restir_write above, for volume-scatter vertices.
     use_vol_restir_reuse: Bool = False,
-    restir_vol_read: Pointer[VolReservoir, MutUntrackedOrigin] = Pointer[VolReservoir, MutUntrackedOrigin].unsafe_dangling(),
-    restir_vol_write: Pointer[VolReservoir, MutUntrackedOrigin] = Pointer[VolReservoir, MutUntrackedOrigin].unsafe_dangling(),
+    restir_vol_read: Ptr[VolReservoir] = Ptr[VolReservoir].unsafe_dangling(),
+    restir_vol_write: Ptr[VolReservoir] = Ptr[VolReservoir].unsafe_dangling(),
     # Per-pixel "already combined this frame" guard, reset by
     # gpu_render_sample before the bounce-round loop starts -- see
     # _sample_medium_core's own comment on vol_used for the bug this fixes.
-    restir_vol_used: Pointer[Int8, MutUntrackedOrigin] = Pointer[Int8, MutUntrackedOrigin].unsafe_dangling(),
+    restir_vol_used: Ptr[Int8] = Ptr[Int8].unsafe_dangling(),
     # Spatial reuse (2026-09-08): same G-buffers DI's own spatial reuse
     # already reads, harmless to pass unconditionally (see
     # _sample_medium_core's matching comment).
-    restir_vol_gbuf_depth: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-    restir_vol_gbuf_world_pos: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+    restir_vol_gbuf_depth: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
+    restir_vol_gbuf_world_pos: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
     restir_vol_frame_w: Int32 = Int32(0),
     restir_vol_frame_h: Int32 = Int32(0),
     # Object-instancing decode for Vulkan RT hits (see
@@ -189,11 +190,11 @@ def _gpu_bounce_kernels(
     var fuse_cone = (not use_vulkan_rt) and handle[].curves.n_curves == 0
     # Path index lists in active_idx_buf: the paths live this round (the RT pack's list, else compacted here) and the paths of
     # the material kind being shaded; counts in active_count_buf at [0] and [1 + kind].
-    var ids_base = handle[].active_idx_buf.unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+    var ids_base = untracked(handle[].active_idx_buf.unsafe_ptr().unsafe_bitcast[Int32]())
     var live_idx = ids_base.unsafe_offset((round % 2) * n if rt_compact else 0)
-    var live_count = handle[].active_count_buf.unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+    var live_count = untracked(handle[].active_count_buf.unsafe_ptr().unsafe_bitcast[Int32]())
     var kind_idx = ids_base.unsafe_offset(3 * n)
-    var path_ptr_c = handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+    var path_ptr_c = untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]())
     if not use_vulkan_rt:
         handle[].ctx.enqueue_memset(handle[].active_count_buf, UInt8(0))
         handle[].ctx.enqueue_function[compact_active_paths_gpu](
@@ -202,7 +203,7 @@ def _gpu_bounce_kernels(
         )
     if use_vulkan_rt and not rt_compact:
         handle[].ctx.enqueue_function[deactivate_paths_past_maxdepth_gpu](
-            handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
             Int64(n), max_depth,
             grid_dim=grid_dim, block_dim=block_size,
         )
@@ -256,8 +257,8 @@ def _gpu_bounce_kernels(
     # by the segment just traced, before any material shading reads it.
     if not fuse_cone and not rt_compact:
         handle[].ctx.enqueue_function[accumulate_cone_gpu](
-            handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+            untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
             Int64(n),
             grid_dim=grid_dim,
             block_dim=block_size,
@@ -289,8 +290,8 @@ def _gpu_bounce_kernels(
             handle[].curves.cand_count_ptr(),
             handle[].curves.cand_offset_ptr(),
             sd,
-            handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+            untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
             Int64(n),
             grid_dim=grid_dim,
             block_dim=block_size,
@@ -306,11 +307,11 @@ def _gpu_bounce_kernels(
         handle[].ctx.enqueue_function[compact_walking_gpu](
             path_ptr_c, live_idx, live_count, kind_idx, live_count.unsafe_offset(14),
             grid_dim=grid_dim, block_dim=block_size)
-        var inter_ptr = handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+        var inter_ptr = untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]())
         if rt_compact and env_str["GONZALES_SSS_RT"]() != "0":
-            var instance_base = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
+            var instance_base = Ptr[Int32].unsafe_dangling()
             if instance_base_mesh_buf:
-                instance_base = instance_base_mesh_buf.value().unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+                instance_base = untracked(instance_base_mesh_buf.value().unsafe_ptr().unsafe_bitcast[Int32]())
             rtcore_sss_walk_gpu(handle[].ctx, path_ptr_c, inter_ptr, sd, interop_rays_buf.value(), interop_results_buf.value(),
                                 handle[].active_idx_buf, handle[].active_count_buf, mesh_material_idx_buf.value(), mesh_al_idx_buf.value(),
                                 n_meshes_vk, instance_base, 14, n)
@@ -320,8 +321,8 @@ def _gpu_bounce_kernels(
         _bench_stage(handle, 12, 14, 13)
     if handle[].media.n_mediums > 0 or handle[].has_interface_material:
         handle[].ctx.enqueue_function[sample_medium_gpu](
-            handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+            untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
             sd,
             Int64(n), live_idx, live_count,
             Int32(1) if use_vol_restir_reuse else Int32(0),
@@ -336,12 +337,12 @@ def _gpu_bounce_kernels(
             block_dim=block_size,
         )
         _bench_stage(handle, 12)
-    var suppress_tasks = Pointer[SuppressTask, MutUntrackedOrigin].unsafe_dangling()
+    var suppress_tasks = Ptr[SuppressTask].unsafe_dangling()
     if handle[].has_glass_material:
-        suppress_tasks = handle[].suppress_buf.unsafe_ptr().unsafe_bitcast[SuppressTask]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+        suppress_tasks = untracked(handle[].suppress_buf.unsafe_ptr().unsafe_bitcast[SuppressTask]())
     handle[].ctx.enqueue_function[shade_nee_preamble_gpu](
-        handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-        handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+        untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+        untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
         sd,
         handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
         Int64(n), live_idx, live_count,
@@ -351,8 +352,8 @@ def _gpu_bounce_kernels(
     )
     if handle[].has_glass_material:
         handle[].ctx.enqueue_function[resolve_suppress_gpu](
-            handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+            untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
             sd,
             handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
             suppress_tasks,
@@ -371,8 +372,8 @@ def _gpu_bounce_kernels(
             grid_dim=grid_dim, block_dim=block_size,
         )
         handle[].ctx.enqueue_function[shade_mix_gpu](
-            handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+            untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
             sd,
             Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.mix.index()),
             grid_dim=grid_dim,
@@ -419,12 +420,12 @@ def _gpu_bounce_kernels(
     var sw_shadow = sw_shadow_ok and not handle[].has_glass_material
     # Hair NEE has no MNEE probe, so its shadow rays are deferred with glass in the scene too (the fur's rays dominate).
     var sw_shadow_hair = sw_shadow_ok and handle[].has_material(MatKind.hair)
-    var shadow_ptr = Pointer[ShadowTask, MutUntrackedOrigin].unsafe_dangling()
+    var shadow_ptr = Ptr[ShadowTask].unsafe_dangling()
     if hw_shadow or sw_shadow:
-        shadow_ptr = handle[].shadow_buf.unsafe_ptr().unsafe_bitcast[ShadowTask]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+        shadow_ptr = untracked(handle[].shadow_buf.unsafe_ptr().unsafe_bitcast[ShadowTask]())
     var hair_shadow_ptr = shadow_ptr
     if sw_shadow_hair:
-        hair_shadow_ptr = handle[].shadow_buf.unsafe_ptr().unsafe_bitcast[ShadowTask]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+        hair_shadow_ptr = untracked(handle[].shadow_buf.unsafe_ptr().unsafe_bitcast[ShadowTask]())
     # Software shading queues tasks only when sw_shadow (cleared once at allocation, freed by sw_resolve_shadow_gpu); the
     # reset below is --rt-hardware's.
     if hw_shadow and round == 0 and usable_slots == SHADOW_SLOTS:
@@ -437,7 +438,7 @@ def _gpu_bounce_kernels(
             Int64(usable_slots),
             grid_dim=grid_full, block_dim=block_size,
         )
-    var path_base = handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+    var path_base = untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]())
     var shared_ctx = shared_shade_context(sd, handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](), path_base, use_restir, shadow_ptr)
     shared_ctx.guide = handle[].guide_read
     shared_ctx.guide_write = handle[].guide_write
@@ -445,7 +446,7 @@ def _gpu_bounce_kernels(
         shared_ctx.xe = xert_scene()
         shared_ctx.xe.alpha = Int32(1) if xert_alpha() else Int32(0)
         if instance_base_mesh_buf:
-            shared_ctx.xe.base_mesh = instance_base_mesh_buf.value().unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+            shared_ctx.xe.base_mesh = untracked(instance_base_mesh_buf.value().unsafe_ptr().unsafe_bitcast[Int32]())
     comptime assert size_of[ShadeContext]() <= 1024, "grow GpuSceneHandle.shade_ctx_buf"
     handle[].ctx.enqueue_copy(handle[].shade_ctx_buf, Pointer(to=shared_ctx).unsafe_bitcast[UInt8]())
     if handle[].has_glass_material:
@@ -454,8 +455,8 @@ def _gpu_bounce_kernels(
             grid_dim=grid_dim, block_dim=block_size,
         )
         handle[].ctx.enqueue_function[shade_diffuse_gpu[True]](
-            handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+            untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
             sd,
             handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
             Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.diffuse.index()),
@@ -469,7 +470,7 @@ def _gpu_bounce_kernels(
             Int32(handle[].film.width),
             Int32(handle[].film.height),
             shadow_ptr,
-            handle[].shade_ctx_buf.unsafe_ptr().unsafe_bitcast[ShadeContext]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(handle[].shade_ctx_buf.unsafe_ptr().unsafe_bitcast[ShadeContext]()),
             grid_dim=grid_dim,
             block_dim=block_size,
         )
@@ -480,8 +481,8 @@ def _gpu_bounce_kernels(
         )
         if sw_shadow:
                 handle[].ctx.enqueue_function[shade_diffuse_gpu[False, True]](
-                handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-                handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+                untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+                untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
                 sd,
                 handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
                 Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.diffuse.index()),
@@ -495,14 +496,14 @@ def _gpu_bounce_kernels(
                 Int32(handle[].film.width),
                 Int32(handle[].film.height),
                 shadow_ptr,
-                handle[].shade_ctx_buf.unsafe_ptr().unsafe_bitcast[ShadeContext]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+                untracked(handle[].shade_ctx_buf.unsafe_ptr().unsafe_bitcast[ShadeContext]()),
                 grid_dim=grid_dim,
                 block_dim=block_size,
             )
         else:
                 handle[].ctx.enqueue_function[shade_diffuse_gpu[False]](
-                handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-                handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+                untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+                untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
                 sd,
                 handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
                 Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.diffuse.index()),
@@ -516,7 +517,7 @@ def _gpu_bounce_kernels(
                 Int32(handle[].film.width),
                 Int32(handle[].film.height),
                 shadow_ptr,
-                handle[].shade_ctx_buf.unsafe_ptr().unsafe_bitcast[ShadeContext]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+                untracked(handle[].shade_ctx_buf.unsafe_ptr().unsafe_bitcast[ShadeContext]()),
                 grid_dim=grid_dim,
                 block_dim=block_size,
             )
@@ -528,25 +529,25 @@ def _gpu_bounce_kernels(
         )
         if sw_shadow:
             handle[].ctx.enqueue_function[shade_coated_diffuse_gpu[True]](
-                handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-                handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+                untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+                untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
                 sd,
                 handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
                 Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.coated_diffuse.index()),
                 shadow_ptr,
-                handle[].shade_ctx_buf.unsafe_ptr().unsafe_bitcast[ShadeContext]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+                untracked(handle[].shade_ctx_buf.unsafe_ptr().unsafe_bitcast[ShadeContext]()),
                 grid_dim=grid_dim,
                 block_dim=block_size,
             )
         else:
             handle[].ctx.enqueue_function[shade_coated_diffuse_gpu[False]](
-                handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-                handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+                untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+                untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
                 sd,
                 handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
                 Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.coated_diffuse.index()),
                 shadow_ptr,
-                handle[].shade_ctx_buf.unsafe_ptr().unsafe_bitcast[ShadeContext]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+                untracked(handle[].shade_ctx_buf.unsafe_ptr().unsafe_bitcast[ShadeContext]()),
                 grid_dim=grid_dim,
                 block_dim=block_size,
             )
@@ -557,8 +558,8 @@ def _gpu_bounce_kernels(
             grid_dim=grid_dim, block_dim=block_size,
         )
         handle[].ctx.enqueue_function[shade_diffuse_transmit_gpu](
-            handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+            untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
             sd,
             handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
             Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.diffuse_transmit.index()),
@@ -573,8 +574,8 @@ def _gpu_bounce_kernels(
             grid_dim=grid_dim, block_dim=block_size,
         )
         handle[].ctx.enqueue_function[shade_conductor_gpu](
-            handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+            untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
             sd,
             handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
             Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.conductor.index()),
@@ -590,8 +591,8 @@ def _gpu_bounce_kernels(
             grid_dim=grid_dim, block_dim=block_size,
         )
         handle[].ctx.enqueue_function[shade_measured_gpu](
-            handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+            untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
             sd,
             handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
             Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.measured.index()),
@@ -606,8 +607,8 @@ def _gpu_bounce_kernels(
             grid_dim=grid_dim, block_dim=block_size,
         )
         handle[].ctx.enqueue_function[shade_dielectric_gpu](
-            handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+            untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
             sd,
             handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
             Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.dielectric.index()),
@@ -622,8 +623,8 @@ def _gpu_bounce_kernels(
             grid_dim=grid_dim, block_dim=block_size,
         )
         handle[].ctx.enqueue_function[shade_thin_dielectric_gpu](
-            handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+            untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
             sd,
             Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.thin_dielectric.index()),
             grid_dim=grid_dim,
@@ -636,8 +637,8 @@ def _gpu_bounce_kernels(
             grid_dim=grid_dim, block_dim=block_size,
         )
         handle[].ctx.enqueue_function[shade_coated_conductor_gpu](
-            handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+            untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
             sd,
             handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
             Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.coated_conductor.index()),
@@ -652,8 +653,8 @@ def _gpu_bounce_kernels(
             grid_dim=grid_dim, block_dim=block_size,
         )
         handle[].ctx.enqueue_function[shade_interface_gpu](
-            handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+            untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
             sd,
             Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.interface.index()),
             grid_dim=grid_dim,
@@ -661,8 +662,8 @@ def _gpu_bounce_kernels(
         )
     if handle[].media.n_mediums > 0 or handle[].has_interface_material:
         handle[].ctx.enqueue_function[update_medium_gpu](
-            handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+            untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
             sd,
             Int64(n), live_idx, live_count,
             grid_dim=grid_dim,
@@ -675,8 +676,8 @@ def _gpu_bounce_kernels(
             grid_dim=grid_dim, block_dim=block_size,
         )
         handle[].ctx.enqueue_function[shade_hair_gpu](
-            handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
+            untracked(handle[].inter_buf.unsafe_ptr().unsafe_bitcast[Intersection]()),
             sd,
             handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
             Int64(n), kind_idx, live_count.unsafe_offset(1 + MatKind.hair.index()),
@@ -717,9 +718,9 @@ def _gpu_bounce_kernels(
     # Software BVH only, even when use_vulkan_rt is set -- this machinery isn't
     # wired to Vulkan RT yet.
     if hw_shadow:
-        var shadow_instance_base = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
+        var shadow_instance_base = Ptr[Int32].unsafe_dangling()
         if instance_base_mesh_buf:
-            shadow_instance_base = instance_base_mesh_buf.value().unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+            shadow_instance_base = untracked(instance_base_mesh_buf.value().unsafe_ptr().unsafe_bitcast[Int32]())
         rtcore_shadow_rays_compact_gpu(handle[].ctx, handle[].path_buf, handle[].shadow_buf,
             interop_rays_buf.value(), interop_results_buf.value(), handle[].active_idx_buf, handle[].active_count_buf, n,
             sd, handle[].n_spheres,
@@ -731,7 +732,7 @@ def _gpu_bounce_kernels(
 # Render one sample pass into the persistent film buffer.
 # Ray generation runs on GPU — no CPU-side path buffer or PCIe upload needed.
 def gpu_render_sample(
-    handlePtr: Pointer[GpuSceneHandle, MutUntrackedOrigin],
+    handlePtr: Ptr[GpuSceneHandle],
     camera: Camera,
     si: Int32, log2spp: Int32, n_base4: Int32,
     rng_seed_lo: UInt32, rng_seed_hi: UInt32,
@@ -757,7 +758,7 @@ def gpu_render_sample(
                 handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
                 handle[].r2c_buf.unsafe_ptr().unsafe_bitcast[Float32](),
                 handle[].c2w_buf.unsafe_ptr().unsafe_bitcast[Float32](),
-                handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+                untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
                 Int64(handle[].film.width), Int64(handle[].film.height),
                 si, log2spp, n_base4,
                 rng_seed_lo, rng_seed_hi,
@@ -775,8 +776,8 @@ def gpu_render_sample(
             # pixels, which other threads are writing this frame, so the read
             # side must be the PREVIOUS frame's finished buffer. Alternating on
             # frame parity gives that without any copy.
-            var restir_rd = Pointer[DIReservoir, MutUntrackedOrigin].unsafe_dangling()
-            var restir_wr = Pointer[DIReservoir, MutUntrackedOrigin].unsafe_dangling()
+            var restir_rd = Ptr[DIReservoir].unsafe_dangling()
+            var restir_wr = Ptr[DIReservoir].unsafe_dangling()
             if use_restir:
                 var buf_a = handle[].restir_a_buf.unsafe_ptr().unsafe_bitcast[DIReservoir]()
                 var buf_b = handle[].restir_b_buf.unsafe_ptr().unsafe_bitcast[DIReservoir]()
@@ -789,11 +790,11 @@ def gpu_render_sample(
             # in-flight-write race spatial reuse would need to worry about
             # doesn't apply here, but ping-ponging costs nothing and keeps
             # this consistent with every other reservoir buffer in the file.
-            var vol_rd = Pointer[VolReservoir, MutUntrackedOrigin].unsafe_dangling()
-            var vol_wr = Pointer[VolReservoir, MutUntrackedOrigin].unsafe_dangling()
-            var vol_used_ptr = Pointer[Int8, MutUntrackedOrigin].unsafe_dangling()
-            var vol_gbuf_depth_ptr = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
-            var vol_gbuf_world_pos_ptr = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
+            var vol_rd = Ptr[VolReservoir].unsafe_dangling()
+            var vol_wr = Ptr[VolReservoir].unsafe_dangling()
+            var vol_used_ptr = Ptr[Int8].unsafe_dangling()
+            var vol_gbuf_depth_ptr = Ptr[Float32].unsafe_dangling()
+            var vol_gbuf_world_pos_ptr = Ptr[Float32].unsafe_dangling()
             var vol_fw = Int32(0)
             var vol_fh = Int32(0)
             if use_vol_restir_reuse:
@@ -856,7 +857,7 @@ def gpu_render_sample(
                                     restir_vol_frame_w=vol_fw, restir_vol_frame_h=vol_fh)
             _gsms_resolve(handle)
             handle[].ctx.enqueue_function[accumulate_film_gpu](
-                handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+                untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
                 handle[].film_buf.unsafe_ptr().unsafe_bitcast[Float32](),
                 handle[].albedo_film_buf.unsafe_ptr().unsafe_bitcast[Float32](),
                 handle[].film_sq_buf.unsafe_ptr().unsafe_bitcast[Float32](),
@@ -881,7 +882,7 @@ def gpu_render_sample(
 # runs the full bounce loop over n_pixels × actual_batch paths together, then accumulates.
 # Caller loops over spp in steps of WAVEFRONT_BATCH; progress reporting is up to the caller.
 def gpu_render_wavefront(
-    handlePtr: Pointer[GpuSceneHandle, MutUntrackedOrigin],
+    handlePtr: Ptr[GpuSceneHandle],
     camera: Camera,
     si_start: Int32, actual_batch: Int32,
     log2spp: Int32, n_base4: Int32,
@@ -898,7 +899,7 @@ def gpu_render_wavefront(
     # vulkaninterop_rt_traverse_paths_gpu's docstrings). The interop_*/
     # mesh_*_buf/n_meshes_vk params are ignored when use_vulkan_rt is False.
     use_vulkan_rt: Bool = False,
-    interop_scene: VulkanInteropRtSceneHandle = Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(),
+    interop_scene: VulkanInteropRtSceneHandle = Ptr[UInt8].unsafe_dangling(),
     interop_rays_buf: Optional[DeviceBuffer[DType.float32]] = None,
     interop_results_buf: Optional[DeviceBuffer[DType.float32]] = None,
     mesh_material_idx_buf: Optional[DeviceBuffer[DType.uint8]] = None,
@@ -928,7 +929,7 @@ def gpu_render_wavefront(
         try:
             var handle = handlePtr
             # Adaptive sampling: converged pixels take no paths (gpu_adaptive_update).
-            var px_active = handle[].px_active_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]() if handle[].adaptive_threshold > Float32(0) else Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling()
+            var px_active = untracked(handle[].px_active_buf.unsafe_ptr()) if handle[].adaptive_threshold > Float32(0) else Ptr[UInt8].unsafe_dangling()
             handle[].ctx.enqueue_copy(handle[].c2w_buf, camera.pose_data().unsafe_bitcast[UInt8]())
             comptime block_size = 256
             var grid_total = ceildiv(n_total, block_size)
@@ -937,7 +938,7 @@ def gpu_render_wavefront(
                 handle[].sobol_buf.unsafe_ptr().unsafe_bitcast[UInt32](),
                 handle[].r2c_buf.unsafe_ptr().unsafe_bitcast[Float32](),
                 handle[].c2w_buf.unsafe_ptr().unsafe_bitcast[Float32](),
-                handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+                untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
                 Int64(handle[].film.width), Int64(handle[].film.height),
                 si_start, log2spp, n_base4,
                 rng_seed_lo, rng_seed_hi,
@@ -945,11 +946,11 @@ def gpu_render_wavefront(
                 handle[].filter.norm_y, handle[].filter.support_y,
                 handle[].filter.type,
                 Int64(n_total), Int64(n_pix),
-                handle[].filter_lut_buf.unsafe_ptr().unsafe_bitcast[Float32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]() if handle[].filter.type == Int32(0) else Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+                untracked(handle[].filter_lut_buf.unsafe_ptr().unsafe_bitcast[Float32]()) if handle[].filter.type == Int32(0) else Ptr[Float32].unsafe_dangling(),
                 handle[].lens.radius, handle[].lens.focal_distance, handle[].lens.shutter[0], handle[].lens.shutter[1],
                 Int32(1) if handle[].lens.timed else Int32(0), handle[].lens.medium,
                 handle[].scene_descriptor().motion,
-                handle[].ptex_redo_si_buf.unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), ptex_mode,
+                untracked(handle[].ptex_redo_si_buf.unsafe_ptr().unsafe_bitcast[Int32]()), ptex_mode,
                 px_active,
                 grid_dim=grid_total,
                 block_dim=block_size,
@@ -1005,7 +1006,7 @@ def gpu_render_wavefront(
                 print(log_line, "of", n_total)
             _gsms_resolve(handle)
             handle[].ctx.enqueue_function[accumulate_film_wavefront_gpu](
-                handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+                untracked(handle[].path_buf.unsafe_ptr().unsafe_bitcast[PathState]()),
                 handle[].film_buf.unsafe_ptr().unsafe_bitcast[Float32](),
                 handle[].albedo_film_buf.unsafe_ptr().unsafe_bitcast[Float32](),
                 handle[].film_sq_buf.unsafe_ptr().unsafe_bitcast[Float32](),
@@ -1016,8 +1017,8 @@ def gpu_render_wavefront(
         handle[].spectral.cie_y_buf.unsafe_ptr().unsafe_bitcast[Float32](),
         handle[].spectral.cie_z_buf.unsafe_ptr().unsafe_bitcast[Float32](),
         handle[].spectral.d65_buf.unsafe_ptr().unsafe_bitcast[Float32](),
-        handle[].ptex_redo_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), ptex_mode,
-        handle[].aux_film_buf.unsafe_ptr().unsafe_bitcast[Float32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+        untracked(handle[].ptex_redo_buf.unsafe_ptr()), ptex_mode,
+        untracked(handle[].aux_film_buf.unsafe_ptr().unsafe_bitcast[Float32]()),
         px_active, si_start,
         grid_dim=grid_pix,
                 block_dim=block_size,
@@ -1030,7 +1031,7 @@ def gpu_render_wavefront(
 
 
 def gpu_download_albedo[Of: Origin[mut=True]](
-    handlePtr: Pointer[GpuSceneHandle, MutUntrackedOrigin],
+    handlePtr: Ptr[GpuSceneHandle],
     film: Pointer[Float32, Of],
     n: Int64,
 ):
@@ -1050,7 +1051,7 @@ def gpu_download_albedo[Of: Origin[mut=True]](
 # Three kernels: normalize, variance estimate, one à-trous pass (5× ping-pong).
 
 def gpu_clear_film(
-    handlePtr: Pointer[GpuSceneHandle, MutUntrackedOrigin],
+    handlePtr: Ptr[GpuSceneHandle],
     n: Int64,
 ):
     var n_int = Int(n)
@@ -1092,7 +1093,7 @@ def gpu_clear_film(
 
 
 def gpu_clear_restir(
-    handlePtr: Pointer[GpuSceneHandle, MutUntrackedOrigin],
+    handlePtr: Ptr[GpuSceneHandle],
     n: Int64,
 ):
     """Reset both ReSTIR reservoir buffers. Call wherever gpu_clear_film is
@@ -1121,7 +1122,7 @@ def gpu_clear_restir(
 
 
 def gpu_clear_restir_vol(
-    handlePtr: Pointer[GpuSceneHandle, MutUntrackedOrigin],
+    handlePtr: Ptr[GpuSceneHandle],
     n: Int64,
 ):
     """Reset both volume ReSTIR reservoir buffers (Phase 7.3). Call wherever
@@ -1148,18 +1149,18 @@ def gpu_clear_restir_vol(
             print("GPU clear restir vol failed: " + String(e))
 
 
-def gpu_adaptive_update(handlePtr: Pointer[GpuSceneHandle, MutUntrackedOrigin], spp: Int) raises:
+def gpu_adaptive_update(handlePtr: Ptr[GpuSceneHandle], spp: Int) raises:
     """After `spp` samples: stop the pixels that converged, keeping their neighbours' neighbours sampling (Cycles)."""
     comptime if has_accelerator():
         var handle = handlePtr
         comptime block_size = 256
         var n = handle[].n_pixels
         var grid_dim = ceildiv(n, block_size)
-        var active = handle[].px_active_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
-        var tmp = handle[].px_active_tmp_buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+        var active = untracked(handle[].px_active_buf.unsafe_ptr())
+        var tmp = untracked(handle[].px_active_tmp_buf.unsafe_ptr())
         handle[].ctx.enqueue_function[adaptive_converge_gpu](
-            handle[].film_buf.unsafe_ptr().unsafe_bitcast[Float32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            handle[].aux_film_buf.unsafe_ptr().unsafe_bitcast[Float32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+            untracked(handle[].film_buf.unsafe_ptr().unsafe_bitcast[Float32]()),
+            untracked(handle[].aux_film_buf.unsafe_ptr().unsafe_bitcast[Float32]()),
             active, Int64(n), Int32(spp), handle[].adaptive_threshold,
             grid_dim=grid_dim, block_dim=block_size)
         var w = Int64(handle[].film.width)

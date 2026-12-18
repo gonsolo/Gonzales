@@ -1,5 +1,6 @@
 """Jensen and Buhler 2002 inside SPPM: irradiance samples on translucent surfaces from SPPM's photons and NEE, and a
 dipole integral of them at every camera hit on those surfaces. A biased reference for the random walk, not a rival."""
+from gonzales.core.ptr import Ptr
 from std.math import floor, sqrt
 from gonzales.scene.shapes.motion import MotionTable
 from gonzales.core.geometry import Point3f, Vec3f, RGB, INV_PI, dot
@@ -13,8 +14,8 @@ from gonzales.estimators.irradiance_cache import IrradianceCache
 from gonzales.integrators.sppm.sppm import SPPMPixel, SPPMPhoton, _sppm_nee_at
 
 
-def jb_point_radiance(cache: IrradianceCache, i: Int, photons: Pointer[SPPMPhoton, MutUntrackedOrigin],
-                      heads: Pointer[Int32, MutUntrackedOrigin], inv_cell: Float32, r2: Float32, ref sd: SceneView,
+def jb_point_radiance(cache: IrradianceCache, i: Int, photons: Ptr[SPPMPhoton],
+                      heads: Ptr[Int32], inv_cell: Float32, r2: Float32, ref sd: SceneView,
                       pass_wl: SampledWavelengths, pass_idx: Int, mut pcg: PCG32) -> SpectralSample:
     """Point i's radiance through its exit lobe this pass: arrival photons in a disk of radius sqrt(r2), plus NEE."""
     var p = cache.pos[unsafe_offset=i]
@@ -24,8 +25,8 @@ def jb_point_radiance(cache: IrradianceCache, i: Int, photons: Pointer[SPPMPhoto
         + _sppm_nee_at(_point_vp(p, cache.nrm[unsafe_offset=i], mi, eta, pass_wl), sd, pcg)
 
 
-def jb_point_photons(cache: IrradianceCache, i: Int, photons: Pointer[SPPMPhoton, MutUntrackedOrigin],
-                     heads: Pointer[Int32, MutUntrackedOrigin], inv_cell: Float32, r2: Float32, ref sd: SceneView,
+def jb_point_photons(cache: IrradianceCache, i: Int, photons: Ptr[SPPMPhoton],
+                     heads: Ptr[Int32], inv_cell: Float32, r2: Float32, ref sd: SceneView,
                      pass_idx: Int) -> SpectralSample:
     """The photon half of jb_point_radiance."""
     var p = cache.pos[unsafe_offset=i]
@@ -63,7 +64,7 @@ def _point_vp(p: Point3f, n: Vec3f, mi: Int32, eta: Float32, wl: SampledWaveleng
                      hair_curve_idx=Int32(-1), hair_h=Float32(0), hair_v=Float32(0), wavelengths=wl, time=Float32(0))
 
 
-def jb_dipole_vp(vps: Pointer[SPPMPixel, MutUntrackedOrigin], i: Int, cache: IrradianceCache, ref sd: SceneView,
+def jb_dipole_vp(vps: Ptr[SPPMPixel], i: Int, cache: IrradianceCache, ref sd: SceneView,
                  pass_wl: SampledWavelengths):
     """A dipole visible point's radiance this pass, into its beta-weighted sum."""
     var vp = vps[unsafe_offset=i]

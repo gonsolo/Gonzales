@@ -12,6 +12,7 @@
 # used to write only the image, and the GPU path tracer an `albedo.exr` with a
 # fixed name in the working directory, which every render overwrote.
 
+from gonzales.core.ptr import Ptr, untracked
 from std.ffi import external_call
 from std.math import ceil, exp
 from std.memory.alloc import unsafe_alloc
@@ -24,7 +25,7 @@ from gonzales.core.geometry import RGB, _is_real_ptr, Point2i, Resolution
 from gonzales.integrators.denoiser import learned_denoise
 
 
-def _cstr(s: String) -> Pointer[UInt8, MutUntrackedOrigin]:
+def _cstr(s: String) -> Ptr[UInt8]:
     var n = s.byte_length()
     var buf = unsafe_alloc[UInt8](n + 1)
     var p = s.unsafe_ptr()
@@ -34,7 +35,7 @@ def _cstr(s: String) -> Pointer[UInt8, MutUntrackedOrigin]:
     return buf
 
 
-def _sidecar_name(film: Pointer[UInt8, MutUntrackedOrigin], suffix: String) -> Pointer[UInt8, MutUntrackedOrigin]:
+def _sidecar_name(film: Ptr[UInt8], suffix: String) -> Ptr[UInt8]:
     """`film` with its extension replaced by `suffix` ("x/foo.exr" +
     ".albedo.exr" -> "x/foo.albedo.exr"). Sidecars are always EXR, whatever
     the film's own format."""
@@ -63,15 +64,15 @@ def _sidecar_name(film: Pointer[UInt8, MutUntrackedOrigin], suffix: String) -> P
 
 
 def _write_channels(
-    filename: Pointer[UInt8, MutUntrackedOrigin],
-    data: Pointer[Float32, MutUntrackedOrigin],
+    filename: Ptr[UInt8],
+    data: Ptr[Float32],
     res: Resolution, nch: Int32, names: String,
     full: Resolution, origin: Point2i,
 ) -> Int32:
     var cn = _cstr(names)
     var r = external_call["write_image_channels", Int32,
-        Pointer[UInt8, MutUntrackedOrigin], Pointer[Float32, MutUntrackedOrigin],
-        Int32, Int32, Int32, Pointer[UInt8, MutUntrackedOrigin],
+        Ptr[UInt8], Ptr[Float32],
+        Int32, Int32, Int32, Ptr[UInt8],
         Int32, Int32, Int32, Int32, Int32, Int32,
     ](filename, data, Int32(res.width), Int32(res.height), nch, cn,
       Int32(full.width), Int32(full.height), origin.x, origin.y, Int32(32), Int32(32))
@@ -80,7 +81,7 @@ def _write_channels(
 
 
 def write_render_outputs[Ob: Origin[mut=True], On: Origin[mut=True], Oa: Origin[mut=True], Onm: Origin[mut=True], Od: Origin[mut=True]](
-    psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin],
+    psc: Ptr[ParsedScene_Mojo],
     image: Pointer[Float32, Ob],     # what the film shows (denoised, if the denoiser ran)
     noisy: Pointer[Float32, On],     # the image before denoising; read only if `denoised`
     denoised: Bool,
@@ -90,11 +91,11 @@ def write_render_outputs[Ob: Origin[mut=True], On: Origin[mut=True], Oa: Origin[
 ) -> Int32:
     """The film file with its layers, then the sidecars, all under the film's
     crop window (pbrt's ceil()-based bounds, as write_image_cropwindow)."""
-    var res = psc[unsafe_offset=0].resolution()
-    var film = psc[unsafe_offset=0].sensor.filename()
+    var res = psc[].resolution()
+    var film = psc[].sensor.filename()
     if denoised:
         _ = learned_denoise(image, noisy, albedo, normals, res)
-    var frac = psc[unsafe_offset=0].frame.crop()
+    var frac = psc[].frame.crop()
     var cx0 = frac.min.x; var cy0 = frac.min.y
     var cx1 = frac.max.x; var cy1 = frac.max.y
     var x0 = Int(ceil(cx0 * Float32(res.width))); var y0 = Int(ceil(cy0 * Float32(res.height)))
@@ -120,12 +121,12 @@ def write_render_outputs[Ob: Origin[mut=True], On: Origin[mut=True], Oa: Origin[
     var n_depth = _sidecar_name(film, ".depth.exr")
     var n_noisy = _sidecar_name(film, ".noisy.exr")
     var ret_slot = unsafe_alloc[Int32](1)
-    ret_slot[unsafe_offset=0] = Int32(0)
+    ret_slot[] = Int32(0)
 
     # The files are independent and EXR compression is most of the cost, so write them side by side.
     def write_task(i: Int) {var}:
         if i == 0:
-            ret_slot[unsafe_offset=0] = _write_channels(film, main, crop, Int32(NCH),
+            ret_slot[] = _write_channels(film, main, crop, Int32(NCH),
                 "R,G,B,Albedo.R,Albedo.G,Albedo.B,N.X,N.Y,N.Z,Z", res, origin)
         elif i == 1:
             _ = write_image_cropwindow(albedo, res, cx0, cy0, cx1, cy1, n_albedo, Int32(32), Int32(32))
@@ -137,7 +138,7 @@ def write_render_outputs[Ob: Origin[mut=True], On: Origin[mut=True], Oa: Origin[
             _ = write_image_cropwindow(noisy, res, cx0, cy0, cx1, cy1, n_noisy, Int32(32), Int32(32))
 
     parallelize(write_task, 5 if denoised else 4)
-    var ret = ret_slot[unsafe_offset=0]
+    var ret = ret_slot[]
     ret_slot.unsafe_free()
     n_noisy.unsafe_free()
     n_albedo.unsafe_free(); n_normal.unsafe_free(); n_depth.unsafe_free()
@@ -146,9 +147,9 @@ def write_render_outputs[Ob: Origin[mut=True], On: Origin[mut=True], Oa: Origin[
 
 
 def chroma_smooth(
-    src: Pointer[Float32, MutUntrackedOrigin], dst: Pointer[Float32, MutUntrackedOrigin],
-    albedo: Pointer[Float32, MutUntrackedOrigin], normals: Pointer[Float32, MutUntrackedOrigin],
-    depth: Pointer[Float32, MutUntrackedOrigin], res: Resolution,
+    src: Ptr[Float32], dst: Ptr[Float32],
+    albedo: Ptr[Float32], normals: Ptr[Float32],
+    depth: Ptr[Float32], res: Resolution,
 ):
     """dst = src with its colour (not its brightness) averaged over a 17x17 window that stops at
     normal, depth and albedo edges. The mean is energy-weighted, so a bright caustic keeps its hue
@@ -184,12 +185,12 @@ def chroma_smooth(
 
 
 def finish_render[Op: Origin[mut=True], Oa: Origin[mut=True]](
-    psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin],
+    psc: Ptr[ParsedScene_Mojo],
     ref sd: SceneView,
     pixels: Pointer[Float32, Op],
     albedo: Pointer[Float32, Oa],
     no_denoise: Bool,
-    add_after_denoise: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+    add_after_denoise: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
 ) -> Int32:
     """The tail every VCM and SPPM driver shared: normals and depth from the
     integrator-agnostic first-hit pass (render_aux_buffers), the denoiser
@@ -211,12 +212,12 @@ def finish_render[Op: Origin[mut=True], Oa: Origin[mut=True]](
     matters for the ~48 corpus scenes that set `maxcomponentvalue`: clamping
     each half independently against the same absolute limit would
     under-clamp their sum."""
-    var res = psc[unsafe_offset=0].resolution()
+    var res = psc[].resolution()
     var n_pix = res.pixel_count()
     var normals = unsafe_alloc[Float32](n_pix * 3)
     var depth = unsafe_alloc[Float32](n_pix)
     var sd_local = sd
-    render_aux_buffers(psc[unsafe_offset=0].camera(),
+    render_aux_buffers(psc[].camera(),
                        res, Pointer(to=sd_local), normals, depth)
     var out = unsafe_alloc[Float32](n_pix * 3)
     if no_denoise:
@@ -227,10 +228,10 @@ def finish_render[Op: Origin[mut=True], Oa: Origin[mut=True]](
                 Int32(5), Float32(4.0), Float32(0.1), Float32(0.3), Float32(0.05))
     var has_extra = _is_real_ptr(add_after_denoise)
     var extra_ptr = add_after_denoise
-    var noisy_ref: Pointer[Float32, MutUntrackedOrigin]
-    var noisy_owned: Pointer[Float32, MutUntrackedOrigin]
+    var noisy_ref: Ptr[Float32]
+    var noisy_owned: Ptr[Float32]
     if has_extra:
-        var max_comp = psc[unsafe_offset=0].sensor.max_component()
+        var max_comp = psc[].sensor.max_component()
         noisy_owned = unsafe_alloc[Float32](n_pix * 3)
         for i in range(n_pix):
             var og = RGB(out[unsafe_offset=i*3+0] + extra_ptr[unsafe_offset=i*3+0],
@@ -247,7 +248,7 @@ def finish_render[Op: Origin[mut=True], Oa: Origin[mut=True]](
         if not no_denoise:
             # SPPM's few-photon regions (dark thin surfaces) leave coloured blobs the denoiser keeps
             var smoothed = unsafe_alloc[Float32](n_pix * 3)
-            chroma_smooth(out, smoothed, albedo.unsafe_origin_cast[MutUntrackedOrigin](), normals, depth, res)
+            chroma_smooth(out, smoothed, untracked(albedo), normals, depth, res)
             for i in range(n_pix * 3):
                 out[unsafe_offset=i] = smoothed[unsafe_offset=i]
             smoothed.unsafe_free()
@@ -257,19 +258,19 @@ def finish_render[Op: Origin[mut=True], Oa: Origin[mut=True]](
             noisy_owned[unsafe_offset=i] = pixels[unsafe_offset=i]
         noisy_ref = noisy_owned
     # Exposure time and the sensor white-balance/colour matrix, as the path tracer's driver applies them.
-    apply_film_sensor(out, n_pix, psc[unsafe_offset=0].sensor.exposure_time(), psc[unsafe_offset=0].sensor.white_balance())
-    apply_film_sensor(noisy_owned, n_pix, psc[unsafe_offset=0].sensor.exposure_time(), psc[unsafe_offset=0].sensor.white_balance())
+    apply_film_sensor(out, n_pix, psc[].sensor.exposure_time(), psc[].sensor.white_balance())
+    apply_film_sensor(noisy_owned, n_pix, psc[].sensor.exposure_time(), psc[].sensor.white_balance())
     var ret = write_render_outputs(psc, out, noisy_ref, not no_denoise, albedo, normals, depth)
     noisy_owned.unsafe_free()
     normals.unsafe_free(); depth.unsafe_free(); out.unsafe_free()
     return ret
 
 
-def write_partial_image(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], pixels: Pointer[Float32, MutUntrackedOrigin],
-                        extra: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()) -> Int32:
+def write_partial_image(psc: Ptr[ParsedScene_Mojo], pixels: Ptr[Float32],
+                        extra: Ptr[Float32] = Ptr[Float32].unsafe_dangling()) -> Int32:
     """A render in progress as <film>.partial.exr, not denoised. With `extra` (merging, gathered photons) it is
     finished as finish_render finishes it; without, `pixels` is already the image (the path tracer's resolve)."""
-    var res = psc[unsafe_offset=0].resolution()
+    var res = psc[].resolution()
     var n_pix = res.pixel_count()
     var out = unsafe_alloc[Float32](n_pix * 3)
     var has_extra = _is_real_ptr(extra)
@@ -277,12 +278,12 @@ def write_partial_image(psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], pixe
         var c = RGB(pixels[unsafe_offset=i*3], pixels[unsafe_offset=i*3+1], pixels[unsafe_offset=i*3+2])
         if has_extra:
             c = RGB(c.r + extra[unsafe_offset=i*3], c.g + extra[unsafe_offset=i*3+1], c.b + extra[unsafe_offset=i*3+2])
-            c = c.sensor_clamped(psc[unsafe_offset=0].sensor.max_component())
+            c = c.sensor_clamped(psc[].sensor.max_component())
         out[unsafe_offset=i*3] = c.r; out[unsafe_offset=i*3+1] = c.g; out[unsafe_offset=i*3+2] = c.b
     if has_extra:
-        apply_film_sensor(out, n_pix, psc[unsafe_offset=0].sensor.exposure_time(), psc[unsafe_offset=0].sensor.white_balance())
-    var name = _sidecar_name(psc[unsafe_offset=0].sensor.filename(), ".partial.exr")
-    var frac = psc[unsafe_offset=0].frame.crop()
+        apply_film_sensor(out, n_pix, psc[].sensor.exposure_time(), psc[].sensor.white_balance())
+    var name = _sidecar_name(psc[].sensor.filename(), ".partial.exr")
+    var frac = psc[].frame.crop()
     var ret = write_image_cropwindow(out, res, frac.min.x, frac.min.y, frac.max.x, frac.max.y, name, Int32(32), Int32(32))
     name.unsafe_free(); out.unsafe_free()
     return ret

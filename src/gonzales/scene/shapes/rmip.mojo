@@ -1,6 +1,7 @@
 # RMIP (Thonat, Georgiev, Beaune and Boubekeur, SIGGRAPH Asia 2023) on our sub-squares, for comparison: each sub-square two
 # triangles with linearly interpolated limit corners and normals, displaced by the same Ptex heights.
 
+from gonzales.core.ptr import Ptr, untracked
 from std.builtin.device_passable import DevicePassable, DeviceTypeEncoder
 from std.math import max, min, sqrt, abs, floor, ceil
 from std.memory.alloc import unsafe_alloc
@@ -29,8 +30,8 @@ struct Rmip(TrivialRegisterPassable, DevicePassable):
     def get_type_name() -> String:
         return "Rmip"
 
-    var off: Pointer[UInt32, MutUntrackedOrigin]   # per face: its first (min, max) pair, and log2 Ru + 256 log2 Rv
-    var mm: Pointer[UInt8, MutUntrackedOrigin]
+    var off: Ptr[UInt32]   # per face: its first (min, max) pair, and log2 Ru + 256 log2 Rv
+    var mm: Ptr[UInt8]
 
 
 def _log_res(n: Int) -> Int:
@@ -422,12 +423,12 @@ def intersect_rmip(d: DispSurface, r: Rmip, id: Int, org: Vec3f, dir: Vec3f, t_m
     var k = SIMD[DType.float32, 8](dot(t.A, cd), dot(t.A, ca) + dot(t.Pa, cd), dot(t.A, cb) + dot(t.Pb, cd),
                                    dot(t.Pa, ca), dot(t.Pa, cb) + dot(t.Pb, ca), dot(t.Pb, cb), 0, 0)
     var cpu_stack = Array[Float32, 1 if is_gpu() else 6 * _STACK](uninitialized=True)
-    var stack: Pointer[Float32, MutUntrackedOrigin]
+    var stack: Ptr[Float32]
     comptime if is_gpu():   # the 17-entry stacks in shared local memory, not private memory
-        stack = stack_allocation[_TPB * 6 * _STACK, Scalar[DType.float32], address_space=AddressSpace.SHARED]().unsafe_offset(
-            Int(thread_idx.x) * 6 * _STACK).unsafe_address_space_cast[AddressSpace.GENERIC]().unsafe_origin_cast[MutUntrackedOrigin]()
+        stack = untracked(stack_allocation[_TPB * 6 * _STACK, Scalar[DType.float32], address_space=AddressSpace.SHARED]().unsafe_offset(
+            Int(thread_idx.x) * 6 * _STACK).unsafe_address_space_cast[AddressSpace.GENERIC]())
     else:
-        stack = cpu_stack.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
+        stack = untracked(cpu_stack.unsafe_ptr())
     var sp = 0
     var centroid = Point2f(Float32(1) / 3 if t.upper else Float32(2) / 3, Float32(2) / 3 if t.upper else Float32(1) / 3)
     # The interval, split where the projected ray turns (psi_a = 0 or psi_b = 0), pushed back to front.

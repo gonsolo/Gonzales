@@ -1,4 +1,5 @@
 """SPPM on the CPU: its passes and their threads."""
+from gonzales.core.ptr import Ptr
 from max.algorithm import parallelize
 from std.math import max, min, pow
 from std.memory.alloc import unsafe_alloc
@@ -21,7 +22,7 @@ from gonzales.integrators.sppm.sppm import _ALPHA, _photon_depth_cap, _VP_SAMPLE
 
 
 def _sppm_camera_pass(
-    vps:        Pointer[SPPMPixel, MutUntrackedOrigin],
+    vps:        Ptr[SPPMPixel],
     n_pix:      Int,
     vp_samples: Int,
     fw:       Int32,
@@ -66,7 +67,7 @@ def _sppm_camera_pass(
 
 @always_inline
 def _sppm_retrace_pass(
-    vps: Pointer[SPPMPixel, MutUntrackedOrigin], n_pix: Int, fw: Int32,
+    vps: Ptr[SPPMPixel], n_pix: Int, fw: Int32,
     camera: Camera,
     ref sd: SceneView, init_r2: Float32, seed: UInt64, maxdepth: Int, film_filter: FilmFilter, pass_idx: Int,
 ):
@@ -95,7 +96,7 @@ def _sppm_retrace_pass(
 
 
 def _sppm_photon_pass(
-    photons:      Pointer[SPPMPhoton, MutUntrackedOrigin],
+    photons:      Ptr[SPPMPhoton],
     n_emit:       Int,
     max_photons:  Int,
     ref sd:           SceneView,
@@ -115,7 +116,7 @@ def _sppm_photon_pass(
     # across CPU threads too.
     var scratch = unsafe_alloc[Intersection](max(n_emit, 1))
     var counter = unsafe_alloc[Int32](1)
-    counter[unsafe_offset=0] = Int32(0)
+    counter[] = Int32(0)
 
     # Determine the "default" starting medium for photons emitted into a medium.
     # Convention: photon is cosine-sampled from ln, so dot(pdir,ln)>0 always.
@@ -137,7 +138,7 @@ def _sppm_photon_pass(
 
     parallelize(emit_one, n_emit)
 
-    var n_stored = min(Int(counter[unsafe_offset=0]), max_photons)
+    var n_stored = min(Int(counter[]), max_photons)
     counter.unsafe_free()
     scratch.unsafe_free()
     return n_stored
@@ -147,9 +148,9 @@ def _sppm_photon_pass(
 
 
 def _build_grid(
-    photons:  Pointer[SPPMPhoton, MutUntrackedOrigin],
+    photons:  Ptr[SPPMPhoton],
     n_phot:   Int,
-    heads:    Pointer[Int32, MutUntrackedOrigin],
+    heads:    Ptr[Int32],
     inv_cell: Float32,
     pass_idx: Int,
 ):
@@ -175,10 +176,10 @@ def _build_grid(
 
 
 def _gather_update(
-    vps:      Pointer[SPPMPixel, MutUntrackedOrigin],
+    vps:      Ptr[SPPMPixel],
     n_pix:    Int,
-    photons:  Pointer[SPPMPhoton, MutUntrackedOrigin],
-    heads:    Pointer[Int32, MutUntrackedOrigin],
+    photons:  Ptr[SPPMPhoton],
+    heads:    Ptr[Int32],
     inv_cell: Float32,
     ref sd:       SceneView,
     pass_wl:  SampledWavelengths,
@@ -203,7 +204,7 @@ def _gather_update(
 
 
 def _sppm_nee_update(
-    vps:     Pointer[SPPMPixel, MutUntrackedOrigin],
+    vps:     Ptr[SPPMPixel],
     n_vps:   Int,
     ref sd:      SceneView,
     seed:    UInt64,
@@ -220,8 +221,8 @@ def _sppm_nee_update(
     parallelize(nee_one, n_vps)
 
 
-def _jb_pass(cache: IrradianceCache, vps: Pointer[SPPMPixel, MutUntrackedOrigin], n_vps: Int,
-             photons: Pointer[SPPMPhoton, MutUntrackedOrigin], heads: Pointer[Int32, MutUntrackedOrigin],
+def _jb_pass(cache: IrradianceCache, vps: Ptr[SPPMPixel], n_vps: Int,
+             photons: Ptr[SPPMPhoton], heads: Ptr[Int32],
              inv_cell: Float32, init_r2: Float32, ref sd: SceneView, pass_idx: Int, seed: UInt64):
     """One Jensen-Buhler pass: irradiance at the points (radius shrinking as Knaus-Zwicker's), then every dipole VP."""
     var wl = pass_wavelengths(pass_idx)
@@ -241,7 +242,7 @@ def _jb_pass(cache: IrradianceCache, vps: Pointer[SPPMPixel, MutUntrackedOrigin]
 
 
 def _sppm_render_core(
-    psc:      Pointer[ParsedScene_Mojo, MutUntrackedOrigin],
+    psc:      Ptr[ParsedScene_Mojo],
     ref sd:       SceneView,
     n_passes: Int,
     n_photons_per_pass: Int,
@@ -250,7 +251,7 @@ def _sppm_render_core(
     jb: Bool = False,
     jb_spacing: Float32 = Float32(0),
     jb_near: Float32 = Float32(4),
-) -> Tuple[Bool, Pointer[Float32, MutUntrackedOrigin], Pointer[Float32, MutUntrackedOrigin], Pointer[Float32, MutUntrackedOrigin]]:
+) -> Tuple[Bool, Ptr[Float32], Ptr[Float32], Ptr[Float32]]:
     """Stochastic Progressive Photon Mapping main loop, factored out of
     `sppm_render` so the CPU driver's aux-buffer/denoise/write tail is a
     separate, reusable step. Returns (ok, global_pixels, caustic_pixels,
@@ -263,16 +264,16 @@ def _sppm_render_core(
     back unsmoothed. Same buffer contract as `_bdpt_render_core`
     (bdpt_*.mojo): caller-owned `n_pix*3` Float32 arrays, iso-scaled, NOT yet
     denoised."""
-    var res = psc[unsafe_offset=0].resolution()
+    var res = psc[].resolution()
     var fw = res.width
     var fh = res.height
     var n_pix = res.pixel_count()
-    var iso_scale = psc[unsafe_offset=0].iso_scale()
+    var iso_scale = psc[].iso_scale()
 
     if Int(sd.areaLightCount) + Int(sd.distantLightCount) + Int(sd.infiniteLightCount) + Int(sd.pointLightCount) == 0 and not (sd.sphereLightCount > 0):
         print("SPPM: no lights in scene, cannot emit photons")
-        return Tuple[Bool, Pointer[Float32, MutUntrackedOrigin], Pointer[Float32, MutUntrackedOrigin], Pointer[Float32, MutUntrackedOrigin]](
-            False, Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(), Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(), Pointer[Float32, MutUntrackedOrigin].unsafe_dangling())
+        return Tuple[Bool, Ptr[Float32], Ptr[Float32], Ptr[Float32]](
+            False, Ptr[Float32].unsafe_dangling(), Ptr[Float32].unsafe_dangling(), Ptr[Float32].unsafe_dangling())
 
     print("SPPM: " + String(fw) + "x" + String(fh)
           + " " + String(n_passes) + " passes x "
@@ -308,7 +309,7 @@ def _sppm_render_core(
     var vp_samples = 1 if retrace else _VP_SAMPLES
     var n_vps    = n_pix * vp_samples
     var vps     = unsafe_alloc[SPPMPixel](n_vps)
-    var max_bounces_per_photon = min(Int(psc[unsafe_offset=0].max_depth), _photon_depth_cap(sd))
+    var max_bounces_per_photon = min(Int(psc[].max_depth), _photon_depth_cap(sd))
     # A subsurface interior blows this budget wide open: its random-walk steps
     # are deliberately NOT charged to maxdepth (see _sppm_trace_photon's loop
     # header), so one photon entering skin deposits at every scatter for as
@@ -335,17 +336,17 @@ def _sppm_render_core(
     # Trace the camera/visible-point samples ONCE for the whole render — see
     # _sppm_camera_pass's docstring for why a per-pass re-trace (the old
     # design) breaks SPPM's convergence guarantee.
-    var cam_seed = psc[unsafe_offset=0].rng_seed ^ UInt64(0x9E3779B97F4A7C15 + 7)
-    var film_filter = psc[unsafe_offset=0].filter.film_filter()
+    var cam_seed = psc[].rng_seed ^ UInt64(0x9E3779B97F4A7C15 + 7)
+    var film_filter = psc[].filter.film_filter()
     if not retrace:
         _sppm_camera_pass(
             vps, n_pix, _VP_SAMPLES, Int32(res.width),
-            psc[unsafe_offset=0].camera(),
-            sd, init_r2, cam_seed, Int(psc[unsafe_offset=0].max_depth), film_filter, jb,
+            psc[].camera(),
+            sd, init_r2, cam_seed, Int(psc[].max_depth), film_filter, jb,
         )
     # Jensen-Buhler: irradiance points on the translucent surfaces; photons then share each pass's wavelengths.
-    var cache = IrradianceCache.build(sd, psc[unsafe_offset=0].prim_ids_cpu, Int(psc[unsafe_offset=0].prim_count_cpu) if jb else 0,
-                                      jb_spacing, jb_near, psc[unsafe_offset=0].rng_seed ^ UInt64(0x51ED))
+    var cache = IrradianceCache.build(sd, psc[].prim_ids_cpu, Int(psc[].prim_count_cpu) if jb else 0,
+                                      jb_spacing, jb_near, psc[].rng_seed ^ UInt64(0x51ED))
     if jb:
         print("Jensen-Buhler: " + String(cache.n) + " irradiance points, spacing " + String(cache.spacing)
               + ", " + String(cache.n_nodes) + " nodes")
@@ -358,19 +359,19 @@ def _sppm_render_core(
     # Photon passes
     var prog = Progress(n_passes, "passes", quiet=verbose)
     for pass_idx in range(n_passes):
-        var pass_seed = psc[unsafe_offset=0].rng_seed ^ UInt64(pass_idx * 2654435761 + 1)
+        var pass_seed = psc[].rng_seed ^ UInt64(pass_idx * 2654435761 + 1)
         if retrace:
-            _sppm_retrace_pass(vps, n_pix, Int32(res.width), psc[unsafe_offset=0].camera(), sd, init_r2,
+            _sppm_retrace_pass(vps, n_pix, Int32(res.width), psc[].camera(), sd, init_r2,
                                cam_seed ^ UInt64(pass_idx * 0x94D049BB133111EB + 5),
-                               Int(psc[unsafe_offset=0].max_depth), film_filter, pass_idx)
-        var n_stored = _sppm_photon_pass(photons, n_photons_per_pass, max_photons, sd, pass_seed, pass_idx, Int(psc[unsafe_offset=0].max_depth), jb)
+                               Int(psc[].max_depth), film_filter, pass_idx)
+        var n_stored = _sppm_photon_pass(photons, n_photons_per_pass, max_photons, sd, pass_seed, pass_idx, Int(psc[].max_depth), jb)
         if n_stored > 0 or jb:
             _build_grid(photons, n_stored, heads, inv_cell, pass_idx)
         if n_stored > 0:
             _gather_update(vps, n_vps, photons, heads, inv_cell, sd, pass_wavelengths(pass_idx), pass_idx)
         if jb:
-            _jb_pass(cache, vps, n_vps, photons, heads, inv_cell, init_r2, sd, pass_idx, psc[unsafe_offset=0].rng_seed)
-        var nee_seed = psc[unsafe_offset=0].rng_seed ^ UInt64(pass_idx * 0xBF58476D1CE4E5B9 + 3)
+            _jb_pass(cache, vps, n_vps, photons, heads, inv_cell, init_r2, sd, pass_idx, psc[].rng_seed)
+        var nee_seed = psc[].rng_seed ^ UInt64(pass_idx * 0xBF58476D1CE4E5B9 + 3)
         _sppm_nee_update(vps, n_vps, sd, nee_seed, pass_idx)
         def flush_one(i: Int) {imm}:
             _sppm_flush_one(vps, i, sd.spectral.coeffs, sd.spectral.res, sd.spectral.cie_x, sd.spectral.cie_y,
@@ -416,12 +417,12 @@ def _sppm_render_core(
     heads.unsafe_free()
     photons.unsafe_free()
     vps.unsafe_free()
-    return Tuple[Bool, Pointer[Float32, MutUntrackedOrigin], Pointer[Float32, MutUntrackedOrigin], Pointer[Float32, MutUntrackedOrigin]](
+    return Tuple[Bool, Ptr[Float32], Ptr[Float32], Ptr[Float32]](
         True, out_global, out_caustic, albedo_pixels)
 
 
 def sppm_render(
-    psc:      Pointer[ParsedScene_Mojo, MutUntrackedOrigin],
+    psc:      Ptr[ParsedScene_Mojo],
     ref sd:       SceneView,
     n_passes: Int,
     n_photons_per_pass: Int,

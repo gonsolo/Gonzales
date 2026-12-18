@@ -256,9 +256,9 @@ def test_load_measured_brdf_full_parses_synthetic_file() raises:
     assert_equal(Int(mb.n_theta_i), 2)
     assert_equal(Int(mb.n_phi_i), 1)
     assert_equal(Int(mb.n_wavelengths), 2)
-    assert_true(_close(mb.theta_i[unsafe_offset=0], Float32(0.0)))
+    assert_true(_close(mb.theta_i[], Float32(0.0)))
     assert_true(_close(mb.theta_i[unsafe_offset=1], Float32(1.0)))
-    assert_true(_close(mb.wavelengths[unsafe_offset=0], Float32(400.0)))
+    assert_true(_close(mb.wavelengths[], Float32(400.0)))
     # vndf/luminance CDFs must be normalized (marginal ends at 1.0) for each
     # of the slices*ys entries -- slices = n_phi_i*n_theta_i = 2 here.
     assert_true(_close(mb.vndf_marg[unsafe_offset=mb.vndf_ys - 1], Float32(1.0)))

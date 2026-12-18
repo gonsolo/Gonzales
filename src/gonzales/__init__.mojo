@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr, untracked
 from std.ffi import external_call
 from std.sys import argv, exit, get_defined_int
 from std.sys.info import _accelerator_arch
@@ -67,7 +68,7 @@ def _parse_res(s: String, start: Int) -> Tuple[Int32, Int32]:
 def _create_context_thread(arg: ThreadArg) -> ThreadArg:
     var slot = arg.unsafe_bitcast[Optional[DeviceContext[]]]()
     try:
-        slot[unsafe_offset=0] = _kernels_ready(Optional[DeviceContext[]](DeviceContext()))   # compiled while the scene parses
+        slot[] = _kernels_ready(Optional[DeviceContext[]](DeviceContext()))   # compiled while the scene parses
     except:
         pass
     return arg
@@ -88,7 +89,7 @@ def _create_context_thread(arg: ThreadArg) -> ThreadArg:
 struct _StartupBundle(Movable):
     var data_dir: String
     var scene_path: String
-    var sobol: Optional[Pointer[UInt32, MutUntrackedOrigin]]
+    var sobol: Optional[Ptr[UInt32]]
     var spectral: Optional[SpectralContext]
     var spectral_ok: Bool
 
@@ -115,11 +116,11 @@ struct _StartupBundle(Movable):
         self.spectral = loaded[1].copy()
 
 def _load_tables_thread(arg: ThreadArg) -> ThreadArg:
-    arg.unsafe_bitcast[_StartupBundle]()[unsafe_offset=0].run()
+    arg.unsafe_bitcast[_StartupBundle]()[].run()
     return arg
 
 def _ply_loader_thread(arg: ThreadArg) -> ThreadArg:
-    arg.unsafe_bitcast[PlyPrefetch]()[unsafe_offset=0].run_loader()
+    arg.unsafe_bitcast[PlyPrefetch]()[].run_loader()
     return arg
 
 comptime _GZ_DEV = get_defined_int["GZ_DEV", 0]() != 0
@@ -427,12 +428,12 @@ def main() raises:
     ctx_slot.unsafe_write(Optional[DeviceContext[]](None))
     var ctx_thread = OsThread()
     if want_ctx:
-        ctx_thread.start(_create_context_thread, ctx_slot.unsafe_bitcast[UInt8]().unsafe_origin_cast[MutUntrackedOrigin]())
+        ctx_thread.start(_create_context_thread, untracked(ctx_slot.unsafe_bitcast[UInt8]()))
 
     var bundle = unsafe_alloc[_StartupBundle](1)
     bundle.unsafe_write(_StartupBundle(data_dir, scene_path))
     var bundle_thread = OsThread()
-    bundle_thread.start(_load_tables_thread, bundle.unsafe_bitcast[UInt8]().unsafe_origin_cast[MutUntrackedOrigin]())
+    bundle_thread.start(_load_tables_thread, untracked(bundle.unsafe_bitcast[UInt8]()))
 
     var scene_dir = String("")
     var last_slash = -1
@@ -455,18 +456,18 @@ def main() raises:
             scene_text = open(scene_path, "r").read()
         except:
             pass
-        plys[unsafe_offset=0] = scan_plys(scene_text.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), scene_text.byte_length(), scene_dir)
-        for _ in range(min(6, plys[unsafe_offset=0].n)):
+        plys[] = scan_plys(untracked(scene_text.unsafe_ptr()), scene_text.byte_length(), scene_dir)
+        for _ in range(min(6, plys[].n)):
             ply_threads.append(OsThread())
-            ply_threads[len(ply_threads) - 1].start(_ply_loader_thread, plys.unsafe_bitcast[UInt8]().unsafe_origin_cast[MutUntrackedOrigin]())
+            ply_threads[len(ply_threads) - 1].start(_ply_loader_thread, untracked(plys.unsafe_bitcast[UInt8]()))
 
-    var preparsed = Pointer[ParsedScene_Mojo, MutUntrackedOrigin].unsafe_dangling()
+    var preparsed = Ptr[ParsedScene_Mojo].unsafe_dangling()
     if will_parse:
         preparsed = mojo_parse_scene_any(path_cstr, verbose, plys)
 
     for ti in range(len(ply_threads)):
         ply_threads[ti].join()
-    plys[unsafe_offset=0].free_all()
+    plys[].free_all()
     _ = plys.unsafe_take_pointee()
     plys.unsafe_free()
     ctx_thread.join()

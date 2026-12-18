@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr, untracked
 from std.ffi import external_call
 from std.math import exp, ceil
 from std.memory.alloc import unsafe_alloc
@@ -69,7 +70,7 @@ def _firefly_clamp_pixel(
 def _clamp_fireflies[Ob: Origin[mut=True]](
     beauty: Pointer[Float32, Ob],
     res: Resolution,
-) -> Pointer[Float32, MutUntrackedOrigin]:
+) -> Ptr[Float32]:
     var out = unsafe_alloc[Float32](res.pixel_count() * 3)
     for py in range(res.height):
         for px in range(res.width):
@@ -277,14 +278,14 @@ def denoise[Ob: Origin[mut=True], Oa: Origin[mut=True], On: Origin[mut=True], Od
 def write_image[Opx: Origin[mut=True]](
     pixels: Pointer[Float32, Opx],
     res: Resolution,
-    filename: Pointer[UInt8, MutUntrackedOrigin],
+    filename: Ptr[UInt8],
     tile_w: Int32, tile_h: Int32,
 ) -> Int32:
     return external_call["write_image_rgb", Int32,
-        Pointer[UInt8, MutUntrackedOrigin],
-        Pointer[Float32, MutUntrackedOrigin],
+        Ptr[UInt8],
+        Ptr[Float32],
         Int32, Int32, Int32, Int32,
-    ](filename, pixels.unsafe_origin_cast[MutUntrackedOrigin](), Int32(res.width), Int32(res.height), tile_w, tile_h)
+    ](filename, untracked(pixels), Int32(res.width), Int32(res.height), tile_w, tile_h)
 
 # Same as write_image, but tags the output with an OpenEXR dataWindow/
 # displayWindow pair: `pixels` holds only the (width x height) data-window
@@ -295,16 +296,16 @@ def write_image[Opx: Origin[mut=True]](
 # etc. have no data/display-window concept, so the C++ bridge only applies
 # the windowing for EXR/HDR output.
 def write_image_windowed(
-    pixels: Pointer[Float32, MutUntrackedOrigin],
+    pixels: Ptr[Float32],
     res: Resolution,
     full: Resolution,
     origin: Point2i,
-    filename: Pointer[UInt8, MutUntrackedOrigin],
+    filename: Ptr[UInt8],
     tile_w: Int32, tile_h: Int32,
 ) -> Int32:
     return external_call["write_image_rgb_windowed", Int32,
-        Pointer[UInt8, MutUntrackedOrigin],
-        Pointer[Float32, MutUntrackedOrigin],
+        Ptr[UInt8],
+        Ptr[Float32],
         Int32, Int32, Int32, Int32, Int32, Int32, Int32, Int32,
     ](filename, pixels, Int32(res.width), Int32(res.height), Int32(full.width), Int32(full.height),
       origin.x, origin.y, tile_w, tile_h)
@@ -321,7 +322,7 @@ def write_image_cropped[Opx: Origin[mut=True]](
     full: Resolution,
     origin: Point2i,
     crop: Resolution,
-    filename: Pointer[UInt8, MutUntrackedOrigin],
+    filename: Ptr[UInt8],
     tile_w: Int32, tile_h: Int32,
 ) -> Int32:
     if origin.x == Int32(0) and origin.y == Int32(0) and crop.width == full.width and crop.height == full.height:
@@ -353,7 +354,7 @@ def write_image_cropwindow[Opx: Origin[mut=True]](
     pixels: Pointer[Float32, Opx],
     full: Resolution,
     cx0: Float32, cy0: Float32, cx1: Float32, cy1: Float32,
-    filename: Pointer[UInt8, MutUntrackedOrigin],
+    filename: Ptr[UInt8],
     tile_w: Int32, tile_h: Int32,
 ) -> Int32:
     var crop_x0px = Int32(ceil(cx0 * Float32(full.width)))

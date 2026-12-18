@@ -1,6 +1,7 @@
 # The GPU VCM driver: one kernel per subpath, or staged kernels per depth (wavefront).
 # Part of the BDPT/VCM machinery that used to be one file (bdpt_*.mojo).
 
+from gonzales.core.ptr import Ptr, untracked
 from std.sys import has_accelerator
 from gonzales.core.env import env_str, env_on
 from gonzales.transport.render_state import PathState
@@ -42,21 +43,21 @@ from gonzales.gpu.vcm.kernels import (
 )
 
 @always_inline
-def _f32(buf: DeviceBuffer[DType.uint8]) -> Pointer[Float32, MutUntrackedOrigin]:
-    return Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=Int(buf.unsafe_ptr()))
+def _f32(buf: DeviceBuffer[DType.uint8]) -> Ptr[Float32]:
+    return Ptr[Float32](unsafe_from_address=Int(buf.unsafe_ptr()))
 
 
 @always_inline
-def _i32(buf: DeviceBuffer[DType.uint8]) -> Pointer[Int32, MutUntrackedOrigin]:
-    return Pointer[Int32, MutUntrackedOrigin](unsafe_from_address=Int(buf.unsafe_ptr()))
+def _i32(buf: DeviceBuffer[DType.uint8]) -> Ptr[Int32]:
+    return Ptr[Int32](unsafe_from_address=Int(buf.unsafe_ptr()))
 
 
 @always_inline
-def _ptr[T: AnyType](buf: DeviceBuffer[DType.uint8]) -> Pointer[T, MutUntrackedOrigin]:
-    return Pointer[T, MutUntrackedOrigin](unsafe_from_address=Int(buf.unsafe_ptr()))
+def _ptr[T: AnyType](buf: DeviceBuffer[DType.uint8]) -> Ptr[T]:
+    return Ptr[T](unsafe_from_address=Int(buf.unsafe_ptr()))
 
 
-def _vcm_write(buf: DeviceBuffer[DType.uint8], src: Pointer[Float32, MutUntrackedOrigin], n: Int) raises:
+def _vcm_write(buf: DeviceBuffer[DType.uint8], src: Ptr[Float32], n: Int) raises:
     with buf.map_to_host() as host:
         var dst = host.unsafe_ptr().unsafe_bitcast[Float32]()
         for i in range(n):
@@ -67,7 +68,7 @@ struct VcmGpu(Movable):
     """GPU VCM's buffers and per-render constants. A batch render runs all its passes on one, a session one pass per
     sample. `merging` False is BDPT: no merge grid, and merging's MIS weight is 0. `wavefront` adds the path states and
     the shadow-ray queue of the staged kernels (run_pass_wavefront)."""
-    var handle: Pointer[GpuSceneHandle, MutUntrackedOrigin]
+    var handle: Ptr[GpuSceneHandle]
     var n_pix: Int
     var fw: Int
     var fh: Int
@@ -122,7 +123,7 @@ struct VcmGpu(Movable):
     var iters: SIMD[DType.int64, 2]              # GZ_VCM_TIMING: bounce launches, light and camera
 
     def __init__(
-        out self, handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin],
+        out self, handle: Ptr[GpuSceneHandle], psc: Ptr[ParsedScene_Mojo],
         ref sd: SceneView, n_photons_req: Int, merging: Bool = True, budget: Bool = False, cap: Int32 = Int32(0),
         no_keep_mis: Bool = False, radius_from_camera: Bool = False, cam_percentile: Float32 = Float32(0.5),
         cam_fraction_mult: Float32 = Float32(1.0), no_footprint: Bool = False, radius_scale: Float32 = Float32(1.0),
@@ -130,19 +131,19 @@ struct VcmGpu(Movable):
     ) raises:
         """`sd` is the host scene: its bounding sphere and media set the merge radius and the emission medium."""
         self.handle = handle
-        self.fw = psc[unsafe_offset=0].resolution().width
-        self.fh = psc[unsafe_offset=0].resolution().height
-        self.n_pix = psc[unsafe_offset=0].resolution().pixel_count()
+        self.fw = psc[].resolution().width
+        self.fh = psc[].resolution().height
+        self.n_pix = psc[].resolution().pixel_count()
         self.n_light_paths = max(n_photons_req, self.n_pix)
-        self.sample_clamp = psc[unsafe_offset=0].sample_clamp()
+        self.sample_clamp = psc[].sample_clamp()
         self.lvc_cap = self.n_light_paths * _BDPT_MAX_VERTS
         self.default_emit_med = default_emit_medium(sd)
         var (_c, radius_bbox) = _scene_bounding_sphere(sd)
         self.scene_radius = radius_bbox
         if radius_from_camera:
             # EXPERIMENTAL: see _camera_typical_distance; the bounding sphere when the camera hits nothing.
-            var cam_dist = _camera_typical_distance(psc[unsafe_offset=0].camera(),
-                                                    psc[unsafe_offset=0].resolution(), sd, cam_percentile)
+            var cam_dist = _camera_typical_distance(psc[].camera(),
+                                                    psc[].resolution(), sd, cam_percentile)
             if cam_dist > Float32(0):
                 self.scene_radius = cam_dist * cam_fraction_mult
             if verbose:
@@ -203,9 +204,9 @@ struct VcmGpu(Movable):
         self.upload_camera(psc)
         self.clear()
 
-    def upload_camera(mut self, psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin]) raises:
+    def upload_camera(mut self, psc: Ptr[ParsedScene_Mojo]) raises:
         """The camera's matrices: raster to camera and camera to world for camera paths, their inverses for t=1."""
-        var camera = psc[unsafe_offset=0].camera()
+        var camera = psc[].camera()
         _vcm_write(self.r2c, camera.raster_data(), 16)
         _vcm_write(self.c2w, camera.pose_data(), 16)
         var w2c = unsafe_alloc[Float32](16)
@@ -215,7 +216,7 @@ struct VcmGpu(Movable):
         _vcm_write(self.c2r, c2r, 9)
         w2c.unsafe_free()
         c2r.unsafe_free()
-        self.px_scale = psc[unsafe_offset=0].pixel_scale()
+        self.px_scale = psc[].pixel_scale()
         var pos = camera.position()
         self.cam = SIMD[DType.float32, 4](pos.x, pos.y, pos.z, Float32(0))
 
@@ -227,7 +228,7 @@ struct VcmGpu(Movable):
         self.visit_accum.enqueue_fill(UInt8(0))
         self.vcm_lambda = Float32(0)
 
-    def _begin_pass(mut self, psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], si: Int) raises -> VcmPass:
+    def _begin_pass(mut self, psc: Ptr[ParsedScene_Mojo], si: Int) raises -> VcmPass:
         """Pass `si`'s constants. The merge radius shrinks with si (vcm_merge_radius)."""
         var gsd = self.handle[].scene_descriptor()
         var radius_i = vcm_merge_radius(self.scene_radius, si)
@@ -239,41 +240,41 @@ struct VcmGpu(Movable):
         var merge_heads = heads_a if si % 2 == 0 else heads_b
         var merge_next = _i32(self.merge_next)
         # Variance-aware merge MIS reads the OTHER table: last pass's counts, rescaled from its larger cells to this radius.
-        var keep = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
+        var keep = Ptr[Int32].unsafe_dangling()
         var keep_inv_cell = Float32(0)
         var keep_scale = Float32(1)
         if si > 0 and not self.no_keep_mis and self.merging:
             var radius_prev = vcm_merge_radius(self.scene_radius, si - 1)
             var prev_tab = heads_b if si % 2 == 0 else heads_a
-            keep = Pointer[Int32, MutUntrackedOrigin](unsafe_from_address=Int(prev_tab) + _HSIZE * size_of[Int32]())
+            keep = Ptr[Int32](unsafe_from_address=Int(prev_tab) + _HSIZE * size_of[Int32]())
             keep_inv_cell = _vcm_grid_inv_cell(gsd, radius_prev)   # the cells that table counted
             keep_scale = (radius_i / radius_prev) * (radius_i / radius_prev)
         var merge_r2 = radius_i * radius_i
         var eta_vcm = PI * max(merge_r2, Float32(1e-12)) * Float32(self.n_light_paths)
         if not self.merging:   # BDPT: _bdpt_merge_from_cache returns 0 without a grid
-            merge_heads = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
-            merge_next = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
-        var vsd = gsd.with_vcm(keep, keep_inv_cell, keep_scale, psc[unsafe_offset=0].max_depth, self.cam, vcm_footprint,
+            merge_heads = Ptr[Int32].unsafe_dangling()
+            merge_next = Ptr[Int32].unsafe_dangling()
+        var vsd = gsd.with_vcm(keep, keep_inv_cell, keep_scale, psc[].max_depth, self.cam, vcm_footprint,
                                radius_i).with_vcm_cap(self.cap).with_vcm_shrink(radius_i / max(radius_0, Float32(1e-20)))
         if self.budget:
             # Accumulate into one table, read the other, whose lambda the last pass's reduction set (0 at first: the cap).
-            var stat_a = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=Int(self.stat_a.unsafe_ptr()))
-            var stat_b = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=Int(self.stat_b.unsafe_ptr()))
+            var stat_a = Ptr[Float32](unsafe_from_address=Int(self.stat_a.unsafe_ptr()))
+            var stat_b = Ptr[Float32](unsafe_from_address=Int(self.stat_b.unsafe_ptr()))
             if si % 2 == 0:
                 self.stat_a.enqueue_fill(Float32(0))
             else:
                 self.stat_b.enqueue_fill(Float32(0))
             vsd = vsd.with_vcm_budget(
-                (stat_b if si % 2 == 0 else stat_a) if si > 0 else Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+                (stat_b if si % 2 == 0 else stat_a) if si > 0 else Ptr[Float32].unsafe_dangling(),
                 stat_a if si % 2 == 0 else stat_b, self.vcm_lambda)
-        var base_seed = psc[unsafe_offset=0].rng_seed
+        var base_seed = psc[].rng_seed
         return VcmPass(
             gsd=gsd, vsd=vsd, si=si, merge_heads=merge_heads, merge_next=merge_next, merge_r2=merge_r2,
             merge_inv_cell=_vcm_grid_inv_cell(gsd, radius_i),
             merge_norm=Float32(1.0) / (Float32(self.n_light_paths) * PI * max(merge_r2, Float32(1e-12))),
             mis_vm=eta_vcm if self.merging else Float32(0), mis_vc=Float32(1.0) / eta_vcm if self.merging else Float32(0),
             base_seed=base_seed, pass_seed=base_seed ^ UInt64(si * 2654435761 + 1),
-            filt=psc[unsafe_offset=0].filter.film_filter())
+            filt=psc[].filter.film_filter())
 
     def _build_grid(self, p: VcmPass) raises:
         """The merge grid over this pass's light vertices."""
@@ -295,7 +296,7 @@ struct VcmGpu(Movable):
             p.merge_next, p.merge_heads, Int64(self.lvc_cap),
             grid_dim=ceildiv((1 + _VCM_FINE_LEVELS) * _HSIZE, block_size), block_dim=block_size)
 
-    def _end_pass(mut self, p: VcmPass, film: Pointer[Float32, MutUntrackedOrigin], verbose: Bool) raises:
+    def _end_pass(mut self, p: VcmPass, film: Ptr[Float32], verbose: Bool) raises:
         """t=1 light tracing after the camera paths, then --vcm-budget's lambda for the next pass."""
         comptime block_size = 256
         ref ctx = self.handle[].ctx
@@ -308,19 +309,19 @@ struct VcmGpu(Movable):
         if self.budget:
             # The budget is the merge work the fixed cap would have spent, sum Q min(n, cap).
             self.budget_red.enqueue_fill(Float32(0))
-            var budget_red = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=Int(self.budget_red.unsafe_ptr()))
+            var budget_red = Ptr[Float32](unsafe_from_address=Int(self.budget_red.unsafe_ptr()))
             ctx.enqueue_function[vcm_budget_reduce_gpu](
                 p.vsd.vcmStatOut, p.merge_heads, budget_red,
                 grid_dim=_VCM_BUDGET_REDUCE_THREADS // block_size, block_dim=block_size)
             with self.budget_red.map_to_host() as red:
-                var s_sum = red.unsafe_ptr()[unsafe_offset=0]
+                var s_sum = red.unsafe_ptr()[]
                 var b_sum = red.unsafe_ptr()[unsafe_offset=1]
                 self.vcm_lambda = b_sum / s_sum if s_sum > Float32(0) else Float32(0)
             if verbose:
                 print("VCM (GPU): budget lambda " + String(self.vcm_lambda))
 
-    def run_pass(mut self, psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], si: Int,
-                 film: Pointer[Float32, MutUntrackedOrigin], albedo: Pointer[Float32, MutUntrackedOrigin],
+    def run_pass(mut self, psc: Ptr[ParsedScene_Mojo], si: Int,
+                 film: Ptr[Float32], albedo: Ptr[Float32],
                  verbose: Bool = False) raises:
         """Pass `si` with one kernel per subpath: light paths, the merge grid, camera paths into `film`/`albedo`
         (merging into accum_merge), t=1 splats."""
@@ -360,8 +361,8 @@ struct VcmGpu(Movable):
             print("VT " + String(slot) + " " + String((t - t0) // 1000))
         t0 = t
 
-    def run_pass_wavefront(mut self, psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], si: Int,
-                           film: Pointer[Float32, MutUntrackedOrigin], albedo: Pointer[Float32, MutUntrackedOrigin],
+    def run_pass_wavefront(mut self, psc: Ptr[ParsedScene_Mojo], si: Int,
+                           film: Ptr[Float32], albedo: Ptr[Float32],
                            rt: VcmRt, ref sd: SceneView, verbose: Bool = False) raises:
         """Pass `si` as staged kernels, one intersect and one bounce launch per depth, the intersect by `rt` when
         active. `sd` is the host scene."""
@@ -382,7 +383,7 @@ struct VcmGpu(Movable):
         var winter = _ptr[Intersection](self.walker_inter)
         var walk_resume = _ptr[VcmWalkResume](self.walk_resume)
         var live = _i32(self.live)
-        var limit = _vcm_walk_limit(psc[unsafe_offset=0].max_depth)
+        var limit = _vcm_walk_limit(psc[].max_depth)
         ctx.enqueue_function[_bdpt_light_path_init_gpu](
             light_states, lvc, path_len, p.mis_vc, Int64(self.n_light_paths), self.default_emit_med, p.pass_seed,
             Int64(si), p.gsd, grid_dim=grid_light, block_dim=block_size)
@@ -419,7 +420,7 @@ struct VcmGpu(Movable):
         ctx.enqueue_function[_bdpt_camera_path_init_gpu](
             cam_states, _f32(self.r2c), _f32(self.c2w), Int64(self.n_pix), Int64(self.fw), self.px_scale,
             Float32(self.n_light_paths), p.filt, p.base_seed, Int64(si),
-            psc[unsafe_offset=0].optics.lens_radius, psc[unsafe_offset=0].optics.focal_distance,
+            psc[].optics.lens_radius, psc[].optics.focal_distance,
             p.gsd.lens.shutter[0], p.gsd.lens.shutter[1], Int32(1) if p.gsd.lens.timed else Int32(0), p.gsd.lens.medium, p.gsd.motion,
             grid_dim=grid_pix, block_dim=block_size)
         var shadow_rays = self.shadow_rays.unsafe_ptr().unsafe_bitcast[Float32]()
@@ -447,13 +448,13 @@ struct VcmGpu(Movable):
             self._vt_mark(t0, 3)
             if self.shadow_batch:
                 # This bounce's connect shadow rays, traced together, then summed into the path states.
-                var instance_base = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
+                var instance_base = Ptr[Int32].unsafe_dangling()
                 if rt.instance_base_mesh:
-                    instance_base = rt.instance_base_mesh.value().unsafe_ptr().unsafe_bitcast[Int32]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+                    instance_base = untracked(rt.instance_base_mesh.value().unsafe_ptr().unsafe_bitcast[Int32]())
                 rt.trace_shadow(ctx, self.shadow_rays, self.shadow_valid, shadow_cap, sd, sd.lens.pass_time(si))
                 ctx.enqueue_function[resolve_shadow_connect_gpu](
-                    rt.results.value().unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-                    rt.mesh_material_idx.value().unsafe_ptr().unsafe_bitcast[Int64]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+                    untracked(rt.results.value().unsafe_ptr()),
+                    untracked(rt.mesh_material_idx.value().unsafe_ptr().unsafe_bitcast[Int64]()),
                     Int64(rt.n_meshes), cam_states, shadow_pending, shadow_valid, shadow_seg_med, shadow_rays,
                     self.shadow_scratch.unsafe_ptr().unsafe_bitcast[Intersection](), Int64(shadow_cap), p.gsd, instance_base,
                     grid_dim=ceildiv(shadow_cap, block_size), block_dim=block_size)
@@ -484,14 +485,14 @@ struct VcmGpu(Movable):
         ck.scalar("lambda", self.vcm_lambda)
         ck.flag("shadow_batch", self.shadow_batch)
 
-    def resolve(mut self, psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], n_done: Int, pixels: Pointer[Float32, MutUntrackedOrigin],
-                caustic: Pointer[Float32, MutUntrackedOrigin], albedo: Pointer[Float32, MutUntrackedOrigin]) raises:
+    def resolve(mut self, psc: Ptr[ParsedScene_Mojo], n_done: Int, pixels: Ptr[Float32],
+                caustic: Ptr[Float32], albedo: Ptr[Float32]) raises:
         """The image after n_done passes: connect + splats and merging apart (finish_render denoises only the first)."""
         with self.accum.map_to_host() as host_buf:
             with self.accum_merge.map_to_host() as host_buf_m:
                 var src = host_buf.unsafe_ptr().unsafe_bitcast[Float32]()
                 var src_m = host_buf_m.unsafe_ptr().unsafe_bitcast[Float32]()
-                var inv_spp = psc[unsafe_offset=0].iso_scale() / Float32(n_done)
+                var inv_spp = psc[].iso_scale() / Float32(n_done)
                 for i in range(self.n_pix):
                     var conn = RGB(src[unsafe_offset=i*3], src[unsafe_offset=i*3+1], src[unsafe_offset=i*3+2])
                     var mrg = RGB(src_m[unsafe_offset=i*3], src_m[unsafe_offset=i*3+1], src_m[unsafe_offset=i*3+2])
@@ -504,7 +505,7 @@ struct VcmGpu(Movable):
             for i in range(self.n_pix * 3):
                 albedo[unsafe_offset=i] = src[unsafe_offset=i] * inv_spp_alb
 
-    def checkpoint(mut self, mut ck: Checkpoint, psc: Pointer[ParsedScene_Mojo, MutUntrackedOrigin], done: Int, partial: Bool) raises:
+    def checkpoint(mut self, mut ck: Checkpoint, psc: Ptr[ParsedScene_Mojo], done: Int, partial: Bool) raises:
         self.handle[].ctx.synchronize()
         ck.begin_write(done)
         self.checkpoint_io(ck)
@@ -524,8 +525,8 @@ struct VcmPass(TrivialRegisterPassable):
     var gsd: SceneView
     var vsd: SceneView                                   # gsd with this pass's merge state
     var si: Int
-    var merge_heads: Pointer[Int32, MutUntrackedOrigin]
-    var merge_next: Pointer[Int32, MutUntrackedOrigin]
+    var merge_heads: Ptr[Int32]
+    var merge_next: Ptr[Int32]
     var merge_r2: Float32
     var merge_inv_cell: Float32
     var merge_norm: Float32
@@ -537,8 +538,8 @@ struct VcmPass(TrivialRegisterPassable):
 
 
 def vcm_render_gpu(
-    handlePtr: Pointer[GpuSceneHandle, MutUntrackedOrigin],
-    psc:      Pointer[ParsedScene_Mojo, MutUntrackedOrigin],
+    handlePtr: Ptr[GpuSceneHandle],
+    psc:      Ptr[ParsedScene_Mojo],
     ref sd:       SceneView,
     n_spp:    Int,
     n_photons_req: Int,
@@ -558,7 +559,7 @@ def vcm_render_gpu(
 ) -> Int32:
     """A batch VCM render: n_spp passes of VcmGpu, then the image written as the scene asks. `wavefront` runs the
     staged kernels, tracing through `rt` when it is active."""
-    var res = psc[unsafe_offset=0].resolution()
+    var res = psc[].resolution()
     var fw = res.width
     var fh = res.height
     var n_pix = res.pixel_count()
@@ -570,7 +571,7 @@ def vcm_render_gpu(
             var v = VcmGpu(handlePtr, psc, sd, n_photons_req, True, vcm_budget, vcm_cap, vcm_no_keep_mis,
                            vcm_radius_from_camera, vcm_radius_cam_percentile, vcm_radius_cam_fraction_mult,
                            vcm_no_footprint, vcm_radius_scale, verbose, wavefront)
-            handlePtr[].cam_fp = camera_footprint(psc[unsafe_offset=0].camera(),
+            handlePtr[].cam_fp = camera_footprint(psc[].camera(),
                                                   res, n_spp)
             var ck = Checkpoint(ckpt, psc, "vcm-wavefront" if wavefront else "vcm")
             ck.add("passes", String(n_spp)); ck.add("light_paths", String(v.n_light_paths))
@@ -612,7 +613,7 @@ def vcm_render_gpu(
                 print("VCM bounce launches: light " + String(v.iters[0]) + " camera " + String(v.iters[1]) + ", "
                       + String(VCM_WALK_STEPS) + " walk steps each")
             comptime if _VCM_VISIT_INSTRUMENT:   # benchmark only: the kernels count merge visits only then
-                var visit_sidecar = _sidecar_name(psc[unsafe_offset=0].sensor.filename(), ".mergevisits.exr")
+                var visit_sidecar = _sidecar_name(psc[].sensor.filename(), ".mergevisits.exr")
                 with v.visit_accum.map_to_host() as vhost:
                     var vsrc = vhost.unsafe_ptr().unsafe_bitcast[Float32]()
                     _ = _write_channels(visit_sidecar, vsrc, res, Int32(3),

@@ -29,6 +29,7 @@
 # exactly analogous to how Phase 2's light reconnection re-evaluates x1's
 # BSDF toward a fixed light point while reusing the light's own Le verbatim.
 
+from gonzales.core.ptr import Ptr
 from std.collections import Array
 from std.math import sqrt, abs
 from gonzales.core.geometry import RGB, dot, INV_PI, _is_real_ptr, Vec3f, restir_jitter_pixel, Resolution
@@ -135,24 +136,24 @@ struct GIReservoirIO(TrivialRegisterPassable):
     pointers default to `.unsafe_dangling()` and frame_w/frame_h to 0;
     gi_temporal_spatial_combine checks `_is_real_ptr`/`> 0` before ever
     touching them, matching ReservoirIO's own null-safety contract."""
-    var read:  Pointer[GIReservoir, MutUntrackedOrigin]
-    var write: Pointer[GIReservoir, MutUntrackedOrigin]
-    var gbuf_normal:      Pointer[Float32, MutUntrackedOrigin]
-    var gbuf_depth:       Pointer[Float32, MutUntrackedOrigin]
-    var gbuf_material_id: Pointer[Int32, MutUntrackedOrigin]
-    var gbuf_world_pos:   Pointer[Float32, MutUntrackedOrigin]
+    var read:  Ptr[GIReservoir]
+    var write: Ptr[GIReservoir]
+    var gbuf_normal:      Ptr[Float32]
+    var gbuf_depth:       Ptr[Float32]
+    var gbuf_material_id: Ptr[Int32]
+    var gbuf_world_pos:   Ptr[Float32]
     var frame_w: Int32
     var frame_h: Int32
 
 @always_inline
 def gi_reservoir_io_null() -> GIReservoirIO:
     return GIReservoirIO(
-        read=Pointer[GIReservoir, MutUntrackedOrigin].unsafe_dangling(),
-        write=Pointer[GIReservoir, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_normal=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_depth=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_material_id=Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_world_pos=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+        read=Ptr[GIReservoir].unsafe_dangling(),
+        write=Ptr[GIReservoir].unsafe_dangling(),
+        gbuf_normal=Ptr[Float32].unsafe_dangling(),
+        gbuf_depth=Ptr[Float32].unsafe_dangling(),
+        gbuf_material_id=Ptr[Int32].unsafe_dangling(),
+        gbuf_world_pos=Ptr[Float32].unsafe_dangling(),
         frame_w=Int32(0), frame_h=Int32(0),
     )
 

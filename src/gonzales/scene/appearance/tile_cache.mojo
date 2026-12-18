@@ -3,6 +3,7 @@
 # header; between sample batches this cache reads the list, gives each page a free slot, loads the tiles on
 # threads of its own and, once loaded, has them copied into their slots and their page entries set. Slots no
 # lookup used since the last sweep are freed when free slots run short (a clock over the used bytes).
+from gonzales.core.ptr import Ptr, untracked
 from gonzales.core.os_thread import OsThread, ThreadArg
 from std.atomic import Atomic
 from std.ffi import external_call
@@ -11,7 +12,7 @@ from std.memory.alloc import unsafe_alloc
 from std.sys.info import num_performance_cores
 from std.builtin.sort import sort
 
-comptime _Bytes = Pointer[UInt8, MutUntrackedOrigin]
+comptime _Bytes = Ptr[UInt8]
 # Layout shared with texturing._ptex_tiled_level: a page entry is 0 (absent), 1 (asked for), 2 (no room),
 # 3 (loading) or 16 + the slot. Pool header byte 0 switches withholding, byte 2 picks its policy (TILE_WITHHOLD_*).
 comptime TILE_WITHHOLD_ALL = 0       # every lookup that misses its tile
@@ -44,17 +45,17 @@ comptime PAGE_SLOT = 16
 @fieldwise_init
 struct _TileJob(TrivialRegisterPassable):
     """What the loader threads share: groups of tiles of one face level, and where to put each tile."""
-    var groups: Pointer[Int, MutUntrackedOrigin]   # per group: file, face, log2 width, log2 height, first tile, tile count
+    var groups: Ptr[Int]   # per group: file, face, log2 width, log2 height, first tile, tile count
     var n_groups: Int
-    var tiles: Pointer[Int, MutUntrackedOrigin]    # per tile: tx, ty, staging index
-    var names: Pointer[_Bytes, MutUntrackedOrigin]
+    var tiles: Ptr[Int]    # per tile: tx, ty, staging index
+    var names: Ptr[_Bytes]
     var staging: _Bytes
-    var cursor: Pointer[Int32, MutUntrackedOrigin]
-    var done: Pointer[Int32, MutUntrackedOrigin]
+    var cursor: Ptr[Int32]
+    var done: Ptr[Int32]
 
 
 def _tile_load_main(arg: ThreadArg) -> ThreadArg:
-    var job = arg.unsafe_bitcast[_TileJob]()[unsafe_offset=0]
+    var job = arg.unsafe_bitcast[_TileJob]()[]
     var open_file = -1
     var tex = 0
     var level = List[UInt8]()
@@ -72,7 +73,7 @@ def _tile_load_main(arg: ThreadArg) -> ThreadArg:
             continue
         var ul = job.groups[unsafe_offset=g * 6 + 2]; var vl = job.groups[unsafe_offset=g * 6 + 3]
         level.resize(((1 << ul) + 2) * ((1 << vl) + 2) * 3, UInt8(0))
-        var lp = level.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+        var lp = untracked(level.unsafe_ptr())
         _ = external_call["ptex_read_level", NoneType, Int, Int32, Int32, Int32, _Bytes](
             tex, Int32(job.groups[unsafe_offset=g * 6 + 1]), Int32(ul), Int32(vl), lp)
         var t0 = job.groups[unsafe_offset=g * 6 + 4]
@@ -113,7 +114,7 @@ struct TileCache(Movable):
     var loading: Bool
     var asked: Int               # requests the last begin() read, and the distinct pages among them
     var asked_pages: Int
-    var job: Pointer[_TileJob, MutUntrackedOrigin]
+    var job: Ptr[_TileJob]
     var groups: List[Int]
     var tiles: List[Int]
     var threads: List[OsThread]
@@ -128,10 +129,10 @@ struct TileCache(Movable):
         self.staging_cap = 0; self.staging = _Bytes.unsafe_dangling()
         self.loaded = 0; self.evicted = 0; self.denied = 0; self.loading = False
         self.asked = 0; self.asked_pages = 0
-        self.job = unsafe_alloc[_TileJob](1).unsafe_origin_cast[MutUntrackedOrigin]()
-        self.job[unsafe_offset=0] = _TileJob(Pointer[Int, MutUntrackedOrigin].unsafe_dangling(), 0,
-            Pointer[Int, MutUntrackedOrigin].unsafe_dangling(), Pointer[_Bytes, MutUntrackedOrigin].unsafe_dangling(), self.staging,
-            unsafe_alloc[Int32](1).unsafe_origin_cast[MutUntrackedOrigin](), unsafe_alloc[Int32](1).unsafe_origin_cast[MutUntrackedOrigin]())
+        self.job = untracked(unsafe_alloc[_TileJob](1))
+        self.job[] = _TileJob(Ptr[Int].unsafe_dangling(), 0,
+            Ptr[Int].unsafe_dangling(), Ptr[_Bytes].unsafe_dangling(), self.staging,
+            untracked(unsafe_alloc[Int32](1)), untracked(unsafe_alloc[Int32](1)))
         self.groups = List[Int](); self.tiles = List[Int](); self.threads = List[OsThread]()
         self.set_pool(pool_bytes)
 
@@ -153,29 +154,29 @@ struct TileCache(Movable):
             self.names[i].unsafe_free(); self.info[i].unsafe_free()
         if self.staging_cap > 0:
             self.staging.unsafe_free()
-        self.job[unsafe_offset=0].cursor.unsafe_free(); self.job[unsafe_offset=0].done.unsafe_free()
+        self.job[].cursor.unsafe_free(); self.job[].done.unsafe_free()
         self.job.unsafe_free()
 
     def header(self) -> List[UInt8]:
         """The pool header the device starts with: no requests, the list capacity, the slot layout."""
         var h = List[UInt8](length=TILE_REQS, fill=UInt8(0))
-        var p = h.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
-        p.unsafe_offset(TILE_REQ_CAP).unsafe_bitcast[UInt32]()[unsafe_offset=0] = UInt32(self.req_cap)
-        p.unsafe_offset(TILE_SLOTS).unsafe_bitcast[UInt32]()[unsafe_offset=0] = UInt32(self.n_slots)
-        p.unsafe_offset(TILE_USED_OFF).unsafe_bitcast[UInt64]()[unsafe_offset=0] = UInt64(self.used_off)
-        p.unsafe_offset(TILE_SLOTS_OFF).unsafe_bitcast[UInt64]()[unsafe_offset=0] = UInt64(self.slots_off)
+        var p = untracked(h.unsafe_ptr())
+        p.unsafe_offset(TILE_REQ_CAP).unsafe_bitcast[UInt32]()[] = UInt32(self.req_cap)
+        p.unsafe_offset(TILE_SLOTS).unsafe_bitcast[UInt32]()[] = UInt32(self.n_slots)
+        p.unsafe_offset(TILE_USED_OFF).unsafe_bitcast[UInt64]()[] = UInt64(self.used_off)
+        p.unsafe_offset(TILE_SLOTS_OFF).unsafe_bitcast[UInt64]()[] = UInt64(self.slots_off)
         return h^
 
     def add_file(mut self, name: _Bytes, blob: _Bytes, n_faces: Int, n_bytes: Int = 0) -> Int:
         """A tiled file: `blob` is its packed form (face entries, tile entries, texels, page tables), n_bytes long."""
         var n = 0
         while name[unsafe_offset=n] != UInt8(0): n += 1
-        var nm = unsafe_alloc[UInt8](n + 1).unsafe_origin_cast[MutUntrackedOrigin]()
+        var nm = untracked(unsafe_alloc[UInt8](n + 1))
         unsafe_memcpy(dest=nm, src=name, count=n + 1)
-        var inf = unsafe_alloc[UInt8](n_faces * 8).unsafe_origin_cast[MutUntrackedOrigin]()
+        var inf = untracked(unsafe_alloc[UInt8](n_faces * 8))
         unsafe_memcpy(dest=inf, src=blob.unsafe_offset(n_faces * 8), count=n_faces * 8)
         self.names.append(nm); self.info.append(inf); self.n_faces.append(n_faces)
-        self.pages_lo.append(Int(inf.unsafe_bitcast[UInt32]()[unsafe_offset=0]) if n_faces > 0 else 0)
+        self.pages_lo.append(Int(inf.unsafe_bitcast[UInt32]()[]) if n_faces > 0 else 0)
         self.pages_hi.append(n_bytes if n_bytes > 0 else 1 << 62)
         return len(self.names) - 1
 
@@ -185,12 +186,12 @@ struct TileCache(Movable):
         var lo = 0; var hi = self.n_faces[file] - 1
         while lo < hi:   # the last face whose page table starts at or before `entry`
             var mid = (lo + hi + 1) // 2
-            if Int(inf.unsafe_offset(mid * 8).unsafe_bitcast[UInt32]()[unsafe_offset=0]) <= entry:
+            if Int(inf.unsafe_offset(mid * 8).unsafe_bitcast[UInt32]()[]) <= entry:
                 lo = mid
             else:
                 hi = mid - 1
         var e = inf.unsafe_offset(lo * 8)
-        var idx = (entry - Int(e.unsafe_bitcast[UInt32]()[unsafe_offset=0])) // 4
+        var idx = (entry - Int(e.unsafe_bitcast[UInt32]()[])) // 4
         var fu = Int(e[unsafe_offset=4]); var fv = Int(e[unsafe_offset=5])
         var l = 0
         while True:
@@ -203,7 +204,7 @@ struct TileCache(Movable):
         var ntx = 1 << max(ul - PTEX_TILE_LOG2, 0)
         return (lo, ul, vl, idx % ntx, idx // ntx)
 
-    def begin(mut self, reqs: Pointer[UInt32, MutUntrackedOrigin], n_req: Int) -> Int:
+    def begin(mut self, reqs: Ptr[UInt32], n_req: Int) -> Int:
         """Take the requests read back from the device, give each new page a slot and start loading.
         Pages that find no slot are marked no room. Returns the number of tiles being loaded."""
         # A page is asked for once while marked so (texturing._tile_ask), so the requests hold no duplicates.
@@ -252,7 +253,7 @@ struct TileCache(Movable):
             if self.staging_cap > 0:
                 self.staging.unsafe_free()
             self.staging_cap = n
-            self.staging = unsafe_alloc[UInt8](n * PTEX_SLOT_BYTES).unsafe_origin_cast[MutUntrackedOrigin]()
+            self.staging = untracked(unsafe_alloc[UInt8](n * PTEX_SLOT_BYTES))
         self.groups.clear(); self.tiles.clear(); self.loads.clear()
         for j in range(n):
             var i = order[j]
@@ -275,13 +276,13 @@ struct TileCache(Movable):
         self.loading = True
         if n == 0:
             return 0
-        self.job[unsafe_offset=0] = _TileJob(
-            self.groups.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), len(self.groups) // 6,
-            self.tiles.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
-            self.names.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), self.staging,
-            self.job[unsafe_offset=0].cursor, self.job[unsafe_offset=0].done)
-        self.job[unsafe_offset=0].cursor[unsafe_offset=0] = Int32(0)
-        self.job[unsafe_offset=0].done[unsafe_offset=0] = Int32(0)
+        self.job[] = _TileJob(
+            untracked(self.groups.unsafe_ptr()), len(self.groups) // 6,
+            untracked(self.tiles.unsafe_ptr()),
+            untracked(self.names.unsafe_ptr()), self.staging,
+            self.job[].cursor, self.job[].done)
+        self.job[].cursor[] = Int32(0)
+        self.job[].done[] = Int32(0)
         var n_threads = min(num_performance_cores(), len(self.groups) // 6)
         for t in range(n_threads):
             self.threads.append(OsThread())
@@ -289,7 +290,7 @@ struct TileCache(Movable):
         return n
 
     def ready(self) -> Bool:
-        return self.loading and Int(self.job[unsafe_offset=0].done[unsafe_offset=0]) >= len(self.threads)
+        return self.loading and Int(self.job[].done[]) >= len(self.threads)
 
     def finish(mut self) -> Int:
         """Wait for the load; its tiles are in `staging` in the order of `loads`. Returns how many."""

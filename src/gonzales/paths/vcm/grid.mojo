@@ -1,4 +1,5 @@
 """VCM's merge grid over the light vertex cache, and the pass radius."""
+from gonzales.core.ptr import Ptr
 from max.algorithm import parallelize
 from std.atomic import Atomic
 from std.math import floor, max, pow
@@ -51,8 +52,8 @@ def _vcm_grid_inv_cell(ref sd: SceneView, radius_i: Float32) -> Float32:
 @always_inline
 def _bdpt_merge_slot_bucket(
     k: Int,
-    lvc: Pointer[BDPTVertex, MutUntrackedOrigin],
-    lvc_path_len: Pointer[Int32, MutUntrackedOrigin],
+    lvc: Ptr[BDPTVertex],
+    lvc_path_len: Ptr[Int32],
     inv_cell: Float32,
 ) -> Int:
     """Hash bucket of LVC slot `k`, or -1 for an unused tail slot of its
@@ -78,9 +79,9 @@ def _bdpt_merge_slot_bucket(
 @always_inline
 def _bdpt_count_merge_vertex(
     k: Int,
-    lvc: Pointer[BDPTVertex, MutUntrackedOrigin],
-    lvc_path_len: Pointer[Int32, MutUntrackedOrigin],
-    heads: Pointer[Int32, MutUntrackedOrigin],
+    lvc: Ptr[BDPTVertex],
+    lvc_path_len: Ptr[Int32],
+    heads: Ptr[Int32],
     inv_cell: Float32,
 ):
     """First pass of the grid build: tally slot `k` into its bucket's count."""
@@ -92,10 +93,10 @@ def _bdpt_count_merge_vertex(
 
 def _bdpt_insert_merge_vertex[use_gpu: Bool](
     k: Int,
-    lvc: Pointer[BDPTVertex, MutUntrackedOrigin],
-    lvc_path_len: Pointer[Int32, MutUntrackedOrigin],
-    merge_next: Pointer[Int32, MutUntrackedOrigin],
-    heads: Pointer[Int32, MutUntrackedOrigin],
+    lvc: Ptr[BDPTVertex],
+    lvc_path_len: Ptr[Int32],
+    merge_next: Ptr[Int32],
+    heads: Ptr[Int32],
     inv_cell: Float32,
     ref sd: SceneView,
 ):
@@ -115,7 +116,7 @@ def _bdpt_insert_merge_vertex[use_gpu: Bool](
         return
     var rec = merge_next.unsafe_offset(k * _VCM_MN_STRIDE)
     var rp = rec.unsafe_bitcast[Float32]()
-    rp[unsafe_offset=0] = pos.x
+    rp[] = pos.x
     rp[unsafe_offset=1] = pos.y
     rp[unsafe_offset=2] = pos.z
     rec[unsafe_offset=_VCM_MN_LINK] = grid_push[use_gpu](heads, h, k)
@@ -126,7 +127,7 @@ def _bdpt_insert_merge_vertex[use_gpu: Bool](
 
 
 @always_inline
-def _vcm_reset_cell(heads: Pointer[Int32, MutUntrackedOrigin], h: Int):
+def _vcm_reset_cell(heads: Ptr[Int32], h: Int):
     """Reset bucket h of the coarse grid and of every fine level, and its sorted ranges."""
     grid_reset_cell(heads, h)
     comptime for l in range(1, _VCM_FINE_LEVELS + 1):
@@ -139,7 +140,7 @@ def _vcm_reset_cell(heads: Pointer[Int32, MutUntrackedOrigin], h: Int):
 
 
 @always_inline
-def _vcm_sort_bucket(t: Int, merge_next: Pointer[Int32, MutUntrackedOrigin], heads: Pointer[Int32, MutUntrackedOrigin],
+def _vcm_sort_bucket(t: Int, merge_next: Ptr[Int32], heads: Ptr[Int32],
                      cap: Int):
     """Bucket t % _HSIZE of level t // _HSIZE: its list copied, in list order, into one range of the level's records."""
     var l = t // _HSIZE
@@ -162,7 +163,7 @@ def _vcm_sort_bucket(t: Int, merge_next: Pointer[Int32, MutUntrackedOrigin], hea
     var i = 0
     while k != -1:
         var rec = merge_next.unsafe_offset(k * _VCM_MN_STRIDE)
-        out[unsafe_offset=i * _VCM_SORTED] = rec[unsafe_offset=0]
+        out[unsafe_offset=i * _VCM_SORTED] = rec[]
         out[unsafe_offset=i * _VCM_SORTED + 1] = rec[unsafe_offset=1]
         out[unsafe_offset=i * _VCM_SORTED + 2] = rec[unsafe_offset=2]
         out[unsafe_offset=i * _VCM_SORTED + 3] = Int32(k)
@@ -171,11 +172,11 @@ def _vcm_sort_bucket(t: Int, merge_next: Pointer[Int32, MutUntrackedOrigin], hea
 
 
 def _bdpt_build_merge_grid(
-    lvc: Pointer[BDPTVertex, MutUntrackedOrigin],
-    lvc_path_len: Pointer[Int32, MutUntrackedOrigin],
+    lvc: Ptr[BDPTVertex],
+    lvc_path_len: Ptr[Int32],
     n_light_paths: Int,
-    merge_next: Pointer[Int32, MutUntrackedOrigin],
-    heads: Pointer[Int32, MutUntrackedOrigin],
+    merge_next: Ptr[Int32],
+    heads: Ptr[Int32],
     inv_cell: Float32,
     ref sd: SceneView,
 ):
@@ -222,14 +223,14 @@ def _camera_typical_distance(
             var filmX = (Float32(gx) + Float32(0.5)) / Float32(GRID) * Float32(res.width)
             var filmY = (Float32(gy) + Float32(0.5)) / Float32(GRID) * Float32(res.height)
             var ray = camera.center_ray(Point2f(filmX, filmY))
-            isects[unsafe_offset=0] = Intersection(PrimId(-1, -1, 0, -1, 0, 0, 0, 0), Float32(1e38), 0.0, 0.0, Int8(0), 0, 0, 0)
+            isects[] = Intersection(PrimId(-1, -1, 0, -1, 0, 0, 0, 0), Float32(1e38), 0.0, 0.0, Int8(0), 0, 0, 0)
             if Int(sd.meshCount) > 0 or Int(sd.curveCount) > 0 or Int(sd.instanceCount) > 0:
                 traverse_dispatch(sd.bvh4, sd.bvh2Nodes, sd.primIds, sd.meshes, sd.curves, ray, Float32(1e38), isects.unsafe_offset(0),
                                    sd.blasNodesArr, sd.blasPrimIdsArr, sd.instances, motion=sd.motion.at(sd.lens.mid_time()))
             if Int(sd.sphereCount) > 0:
                 test_spheres(sd.spheres, Int(sd.sphereCount), ray, isects.unsafe_offset(0), motion=sd.motion.at(sd.lens.mid_time()))
-            if isects[unsafe_offset=0].hit != Int8(0):
-                hits.append(isects[unsafe_offset=0].tHit)
+            if isects[].hit != Int8(0):
+                hits.append(isects[].tHit)
     isects.unsafe_free()
     if len(hits) == 0:
         return Float32(0)

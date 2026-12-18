@@ -1,4 +1,5 @@
 """Which of VCM's strategies exist at a vertex and with what merge density."""
+from gonzales.core.ptr import Ptr
 from std.math import sqrt, floor, max, min
 from std.sys import get_defined_int
 from gonzales.core.geometry import Point3f, PI
@@ -25,12 +26,12 @@ struct VcmStrategies:
 
     @staticmethod
     @always_inline
-    def past_depth(ref sd: SceneView, lvc: Pointer[BDPTVertex, MutUntrackedOrigin], lp_idx: Int, local: Int, cam_count: Int) -> Bool:
+    def past_depth(ref sd: SceneView, lvc: Ptr[BDPTVertex], lp_idx: Int, local: Int, cam_count: Int) -> Bool:
         return _vcm_light_count(lvc, lp_idx, local) + cam_count > VcmStrategies.depth(sd)
 
     @staticmethod
     @always_inline
-    def past_cache(lvc: Pointer[BDPTVertex, MutUntrackedOrigin], lp_idx: Int, local: Int, cam_nd: Int) -> Bool:
+    def past_cache(lvc: Ptr[BDPTVertex], lp_idx: Int, local: Int, cam_nd: Int) -> Bool:
         """A path the light cache cannot hold whole: only the camera strategies (hit, NEE) exist for it, and only they share its weight.
         Both halves count non-delta vertices, so every split of a path classifies it alike."""
         return _vcm_light_count(lvc, lp_idx, local) - Int(lvc[unsafe_offset=lp_idx * _BDPT_MAX_VERTS + local].n_delta) + cam_nd > _VCM_MAX_STORED
@@ -54,7 +55,7 @@ struct VcmStrategies:
 
     @staticmethod
     @always_inline
-    def too_long(ref sd: SceneView, lvc: Pointer[BDPTVertex, MutUntrackedOrigin], lp_idx: Int, local: Int, cam_count: Int,
+    def too_long(ref sd: SceneView, lvc: Ptr[BDPTVertex], lp_idx: Int, local: Int, cam_count: Int,
                  cam_nd: Int) -> Bool:
         """Light slot `local` plus `cam_count` camera vertices (`cam_nd` of them non-delta) is no light strategy."""
         return VcmStrategies.past_depth(sd, lvc, lp_idx, local, cam_count) or VcmStrategies.past_cache(lvc, lp_idx, local, cam_nd)
@@ -117,7 +118,7 @@ struct VcmStrategies:
 
 
 @always_inline
-def _vcm_light_count(lvc: Pointer[BDPTVertex, MutUntrackedOrigin], lp_idx: Int, local: Int) -> Int:
+def _vcm_light_count(lvc: Ptr[BDPTVertex], lp_idx: Int, local: Int) -> Int:
     """Interior-vertex count of light-path slot `local`, delta bounces included:
     slot 0 is the light point itself for an area light (count 0), but already
     the first surface hit for a point / distant / environment light, which

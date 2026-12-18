@@ -1,6 +1,7 @@
 # SPPM GPU kernels.
 # Part of the BDPT/VCM machinery that used to be one file (bdpt_*.mojo).
 
+from gonzales.core.ptr import Ptr
 from max.gpu import MAX_THREADS_PER_BLOCK_METADATA
 from std.utils import StaticTuple
 from max.gpu import block_idx, thread_idx, block_dim
@@ -19,21 +20,21 @@ from gonzales.integrators.sppm.jensen_buhler import jb_point_radiance, jb_dipole
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
-def sppm_reset_i32_gpu(counter: Pointer[Int32, MutUntrackedOrigin]):
+def sppm_reset_i32_gpu(counter: Ptr[Int32]):
     if block_idx.x == 0 and thread_idx.x == 0:
-        counter[unsafe_offset=0] = Int32(0)
+        counter[] = Int32(0)
 
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def sppm_gen_vp_gpu(
-    vps: Pointer[SPPMPixel, MutUntrackedOrigin],
-    inter_scratch: Pointer[Intersection, MutUntrackedOrigin],
+    vps: Ptr[SPPMPixel],
+    inter_scratch: Ptr[Intersection],
     n_pix_dp: Int64,
     vp_samples_dp: Int64,
     fw: Int32,
-    r2c: Pointer[Float32, MutUntrackedOrigin],
-    c2w: Pointer[Float32, MutUntrackedOrigin],
+    r2c: Ptr[Float32],
+    c2w: Ptr[Float32],
     init_r2: Float32,
     seed: UInt64,
     max_depth_dp: Int64,
@@ -58,11 +59,11 @@ def sppm_gen_vp_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def sppm_emit_photons_gpu(
-    photons: Pointer[SPPMPhoton, MutUntrackedOrigin],
+    photons: Ptr[SPPMPhoton],
     n_emit_dp: Int64,
     max_photons_dp: Int64,
-    inter_scratch: Pointer[Intersection, MutUntrackedOrigin],
-    stored_counter: Pointer[Int32, MutUntrackedOrigin],
+    inter_scratch: Ptr[Intersection],
+    stored_counter: Ptr[Int32],
     default_emit_med: Int32,
     seed: UInt64,
     pass_idx_dp: Int64,
@@ -103,7 +104,7 @@ def sppm_emit_photons_gpu(
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
-def sppm_grid_reset_gpu(heads: Pointer[Int32, MutUntrackedOrigin], hsize_dp: Int64):
+def sppm_grid_reset_gpu(heads: Ptr[Int32], hsize_dp: Int64):
     var hsize = Int(hsize_dp)
     var tid = Int(block_idx.x * block_dim.x + thread_idx.x)
     if tid >= hsize:
@@ -114,9 +115,9 @@ def sppm_grid_reset_gpu(heads: Pointer[Int32, MutUntrackedOrigin], hsize_dp: Int
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def sppm_grid_count_gpu(
-    photons:  Pointer[SPPMPhoton, MutUntrackedOrigin],
+    photons:  Ptr[SPPMPhoton],
     n_stored_dp: Int64,
-    heads:    Pointer[Int32, MutUntrackedOrigin],
+    heads:    Ptr[Int32],
     inv_cell: Float32,
 ):
     var k = Int(block_idx.x * block_dim.x + thread_idx.x)
@@ -128,9 +129,9 @@ def sppm_grid_count_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def sppm_grid_insert_gpu(
-    photons:  Pointer[SPPMPhoton, MutUntrackedOrigin],
+    photons:  Ptr[SPPMPhoton],
     n_stored_dp: Int64,
-    heads:    Pointer[Int32, MutUntrackedOrigin],
+    heads:    Ptr[Int32],
     inv_cell: Float32,
     pass_idx_dp: Int64,
 ):
@@ -144,10 +145,10 @@ def sppm_grid_insert_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def sppm_gather_gpu(
-    vps:      Pointer[SPPMPixel, MutUntrackedOrigin],
+    vps:      Ptr[SPPMPixel],
     n_pix_dp:    Int64,
-    photons:  Pointer[SPPMPhoton, MutUntrackedOrigin],
-    heads:    Pointer[Int32, MutUntrackedOrigin],
+    photons:  Ptr[SPPMPhoton],
+    heads:    Ptr[Int32],
     inv_cell: Float32,
     sd: SceneView,
     pass_idx_dp: Int64 = Int64(0),
@@ -163,7 +164,7 @@ def sppm_gather_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def sppm_nee_gpu(
-    vps:    Pointer[SPPMPixel, MutUntrackedOrigin],
+    vps:    Ptr[SPPMPixel],
     n_vps_dp:  Int64,
     seed:   UInt64,
     pass_idx_dp: Int64,
@@ -183,14 +184,14 @@ def sppm_nee_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def sppm_flush_gpu(
-    vps:   Pointer[SPPMPixel, MutUntrackedOrigin],
+    vps:   Ptr[SPPMPixel],
     n_vps_dp: Int64,
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin],
+    spectral_coeffs: Ptr[Float32],
     spectral_res_dp: Int64,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
 ):
     """One thread per visible point: _sppm_flush_one, after each pass's NEE."""
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
@@ -203,12 +204,12 @@ def sppm_flush_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def sppm_retrace_vp_gpu(
-    vps: Pointer[SPPMPixel, MutUntrackedOrigin],
-    inter_scratch: Pointer[Intersection, MutUntrackedOrigin],
+    vps: Ptr[SPPMPixel],
+    inter_scratch: Ptr[Intersection],
     n_pix_dp: Int64,
     fw: Int32,
-    r2c: Pointer[Float32, MutUntrackedOrigin],
-    c2w: Pointer[Float32, MutUntrackedOrigin],
+    r2c: Ptr[Float32],
+    c2w: Ptr[Float32],
     init_r2: Float32,
     seed: UInt64,
     max_depth_dp: Int64,
@@ -243,20 +244,20 @@ def sppm_retrace_vp_gpu(
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
 def sppm_finalize_gpu(
-    vps:        Pointer[SPPMPixel, MutUntrackedOrigin],
+    vps:        Ptr[SPPMPixel],
     n_pix_dp:      Int64,
     vp_samples_dp: Int64,
     n_passes:   Int32,
     iso_scale:  Float32,
-    out_global: Pointer[Float32, MutUntrackedOrigin],
-    out_caustic: Pointer[Float32, MutUntrackedOrigin],
-    albedo_out: Pointer[Float32, MutUntrackedOrigin],
-    spectral_coeffs: Pointer[Float32, MutUntrackedOrigin],
+    out_global: Ptr[Float32],
+    out_caustic: Ptr[Float32],
+    albedo_out: Ptr[Float32],
+    spectral_coeffs: Ptr[Float32],
     spectral_res_dp: Int64,
-    spectral_cie_x: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_y: Pointer[Float32, MutUntrackedOrigin],
-    spectral_cie_z: Pointer[Float32, MutUntrackedOrigin],
-    spectral_d65: Pointer[Float32, MutUntrackedOrigin],
+    spectral_cie_x: Ptr[Float32],
+    spectral_cie_y: Ptr[Float32],
+    spectral_cie_z: Ptr[Float32],
+    spectral_d65: Ptr[Float32],
 ):
     """One thread per pixel. Calls the SAME _sppm_finalize_one_pixel the CPU
     driver (sppm_render's tail loop) calls, plus the matching albedo AOV"""
@@ -285,8 +286,8 @@ def sppm_finalize_gpu(
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
-def sppm_jb_points_gpu(cache: IrradianceCache, photons: Pointer[SPPMPhoton, MutUntrackedOrigin],
-                       heads: Pointer[Int32, MutUntrackedOrigin], inv_cell: Float32, r2: Float32, seed: UInt64,
+def sppm_jb_points_gpu(cache: IrradianceCache, photons: Ptr[SPPMPhoton],
+                       heads: Ptr[Int32], inv_cell: Float32, r2: Float32, seed: UInt64,
                        pass_idx_dp: Int64, sd: SceneView):
     """Jensen-Buhler: one thread per irradiance point, as the CPU driver's _jb_pass."""
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)
@@ -306,7 +307,7 @@ def sppm_jb_aggregate_gpu(cache: IrradianceCache, level: Int64):
 
 @__llvm_metadata(MAX_THREADS_PER_BLOCK_METADATA=StaticTuple[Int32, 1](Int32(256)))
 @__llvm_metadata(`nvvm.minctasm`=SIMDLength(1))    # NVIDIA keeps its old register budget; AMD ignores this
-def sppm_jb_vp_gpu(vps: Pointer[SPPMPixel, MutUntrackedOrigin], n_vps_dp: Int64, cache: IrradianceCache,
+def sppm_jb_vp_gpu(vps: Ptr[SPPMPixel], n_vps_dp: Int64, cache: IrradianceCache,
                    pass_idx_dp: Int64, sd: SceneView):
     """Jensen-Buhler: one thread per visible point; only dipole points add anything."""
     var i = Int(block_idx.x * block_dim.x + thread_idx.x)

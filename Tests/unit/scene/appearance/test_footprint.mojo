@@ -2,6 +2,7 @@
 # least squares, Camera::Approximate_dp_dxy, the specular-chain cone, the
 # minimum-differential search and the instance transform of the triangle.
 
+from gonzales.core.ptr import Ptr
 from std.math import abs, sqrt, cos, sin
 from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, TestSuite
@@ -101,12 +102,12 @@ def test_camera_footprint_finds_the_corner_differential() raises:
     var a = Float32(0.01)
     var r2c = unsafe_alloc[Float32](16)
     for i in range(16): r2c[unsafe_offset=i] = Float32(0)
-    r2c[unsafe_offset=0] = a; r2c[unsafe_offset=5] = a
+    r2c[] = a; r2c[unsafe_offset=5] = a
     r2c[unsafe_offset=12] = -a * Float32(w) * 0.5; r2c[unsafe_offset=13] = -a * Float32(h) * 0.5
     r2c[unsafe_offset=14] = Float32(1); r2c[unsafe_offset=15] = Float32(1)
     var c2w = unsafe_alloc[Float32](16)
     for i in range(16): c2w[unsafe_offset=i] = Float32(0)
-    c2w[unsafe_offset=0] = 1; c2w[unsafe_offset=5] = 1; c2w[unsafe_offset=10] = 1; c2w[unsafe_offset=15] = 1
+    c2w[] = 1; c2w[unsafe_offset=5] = 1; c2w[unsafe_offset=10] = 1; c2w[unsafe_offset=15] = 1
     var cf = camera_footprint(Camera(r2c, c2w), Resolution(w, h), 16)
     var xc = a * Float32(w) * 0.5; var yc = a * Float32(h) * 0.5
     var r2 = Float32(1) + xc * xc + yc * yc
@@ -125,10 +126,10 @@ def test_tri_world_applies_the_instance_transform() raises:
     for i in range(12): pts[unsafe_offset=i] = Float32(0)
     pts[unsafe_offset=4] = 1.0          # p1 = (1, 0, 0)
     pts[unsafe_offset=9] = 1.0          # p2 = (0, 1, 0)
-    var mesh = TriangleMesh(pts, Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling())
+    var mesh = TriangleMesh(pts, Ptr[Int32].unsafe_dangling(),
+        Ptr[Int32].unsafe_dangling(),
+        Ptr[Float32].unsafe_dangling(),
+        Ptr[Float32].unsafe_dangling())
     # objToWorld: rotate 90 degrees about z (x -> y), then translate (1, 2, 3); column-major.
     var o2w = SIMD[DType.float32, 16](0)
     o2w[1] = 1.0; o2w[4] = -1.0; o2w[10] = 1.0; o2w[15] = 1.0
@@ -138,7 +139,7 @@ def test_tri_world_applies_the_instance_transform() raises:
     var w2o = SIMD[DType.float32, 16](0)
     w2o[1] = -1.0; w2o[4] = 1.0; w2o[10] = 1.0; w2o[15] = 1.0
     w2o[12] = -2.0; w2o[13] = 1.0; w2o[14] = -3.0
-    inst[unsafe_offset=0] = Instance(w2o, Int32(0))
+    inst[] = Instance(w2o, Int32(0))
     var tw = tri_world(mesh, 0, 1, 2, Int32(0), inst, motion=MotionTable.none())
     assert_true(_close(tw.p0[0], 1.0) and _close(tw.p0[1], 2.0) and _close(tw.p0[2], 3.0))
     assert_true(_close(tw.p1[0], 1.0) and _close(tw.p1[1], 3.0))   # (1,0,0) -> (0,1,0) + t
@@ -155,11 +156,11 @@ def test_no_camera_means_no_footprint() raises:
 
 
 def _dummy_mesh() -> TriangleMesh:
-    return TriangleMesh(Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling())
+    return TriangleMesh(Ptr[Float32].unsafe_dangling(),
+        Ptr[Int32].unsafe_dangling(),
+        Ptr[Int32].unsafe_dangling(),
+        Ptr[Float32].unsafe_dangling(),
+        Ptr[Float32].unsafe_dangling())
 
 
 def _dummy_tri() -> TriWorld:

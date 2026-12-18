@@ -16,6 +16,7 @@
 # the headless `--interactive-frames` debug path that makes them
 # verifiable without a real window.
 
+from gonzales.core.ptr import Ptr
 from std.math import sqrt
 from gonzales.core.geometry import RGB, dot, INV_PI, Vec3f
 from gonzales.core.reservoir import ReservoirState, reservoir_state_init
@@ -102,28 +103,28 @@ struct ReservoirIO(TrivialRegisterPassable):
     di_temporal_step checks `_is_real_ptr`/`> 0` before ever touching them,
     so callers that don't pass a real ReservoirIO (the batch --restir path)
     get exactly the old "no temporal, no spatial reuse" behavior for free."""
-    var read:  Pointer[DIReservoir, MutUntrackedOrigin]
-    var write: Pointer[DIReservoir, MutUntrackedOrigin]
-    var gbuf_normal:      Pointer[Float32, MutUntrackedOrigin]
-    var gbuf_depth:       Pointer[Float32, MutUntrackedOrigin]
-    var gbuf_material_id: Pointer[Int32, MutUntrackedOrigin]
+    var read:  Ptr[DIReservoir]
+    var write: Ptr[DIReservoir]
+    var gbuf_normal:      Ptr[Float32]
+    var gbuf_depth:       Ptr[Float32]
+    var gbuf_material_id: Ptr[Int32]
     # World position per pixel (Phase 0.3's other G-buffer output). Needed
     # for spatial reuse's Z normalization: deciding whether a NEIGHBOUR's
     # integration domain could have produced the chosen sample means
     # re-evaluating the target function at THAT neighbour's shading point,
     # which needs its position, not just its normal.
-    var gbuf_world_pos:   Pointer[Float32, MutUntrackedOrigin]
+    var gbuf_world_pos:   Ptr[Float32]
     var frame_w: Int32
     var frame_h: Int32
 
 @always_inline
 def reservoir_io_null() -> ReservoirIO:
     return ReservoirIO(
-        read=Pointer[DIReservoir, MutUntrackedOrigin].unsafe_dangling(),
-        write=Pointer[DIReservoir, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_normal=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_depth=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_material_id=Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
-        gbuf_world_pos=Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+        read=Ptr[DIReservoir].unsafe_dangling(),
+        write=Ptr[DIReservoir].unsafe_dangling(),
+        gbuf_normal=Ptr[Float32].unsafe_dangling(),
+        gbuf_depth=Ptr[Float32].unsafe_dangling(),
+        gbuf_material_id=Ptr[Int32].unsafe_dangling(),
+        gbuf_world_pos=Ptr[Float32].unsafe_dangling(),
         frame_w=Int32(0), frame_h=Int32(0),
     )

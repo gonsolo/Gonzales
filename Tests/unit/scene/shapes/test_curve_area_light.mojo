@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.math import abs, sqrt
 from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, TestSuite
@@ -54,7 +55,7 @@ def _dummy_path(ray: Ray, throughput: SpectralSample) -> PathState:
 
 def test_emissive_curve_hit_adds_emission_and_retires_path() raises:
     var materials = unsafe_alloc[Material](1)
-    materials[unsafe_offset=0] = Material(
+    materials[] = Material(
         MatKind.area_light, Int8(0), Int8(0), Int8(0),
         RGB(Float32(0.0)),                                  # albedo
         RGB(Float32(200.0), Float32(80.0), Float32(20.0)),  # emission
@@ -74,33 +75,33 @@ def test_emissive_curve_hit_adds_emission_and_retires_path() raises:
 
     var paths = unsafe_alloc[PathState](1)
     var intersections = unsafe_alloc[Intersection](1)
-    paths[unsafe_offset=0] = _dummy_path(ray, SpectralSample(Float32(0.5)))
-    intersections[unsafe_offset=0] = inter
+    paths[] = _dummy_path(ray, SpectralSample(Float32(0.5)))
+    intersections[] = inter
 
     shade_core_cpu_nee(
         paths, intersections,
-        Pointer[BVH2Node, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[PrimId, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[TriangleMesh, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Curve, MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[BVH2Node].unsafe_dangling(),
+        Ptr[PrimId].unsafe_dangling(),
+        Ptr[TriangleMesh].unsafe_dangling(),
+        Ptr[Curve].unsafe_dangling(),
         materials,
-        Pointer[AreaLight, MutUntrackedOrigin].unsafe_dangling(), 0,
-        Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[AreaLight].unsafe_dangling(), 0,
+        Ptr[Ptr[UInt8]].unsafe_dangling(),
         0,
-        Pointer[DistantLight, MutUntrackedOrigin].unsafe_dangling(), 0,
-        Pointer[PointLight, MutUntrackedOrigin].unsafe_dangling(), 0,
-        Pointer[InfiniteLight, MutUntrackedOrigin].unsafe_dangling(), 0,
-        Pointer[Sphere, MutUntrackedOrigin].unsafe_dangling(), 0,
-        LightSampler(Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(), Int32(0), light_tree_empty()),
-        Pointer[UInt32, MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[DistantLight].unsafe_dangling(), 0,
+        Ptr[PointLight].unsafe_dangling(), 0,
+        Ptr[InfiniteLight].unsafe_dangling(), 0,
+        Ptr[Sphere].unsafe_dangling(), 0,
+        LightSampler(Ptr[Float32].unsafe_dangling(), Int32(0), light_tree_empty()),
+        Ptr[UInt32].unsafe_dangling(),
         null_guide(),
     )
 
     # estimate += throughput(0.5) * emission(200,80,20) = (100,40,10); path retires.
-    assert_true(_close(paths[unsafe_offset=0].estimate.v0, Float32(100.0)))
-    assert_true(_close(paths[unsafe_offset=0].estimate.v1, Float32(40.0)))
-    assert_true(_close(paths[unsafe_offset=0].estimate.v2, Float32(10.0)))
-    assert_true(Int(paths[unsafe_offset=0].active) == 0)
+    assert_true(_close(paths[].estimate.v0, Float32(100.0)))
+    assert_true(_close(paths[].estimate.v1, Float32(40.0)))
+    assert_true(_close(paths[].estimate.v2, Float32(10.0)))
+    assert_true(Int(paths[].active) == 0)
     paths.unsafe_free(); intersections.unsafe_free(); materials.unsafe_free()
 
 def test_nonemissive_curve_hit_does_not_self_terminate_via_the_arealight_path() raises:
@@ -109,7 +110,7 @@ def test_nonemissive_curve_hit_does_not_self_terminate_via_the_arealight_path() 
     through unchanged. This test only checks it doesn't take the emissive
     shortcut (estimate stays 0); it doesn't exercise shade_hair itself."""
     var materials = unsafe_alloc[Material](1)
-    materials[unsafe_offset=0] = Material(
+    materials[] = Material(
         MatKind.hair, Int8(0), Int8(0), Int8(0),
         RGB(Float32(0.3)), RGB(Float32(1.55), Float32(0.0), Float32(0.0)),
         Int32(-1), Float32(0.3), Float32(0.3), Int32(-1), Int32(-1), Float32(1.0), Int32(-1), Int32(-1),
@@ -119,7 +120,7 @@ def test_nonemissive_curve_hit_does_not_self_terminate_via_the_arealight_path() 
         Int32(-1),           # emit_tex_idx
         Float32(1.0), Float32(0.0),  # rough_scale, rough_bias
     )
-    assert_true(materials[unsafe_offset=0].type != MatKind.area_light)
+    assert_true(materials[].type != MatKind.area_light)
 
 # ── Curve lights are now explicitly NEE-sampled too (task #60-65) ───────────
 # Once an emissive curve has its own AreaLight entry (kind==1) in the
@@ -137,7 +138,7 @@ def test_emissive_curve_bounce_hit_mis_weights_against_its_own_light_pdf() raise
         Float32(0.2), Float32(0.2), Int32(0), Int32(1), Int32(0),
     )
     var curves = unsafe_alloc[Curve](1)
-    curves[unsafe_offset=0] = curve
+    curves[] = curve
 
     # Reconstruct the same geometric normal shade_nee_core's new branch
     # computes from (u=h, v) at h=0 -- geo_normal reduces to exactly b_perp0.
@@ -150,7 +151,7 @@ def test_emissive_curve_bounce_hit_mis_weights_against_its_own_light_pdf() raise
     var ray_dir = -b_perp0  # cos_l = -dot(geo_normal, ray_dir) = 1 (straight-on hit)
 
     var materials = unsafe_alloc[Material](1)
-    materials[unsafe_offset=0] = Material(
+    materials[] = Material(
         MatKind.area_light, Int8(0), Int8(0), Int8(0),
         RGB(Float32(0.0)), RGB(Float32(200.0), Float32(80.0), Float32(20.0)),
         Int32(-1), Float32(0.0), Float32(0.0), Int32(-1), Int32(-1), Float32(1.0), Int32(-1), Int32(-1),
@@ -163,10 +164,10 @@ def test_emissive_curve_bounce_hit_mis_weights_against_its_own_light_pdf() raise
 
     var total_area = curve_light_tube_area(curve)
     var area_lights = unsafe_alloc[AreaLight](1)
-    area_lights[unsafe_offset=0] = AreaLight(Int32(0), Int32(0), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), total_area, Int8(1), Int8(0), Int8(0), Int8(0))
+    area_lights[] = AreaLight(Int32(0), Int32(0), RGB(Float32(200.0), Float32(80.0), Float32(20.0)), total_area, Int8(1), Int8(0), Int8(0), Int8(0))
 
     var cdf = unsafe_alloc[Float32](2)
-    cdf[unsafe_offset=0] = Float32(0.0); cdf[unsafe_offset=1] = Float32(1.0)
+    cdf[] = Float32(0.0); cdf[unsafe_offset=1] = Float32(1.0)
     var light_sampler = LightSampler(cdf, Int32(1), light_tree_empty())
 
     var t_hit: Float32 = 5.0
@@ -179,7 +180,7 @@ def test_emissive_curve_bounce_hit_mis_weights_against_its_own_light_pdf() raise
 
     var paths = unsafe_alloc[PathState](1)
     var intersections = unsafe_alloc[Intersection](1)
-    paths[unsafe_offset=0] = PathState(
+    paths[] = PathState(
         ray, SpectralSample(Float32(0.5)), SpectralSample(Float32(0.0)), RGB(Float32(0.0)),
         Int32(1),  # bounce > 0: NOT the "camera sees light directly" shortcut
         UInt64(1), UInt64(1), Int8(1), Int8(0),  # specularBounce = 0
@@ -196,24 +197,24 @@ def test_emissive_curve_bounce_hit_mis_weights_against_its_own_light_pdf() raise
         Vec3f(Float32(0.0)), Float32(0.0),   # gl_dir, gl_pdf
         SssWalk.none(), Float32(0), Vec3f(Float32(0.0)), Vec3f(Float32(0.0)), Int8(0),
     )
-    intersections[unsafe_offset=0] = inter
+    intersections[] = inter
 
     shade_core_cpu_nee(
         paths, intersections,
-        Pointer[BVH2Node, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[PrimId, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[TriangleMesh, MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[BVH2Node].unsafe_dangling(),
+        Ptr[PrimId].unsafe_dangling(),
+        Ptr[TriangleMesh].unsafe_dangling(),
         curves,
         materials,
         area_lights, 1,
-        Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[Ptr[UInt8]].unsafe_dangling(),
         0,
-        Pointer[DistantLight, MutUntrackedOrigin].unsafe_dangling(), 0,
-        Pointer[PointLight, MutUntrackedOrigin].unsafe_dangling(), 0,
-        Pointer[InfiniteLight, MutUntrackedOrigin].unsafe_dangling(), 0,
-        Pointer[Sphere, MutUntrackedOrigin].unsafe_dangling(), 0,
+        Ptr[DistantLight].unsafe_dangling(), 0,
+        Ptr[PointLight].unsafe_dangling(), 0,
+        Ptr[InfiniteLight].unsafe_dangling(), 0,
+        Ptr[Sphere].unsafe_dangling(), 0,
         light_sampler,
-        Pointer[UInt32, MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[UInt32].unsafe_dangling(),
         null_guide(),
     )
 
@@ -224,7 +225,7 @@ def test_emissive_curve_bounce_hit_mis_weights_against_its_own_light_pdf() raise
     # pdf_light = 25 / 1.1327173 = 22.070820, w = pdf_bsdf^2/(pdf_bsdf^2+pdf_light^2)
     # = 0.4^2/(0.4^2+22.070820^2) = 0.00032835258, estimate.r = 0.5*200*w =
     # 0.0328353 -- strictly less than the full-credit 100.0 this replaced.
-    assert_true(_close(paths[unsafe_offset=0].estimate.v0, Float32(0.0328353)))
+    assert_true(_close(paths[].estimate.v0, Float32(0.0328353)))
     paths.unsafe_free(); intersections.unsafe_free(); materials.unsafe_free()
     curves.unsafe_free(); area_lights.unsafe_free(); cdf.unsafe_free()
 

@@ -1,4 +1,5 @@
 """pbrt's TextureMapping2D on an image lookup, then its V-flip t -> 1 - t."""
+from gonzales.core.ptr import Ptr
 from std.math import abs, pi
 from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, TestSuite
@@ -17,8 +18,8 @@ def _lookup(m: M, u: Float32, v: Float32, p: Vec3f = Vec3f(0, 0, 0)) raises -> S
             data[unsafe_offset=3 * (2 * y + x)] = Float32(x)
             data[unsafe_offset=3 * (2 * y + x) + 1] = Float32(y)
             data[unsafe_offset=3 * (2 * y + x) + 2] = Float32(0)
-    var tex = GpuTexture(data.unsafe_bitcast[UInt8](), Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-                         Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(), 2, 2, 1, 3, Int32(GpuTexture.FORMAT_F32), m)
+    var tex = GpuTexture(data.unsafe_bitcast[UInt8](), Ptr[Float32].unsafe_dangling(),
+                         Ptr[UInt8].unsafe_dangling(), 2, 2, 1, 3, Int32(GpuTexture.FORMAT_F32), m)
     var c = sample_image(tex, u, v, Float32(0), p)
     data.unsafe_free()
     return SIMD[DType.float32, 2](c.r, c.g)

@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr, untracked
 from std.collections import Array
 from std.memory import MutOpaquePointer, bitcast
 from std.sys import is_gpu
@@ -92,11 +93,11 @@ def intersect_aabb(
 comptime _VEC_ALIGN = 16 if is_gpu() else 4
 
 @always_inline
-def _node_lo(nf: Pointer[Float32, MutUntrackedOrigin], idx: Int) -> SIMD[DType.float32, 4]:
+def _node_lo(nf: Ptr[Float32], idx: Int) -> SIMD[DType.float32, 4]:
     return nf.unsafe_load[width=4, alignment=_VEC_ALIGN, invariant=True](idx * 8)
 
 @always_inline
-def _node_hi(nf: Pointer[Float32, MutUntrackedOrigin], idx: Int) -> SIMD[DType.float32, 4]:
+def _node_hi(nf: Ptr[Float32], idx: Int) -> SIMD[DType.float32, 4]:
     return nf.unsafe_load[width=4, alignment=_VEC_ALIGN, invariant=True](idx * 8 + 4)
 
 @always_inline
@@ -136,8 +137,8 @@ struct SceneView(TrivialRegisterPassable, DevicePassable):
 
     def with_vcm_budget(
         self,
-        stat_in: Pointer[Float32, MutUntrackedOrigin],
-        stat_out: Pointer[Float32, MutUntrackedOrigin],
+        stat_in: Ptr[Float32],
+        stat_out: Ptr[Float32],
         lam: Float32,
     ) -> Self:
         """This scene plus one VCM pass's per-cell budget state."""
@@ -162,7 +163,7 @@ struct SceneView(TrivialRegisterPassable, DevicePassable):
 
     def with_vcm(
         self,
-        keep_counts: Pointer[Int32, MutUntrackedOrigin],
+        keep_counts: Ptr[Int32],
         keep_inv_cell: Float32,
         keep_scale: Float32,
         max_depth: Int32,
@@ -190,33 +191,33 @@ struct SceneView(TrivialRegisterPassable, DevicePassable):
         s.vcmShrink = shrink
         return s
 
-    var bvh2Nodes: Pointer[BVH2Node, MutUntrackedOrigin]
-    var primIds: Pointer[PrimId, MutUntrackedOrigin]
-    var meshes: Pointer[TriangleMesh, MutUntrackedOrigin]
+    var bvh2Nodes: Ptr[BVH2Node]
+    var primIds: Ptr[PrimId]
+    var meshes: Ptr[TriangleMesh]
     var meshCount: Int64
-    var materials: Pointer[Material, MutUntrackedOrigin]
+    var materials: Ptr[Material]
     var materialCount: Int64
-    var areaLights: Pointer[AreaLight, MutUntrackedOrigin]
+    var areaLights: Ptr[AreaLight]
     var areaLightCount: Int64
-    var textures: Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin]
+    var textures: Ptr[Ptr[UInt8]]
     var textureCount: Int64
-    var distantLights: Pointer[DistantLight, MutUntrackedOrigin]
+    var distantLights: Ptr[DistantLight]
     var distantLightCount: Int64
-    var pointLights: Pointer[PointLight, MutUntrackedOrigin]
+    var pointLights: Ptr[PointLight]
     var pointLightCount: Int64
-    var infiniteLights: Pointer[InfiniteLight, MutUntrackedOrigin]
+    var infiniteLights: Ptr[InfiniteLight]
     var infiniteLightCount: Int64
-    var spheres: Pointer[Sphere, MutUntrackedOrigin]
+    var spheres: Ptr[Sphere]
     var sphereCount: Int64
-    var curves: Pointer[Curve, MutUntrackedOrigin]
+    var curves: Ptr[Curve]
     var curveCount: Int64
-    var mediums: Pointer[Medium, MutUntrackedOrigin]
+    var mediums: Ptr[Medium]
     var mediumCount: Int64
-    var mediumInterfaces: Pointer[MediumInterface, MutUntrackedOrigin]
+    var mediumInterfaces: Ptr[MediumInterface]
     var mediumIfaceCount: Int64
-    var grids: Pointer[Grid, MutUntrackedOrigin]
+    var grids: Ptr[Grid]
     var gridCount: Int64
-    var nvdbGrids: Pointer[NvdbGrid, MutUntrackedOrigin]
+    var nvdbGrids: Ptr[NvdbGrid]
     var nvdbGridCount: Int64
     var lightSampler: LightSampler
 
@@ -226,16 +227,16 @@ struct SceneView(TrivialRegisterPassable, DevicePassable):
     # scenes with no ObjectInstance usage (the blas*/instances pointers may
     # then be dangling — never dereferenced since no PrimId.type==6 leaf
     # exists in that case).
-    var blasNodesArr:   Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin]
-    var blasPrimIdsArr: Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin]
+    var blasNodesArr:   Ptr[Ptr[BVH2Node]]
+    var blasPrimIdsArr: Ptr[Ptr[PrimId]]
     var blasCount:      Int64
-    var instances:      Pointer[Instance, MutUntrackedOrigin]
+    var instances:      Ptr[Instance]
     var instanceCount:  Int64
 
     # "measured" materials: one MeasuredBRDF per distinct .bsdf file
     # (deduped at scene-build time), referenced by Material.measured_idx.
     # See measured_bsdf.mojo's loader / pbrt_parser.mojo's finalize_scene.
-    var measuredBrdfs:      Pointer[MeasuredBRDF, MutUntrackedOrigin]
+    var measuredBrdfs:      Ptr[MeasuredBRDF]
     var measuredBrdfCount:  Int64
 
     # Staged spectral rendering rollout (see project_spectral_rendering memory
@@ -254,7 +255,7 @@ struct SceneView(TrivialRegisterPassable, DevicePassable):
     # Dangling/0 for BDPT/SPPM CPU callers (scene.mojo's scene_descriptor(),
     # which has no GPU buffers to offer) and any caller that never reaches a
     # material with an image-texture reflectance.
-    var gpuTextures: Pointer[GpuTexture, MutUntrackedOrigin]
+    var gpuTextures: Ptr[GpuTexture]
     var gpuTextureCount: Int64
 
     # One NormalSlopeMap per entry of `textures` (same indices, so a
@@ -267,14 +268,14 @@ struct SceneView(TrivialRegisterPassable, DevicePassable):
     # that are not normal maps have `res == 0`; the whole array is dangling
     # for callers that never built one, which every reader tolerates by
     # checking `res` first.
-    var normalSlopeMaps: Pointer[NormalSlopeMap, MutUntrackedOrigin]
+    var normalSlopeMaps: Ptr[NormalSlopeMap]
 
     # VCM's variance-aware merge MIS (vcm_grid.mojo's _vcm_keep): the PREVIOUS
     # pass's per-bucket light-vertex counts, the cell size they were hashed
     # with, and the factor that rescales a count to this pass's radius.
     # Dangling for every non-VCM caller and for a VCM pass with no previous
     # pass yet, in which case every keep-probability reads as 1.
-    var vcmKeepCounts:  Pointer[Int32, MutUntrackedOrigin]
+    var vcmKeepCounts:  Ptr[Int32]
     var vcmKeepInvCell: Float32
     var vcmKeepScale:   Float32
     # VCM's full-path length limit: every strategy produces only paths with at
@@ -300,14 +301,14 @@ struct SceneView(TrivialRegisterPassable, DevicePassable):
     # VCM's power-proportional light pick over every light (gpu_scene's
     # _light_pick_cdf, n+1 entries in the order area, sphere, distant,
     # infinite, point); dangling = the uniform pick.
-    var lightPickCdf: Pointer[Float32, MutUntrackedOrigin]
+    var lightPickCdf: Ptr[Float32]
     # VCM's per-cell photon budget (--vcm-budget, bdpt_*.mojo _vcm_keep): the
     # previous pass's per-bucket statistics [Q, V] (merge queries, second
     # moment of their contribution at full keep), this pass's accumulator,
     # and the Lagrange multiplier that meets the work budget. Dangling / 0 =
     # the fixed-cap thinning.
-    var vcmStatIn:    Pointer[Float32, MutUntrackedOrigin]
-    var vcmStatOut:   Pointer[Float32, MutUntrackedOrigin]
+    var vcmStatIn:    Ptr[Float32]
+    var vcmStatOut:   Ptr[Float32]
     var vcmLambda:    Float32
     var vcmShrink:    Float32   # this VCM pass's merge radius over the first pass's: the progressive schedule
     # VCM's merge-bucket cap (--vcm-cap); 0 = _PHOTON_BUCKET_CAP.
@@ -321,13 +322,13 @@ struct SceneView(TrivialRegisterPassable, DevicePassable):
     var curveRoot: Int32        # bvh2Nodes' curve-only subtree (ParsedScene_Mojo.curve_root); -1: none
     var curveBvh: CurveBvh      # the curve leaves in fiber-aligned clusters (curve_bvh.mojo); n_clusters 0: none
     # Per-mesh BVHs for subsurface walks (gpu_scene.WalkBvhBuffers); walkBvhOfMesh dangling = walk the scene BVH.
-    var walkNodesArr: Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin]
-    var walkPrimsArr: Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin]
-    var walkBvhOfMesh: Pointer[Int32, MutUntrackedOrigin]
+    var walkNodesArr: Ptr[Ptr[BVH2Node]]
+    var walkPrimsArr: Ptr[Ptr[PrimId]]
+    var walkBvhOfMesh: Ptr[Int32]
     # [MNEE probes, probes that found glass, switched-off flag]; dangling = MNEE always on
     # CPU-only 4-wide collapse of bvh2Nodes (build_bvh4); BVH4.none() = use the BVH2.
     var bvh4: BVH4
-    var sharedCtx: Pointer[UInt8, MutUntrackedOrigin]   # the driver's ShadeContext, for its Intel scene; dangling on the CPU
+    var sharedCtx: Ptr[UInt8]   # the driver's ShadeContext, for its Intel scene; dangling on the CPU
     var motion: MotionTable   # the moving instances; none() = nothing moves
     var dbg: DebugSwitches
 
@@ -348,7 +349,7 @@ def _scene_bounding_sphere(ref sd: SceneView) -> Tuple[Point3f, Float32]:
     _sample_disk_perpendicular) centered on the scene gives every emitted
     ray a chance to actually enter the scene, same technique pbrt uses
     (DistantLight::SampleLe / ImageInfiniteLight::SampleLe)."""
-    var root = sd.bvh2Nodes[unsafe_offset=0]
+    var root = sd.bvh2Nodes[]
     var lo = root.min
     var hi = root.max
     # Analytic spheres are not BVH prims; a zero-extent root means an empty BVH.
@@ -427,7 +428,7 @@ def _equal_area_square_to_sphere(u: Float32, v: Float32) -> Vec3f:
     return Vec3f(cp * xy_scale, sp * xy_scale, z)
 
 @always_inline
-def _lower_bound_bvh(arr: Pointer[Float32, MutUntrackedOrigin], lo: Int, hi: Int, val: Float32) -> Int:
+def _lower_bound_bvh(arr: Ptr[Float32], lo: Int, hi: Int, val: Float32) -> Int:
     """Binary search: first index i in [lo, hi) s.t. arr[i] >= val; returns
     hi if all < val. Used only by _sample_infinite_light_textured below —
     the sole remaining copy after unifying the 3 duplicate CDF-walk sites
@@ -940,7 +941,7 @@ struct HairLobeConstants(TrivialRegisterPassable):
     var radius: Float32   # local curve radius at the hit piece; scales self-intersection offset epsilon
 
 @always_inline
-def curve_tangent(curves: Pointer[Curve, MutUntrackedOrigin], curve_idx: Int, v_global: Float32) -> Vec3f:
+def curve_tangent(curves: Ptr[Curve], curve_idx: Int, v_global: Float32) -> Vec3f:
     """The unit tangent of the curve piece at parameter v_global."""
     var curve = curve_at(curves, curve_idx)
     var piece = min(Int(curve.n_pieces) - 1, max(0, Int(v_global * Float32(curve.n_pieces))))
@@ -951,7 +952,7 @@ def curve_tangent(curves: Pointer[Curve, MutUntrackedOrigin], curve_idx: Int, v_
 
 
 @always_inline
-def curve_radius(curves: Pointer[Curve, MutUntrackedOrigin], curve_idx: Int, v_global: Float32) -> Float32:
+def curve_radius(curves: Ptr[Curve], curve_idx: Int, v_global: Float32) -> Float32:
     """The curve piece's mean radius at parameter v_global."""
     var curve = curve_at(curves, curve_idx)
     var piece = min(Int(curve.n_pieces) - 1, max(0, Int(v_global * Float32(curve.n_pieces))))
@@ -967,7 +968,7 @@ def fibre_cos(tangent: Vec3f, w: Vec3f) -> Float32:
 
 
 @always_inline
-def curve_hit_frame(curves: Pointer[Curve, MutUntrackedOrigin], curve_idx: Int, v_global: Float32, h_raw: Float32,
+def curve_hit_frame(curves: Ptr[Curve], curve_idx: Int, v_global: Float32, h_raw: Float32,
                     wo: Vec3f) -> Tuple[Vec3f, Vec3f, Vec3f, Vec3f, Float32]:
     """A curve hit's tangent, view frame (n_perp, b_perp), outward normal and local radius."""
     var h = max(Float32(-0.99), min(Float32(0.99), h_raw))
@@ -987,7 +988,7 @@ def curve_hit_frame(curves: Pointer[Curve, MutUntrackedOrigin], curve_idx: Int, 
 @always_inline
 def _hair_precompute(
     mat: Material,
-    curves: Pointer[Curve, MutUntrackedOrigin],
+    curves: Ptr[Curve],
     curve_idx: Int,
     v_global: Float32,
     h_raw: Float32,
@@ -1240,7 +1241,7 @@ def ray_sphere_hit(center: Point3f, radius: Float32,
 
 @always_inline
 def test_spheres[O: Origin[mut=True]](
-    spheres: Pointer[Sphere, MutUntrackedOrigin],
+    spheres: Ptr[Sphere],
     n_spheres: Int,
     ray: Ray,
     result: Pointer[Intersection, O],
@@ -1250,19 +1251,19 @@ def test_spheres[O: Origin[mut=True]](
     Sets primId.type = 4 and primId.id1 = sphere_index on a sphere hit.
     """
     var t_max = Float32(1.0e38)
-    if result[unsafe_offset=0].hit != Int8(0):
-        t_max = result[unsafe_offset=0].tHit
+    if result[].hit != Int8(0):
+        t_max = result[].tHit
     for i in range(n_spheres):
         var sph = motion.sphere(spheres, i)
         var t = ray_sphere_hit(sph.center, sph.radius, ray, Float32(1e-4), t_max)
         if t > Float32(0.0):
             t_max = t
-            result[unsafe_offset=0].hit = Int8(1)
-            result[unsafe_offset=0].tHit = t
-            result[unsafe_offset=0].primId.type = PrimKind.sphere
-            result[unsafe_offset=0].primId.id1 = Int64(i)
-            result[unsafe_offset=0].primId.materialIndex = Int64(spheres[unsafe_offset=i].materialIndex)
-            result[unsafe_offset=0].primId.instanceIdx = Int32(-1)  # spheres are never instanced; clear any stale value
+            result[].hit = Int8(1)
+            result[].tHit = t
+            result[].primId.type = PrimKind.sphere
+            result[].primId.id1 = Int64(i)
+            result[].primId.materialIndex = Int64(spheres[unsafe_offset=i].materialIndex)
+            result[].primId.instanceIdx = Int32(-1)  # spheres are never instanced; clear any stale value
 
 # ── Object-instance BLAS walk ──────────────────────────────────────────────
 # A BLAS only ever contains ordinary type==0 triangles (built by finalize_scene
@@ -1320,7 +1321,7 @@ def _wide_child[O: Origin[mut=True]](
 # Pushes the children of `node` the ray enters, the nearest on top. Returns the new stack height.
 @always_inline
 def _wide_push_hits[O: Origin[mut=True]](
-    nw: Pointer[Int32, MutUntrackedOrigin], node: Int,
+    nw: Ptr[Int32], node: Int,
     rdir: Vec3f, org: Vec3f, nearXIsMin: Bool, nearYIsMin: Bool, nearZIsMin: Bool, tMax: Float32,
     stk: Pointer[Int64, O], sp0: Int,
 ) -> Int:
@@ -1373,8 +1374,8 @@ def _displaced_tri_hit(mesh: TriangleMesh, base_vidx: Int, ray_org: Vec3f, ray_d
 # A merged template's triangles through wide nodes. Returns (hit, tHit, u, v, triangle).
 @always_inline
 def _traverse_blas_wide(
-    blasNodes: Pointer[BVH2Node, MutUntrackedOrigin], meshes: Pointer[TriangleMesh, MutUntrackedOrigin], mesh_idx: Int, per_leaf: Int,
-    ray_org: Vec3f, ray_dir: Vec3f, tMax: Float32, cnt: Pointer[Int32, MutUntrackedOrigin], first_hit: Bool = False,
+    blasNodes: Ptr[BVH2Node], meshes: Ptr[TriangleMesh], mesh_idx: Int, per_leaf: Int,
+    ray_org: Vec3f, ray_dir: Vec3f, tMax: Float32, cnt: Ptr[Int32], first_hit: Bool = False,
 ) -> Tuple[Bool, Float32, Float32, Float32, Int]:
     var rdir = Vec3f(Float32(1.0) / ray_dir[0], Float32(1.0) / ray_dir[1], Float32(1.0) / ray_dir[2])
     var nx = rdir.x >= Float32(0.0); var ny = rdir.y >= Float32(0.0); var nz = rdir.z >= Float32(0.0)
@@ -1411,13 +1412,13 @@ def _traverse_blas_wide(
 
 @always_inline
 def _traverse_blas_triangles[wide_on: Bool = True](
-    blasNodes: Pointer[BVH2Node, MutUntrackedOrigin],
-    blasPrimIds: Pointer[PrimId, MutUntrackedOrigin],
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
+    blasNodes: Ptr[BVH2Node],
+    blasPrimIds: Ptr[PrimId],
+    meshes: Ptr[TriangleMesh],
     ray_org: Vec3f,
     ray_dir: Vec3f,
     tMax: Float32,
-    cnt: Pointer[Int32, MutUntrackedOrigin] = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+    cnt: Ptr[Int32] = Ptr[Int32].unsafe_dangling(),
     first_hit: Bool = False,
 ) -> Tuple[Bool, Float32, Float32, Float32, PrimId]:
     """Returns (hit, tHit, u, v, primId) — primId is the winning BLAS-local
@@ -1443,7 +1444,7 @@ def _traverse_blas_triangles[wide_on: Bool = True](
     var current = 0
     # A merged template (type 7) has one record naming its single mesh, whose triangles are stored in
     # leaf order: a leaf's (offset, count) is a triangle range and no per-triangle record exists.
-    var first = blasPrimIds[unsafe_offset=0]
+    var first = blasPrimIds[]
     var merged = first.type == PrimKind.merged_blas
     var hitTri = 0
     if merged and first.id1 < Int64(0):
@@ -1535,15 +1536,15 @@ def _traverse_blas_triangles[wide_on: Bool = True](
 @always_inline
 def _traverse_instance[wide_on: Bool = True](
     inst_idx: Int,
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    blasNodesArr: Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin],
-    blasPrimIdsArr: Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin],
-    instances: Pointer[Instance, MutUntrackedOrigin],
+    meshes: Ptr[TriangleMesh],
+    blasNodesArr: Ptr[Ptr[BVH2Node]],
+    blasPrimIdsArr: Ptr[Ptr[PrimId]],
+    instances: Ptr[Instance],
     ray_org: Vec3f,
     ray_dir: Vec3f,
     tMax: Float32,
-    curves: Pointer[Curve, MutUntrackedOrigin],
-    cnt: Pointer[Int32, MutUntrackedOrigin] = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+    curves: Ptr[Curve],
+    cnt: Ptr[Int32] = Ptr[Int32].unsafe_dangling(),
     first_hit: Bool = False,
     *, motion: MotionTable,
 ) -> Tuple[Bool, Float32, Float32, Float32, PrimId]:
@@ -1559,7 +1560,7 @@ def _traverse_instance[wide_on: Bool = True](
     var hit = sub[0]
     var t = sub[1]; var u = sub[2]; var v = sub[3]
     var hit_prim = sub[4]
-    var rec = blas_prim_ids[unsafe_offset=0]
+    var rec = blas_prim_ids[]
     if rec.type == PrimKind.merged_blas and rec.id2 > Int64(0) and _is_real_ptr(curves) and not (first_hit and hit):
         var cs = _traverse_blas_curves(blasNodesArr[unsafe_offset=Int(rec.id2)], blasPrimIdsArr[unsafe_offset=Int(rec.id2)],
                                        curves, o_org, o_dir, t)
@@ -1572,10 +1573,10 @@ def _traverse_instance[wide_on: Bool = True](
     return (False, tMax, Float32(0), Float32(0), hit_prim)
 
 
-def trace_moving(meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-                 blasNodesArr: Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin],
-                 blasPrimIdsArr: Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin],
-                 instances: Pointer[Instance, MutUntrackedOrigin], curves: Pointer[Curve, MutUntrackedOrigin],
+def trace_moving(meshes: Ptr[TriangleMesh],
+                 blasNodesArr: Ptr[Ptr[BVH2Node]],
+                 blasPrimIdsArr: Ptr[Ptr[PrimId]],
+                 instances: Ptr[Instance], curves: Ptr[Curve],
                  org: Vec3f, dir: Vec3f, t_max: Float32, first_hit: Bool, *, motion: MotionTable
                  ) -> Tuple[Bool, Float32, Float32, Float32, PrimId]:
     """The moving instances, which the RT hardware structures leave out: the nearest hit before t_max."""
@@ -1593,9 +1594,9 @@ def trace_moving(meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
 
 @always_inline
 def _traverse_blas_curves(
-    nodes: Pointer[BVH2Node, MutUntrackedOrigin],
-    prims: Pointer[PrimId, MutUntrackedOrigin],
-    curves: Pointer[Curve, MutUntrackedOrigin],
+    nodes: Ptr[BVH2Node],
+    prims: Ptr[PrimId],
+    curves: Ptr[Curve],
     ray_org: Vec3f,
     ray_dir: Vec3f,
     tMax: Float32,
@@ -1664,16 +1665,16 @@ def _traverse_blas_curves(
 @always_inline
 def _traverse_instances[wide_on: Bool = True](
     prim: PrimId,
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    blasNodesArr: Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin],
-    blasPrimIdsArr: Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin],
-    instances: Pointer[Instance, MutUntrackedOrigin],
+    meshes: Ptr[TriangleMesh],
+    blasNodesArr: Ptr[Ptr[BVH2Node]],
+    blasPrimIdsArr: Ptr[Ptr[PrimId]],
+    instances: Ptr[Instance],
     ray_org: Vec3f,
     ray_dir: Vec3f,
     tMax: Float32,
     first_hit: Bool = False,   # a shadow ray: any hit will do
-    curves: Pointer[Curve, MutUntrackedOrigin] = Pointer[Curve, MutUntrackedOrigin].unsafe_dangling(),
-    cnt: Pointer[Int32, MutUntrackedOrigin] = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+    curves: Ptr[Curve] = Ptr[Curve].unsafe_dangling(),
+    cnt: Ptr[Int32] = Ptr[Int32].unsafe_dangling(),
     *, motion: MotionTable,
 ) -> Tuple[Bool, Float32, Float32, Float32, PrimId]:
     """Handle the PrimId.type==8 leaf that stands for the scene's instances: walk the BVH over them
@@ -1796,16 +1797,16 @@ def _transform_ray_to_instance_space(
 
 @no_inline   # one copy per kernel: VCM's camera bounce inlined ~73 traversals
 def _traverse_bvh2_hit(
-    bvh2Nodes: Pointer[BVH2Node, MutUntrackedOrigin],
-    primIds: Pointer[PrimId, MutUntrackedOrigin],
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    curves: Pointer[Curve, MutUntrackedOrigin],
+    bvh2Nodes: Ptr[BVH2Node],
+    primIds: Ptr[PrimId],
+    meshes: Ptr[TriangleMesh],
+    curves: Ptr[Curve],
     ray: Ray,
     tMax: Float32,
-    blasNodesArr: Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    blasPrimIdsArr: Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    instances: Pointer[Instance, MutUntrackedOrigin] = Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(),
-    spheres: Pointer[Sphere, MutUntrackedOrigin] = Pointer[Sphere, MutUntrackedOrigin].unsafe_dangling(),
+    blasNodesArr: Ptr[Ptr[BVH2Node]] = Ptr[Ptr[BVH2Node]].unsafe_dangling(),
+    blasPrimIdsArr: Ptr[Ptr[PrimId]] = Ptr[Ptr[PrimId]].unsafe_dangling(),
+    instances: Ptr[Instance] = Ptr[Instance].unsafe_dangling(),
+    spheres: Ptr[Sphere] = Ptr[Sphere].unsafe_dangling(),
     n_spheres: Int = 0,
     root: Int = 0,
     *, motion: MotionTable,
@@ -2002,37 +2003,37 @@ def _traverse_bvh2_hit(
 
 @always_inline
 def traverse_bvh2_core[Or: Origin[mut=True]](
-    bvh2Nodes: Pointer[BVH2Node, MutUntrackedOrigin],
-    primIds: Pointer[PrimId, MutUntrackedOrigin],
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    curves: Pointer[Curve, MutUntrackedOrigin],
+    bvh2Nodes: Ptr[BVH2Node],
+    primIds: Ptr[PrimId],
+    meshes: Ptr[TriangleMesh],
+    curves: Ptr[Curve],
     ray: Ray,
     tMax: Float32,
     resultPtr: Pointer[Intersection, Or],
-    blasNodesArr: Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    blasPrimIdsArr: Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    instances: Pointer[Instance, MutUntrackedOrigin] = Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(),
-    spheres: Pointer[Sphere, MutUntrackedOrigin] = Pointer[Sphere, MutUntrackedOrigin].unsafe_dangling(),
+    blasNodesArr: Ptr[Ptr[BVH2Node]] = Ptr[Ptr[BVH2Node]].unsafe_dangling(),
+    blasPrimIdsArr: Ptr[Ptr[PrimId]] = Ptr[Ptr[PrimId]].unsafe_dangling(),
+    instances: Ptr[Instance] = Ptr[Instance].unsafe_dangling(),
+    spheres: Ptr[Sphere] = Ptr[Sphere].unsafe_dangling(),
     n_spheres: Int = 0,
     root: Int = 0,
     *, motion: MotionTable,
 ):
-    resultPtr[unsafe_offset=0] = _traverse_bvh2_hit(bvh2Nodes, primIds, meshes, curves, ray, tMax, blasNodesArr, blasPrimIdsArr,
+    resultPtr[] = _traverse_bvh2_hit(bvh2Nodes, primIds, meshes, curves, ray, tMax, blasNodesArr, blasPrimIdsArr,
                                                     instances, spheres, n_spheres, root, motion=motion)
 @always_inline
 def traverse_bvh2_core_defer_curves[curves_on: Bool = True, inst_on: Bool = True, alpha_on: Bool = True, count_on: Bool = False](
-    bvh2Nodes: Pointer[BVH2Node, MutUntrackedOrigin],
-    primIds: Pointer[PrimId, MutUntrackedOrigin],
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    curves: Pointer[Curve, MutUntrackedOrigin],
+    bvh2Nodes: Ptr[BVH2Node],
+    primIds: Ptr[PrimId],
+    meshes: Ptr[TriangleMesh],
+    curves: Ptr[Curve],
     ray: Ray,
     tMax: Float32,
-    resultPtr: Pointer[Intersection, MutUntrackedOrigin],
-    curve_cand_prim: Pointer[Int32, MutUntrackedOrigin],
-    curve_cand_count: Pointer[Int32, MutUntrackedOrigin],
-    blasNodesArr: Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    blasPrimIdsArr: Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    instances: Pointer[Instance, MutUntrackedOrigin] = Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(),
+    resultPtr: Ptr[Intersection],
+    curve_cand_prim: Ptr[Int32],
+    curve_cand_count: Ptr[Int32],
+    blasNodesArr: Ptr[Ptr[BVH2Node]] = Ptr[Ptr[BVH2Node]].unsafe_dangling(),
+    blasPrimIdsArr: Ptr[Ptr[PrimId]] = Ptr[Ptr[PrimId]].unsafe_dangling(),
+    instances: Ptr[Instance] = Ptr[Instance].unsafe_dangling(),
     *, motion: MotionTable,
 ):
 
@@ -2063,7 +2064,7 @@ def traverse_bvh2_core_defer_curves[curves_on: Bool = True, inst_on: Bool = True
     var has_nodes = _bvh_has_nodes(cur_oc)
     var inst_leaf = PrimId(Int64(0), Int64(0), Int64(0), Int32(-1), PrimKind.triangle, Int8(0), Int8(0), Int8(0))
     # Counting: the result slot itself holds the counters (twelve Int32), so nothing lives on the kernel stack.
-    var cnt = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
+    var cnt = Ptr[Int32].unsafe_dangling()
     comptime if count_on:
         cnt = resultPtr.unsafe_bitcast[Int32]()
         for k in range(12): cnt[unsafe_offset=k] = Int32(0)
@@ -2087,10 +2088,10 @@ def traverse_bvh2_core_defer_curves[curves_on: Bool = True, inst_on: Bool = True
                     base_vidx = Int(prim.id2 & 0xFFFFFFFF) * 3
                 elif curves_on and prim.type == PrimKind.curve:
                     comptime if count_on: cnt[unsafe_offset=6] += Int32(1)
-                    var slot = curve_cand_count[unsafe_offset=0]
+                    var slot = curve_cand_count[]
                     if slot < Int32(CURVE_DEFER_K):
                         curve_cand_prim[unsafe_offset=Int(slot)] = Int32(offset + j)
-                        curve_cand_count[unsafe_offset=0] = slot + Int32(1)
+                        curve_cand_count[] = slot + Int32(1)
                     else:
                         var curve = curve_at(curves, Int(prim.id1))
                         var curve_hit = intersect_curve(ray_org, ray_dir, curve, Int(prim.id2) // 8, Int(prim.id2) % 8, localTHit)
@@ -2134,7 +2135,7 @@ def traverse_bvh2_core_defer_curves[curves_on: Bool = True, inst_on: Bool = True
             cur_oc = _node_oc(_node_hi(nodes_f, current))
         else:
             # Interior node — test both children, visit nearer first
-            comptime if count_on: cnt[unsafe_offset=0] += Int32(1)
+            comptime if count_on: cnt[] += Int32(1)
             var leftIdx = current + 1
             var rightIdx = Int(cur_oc[0])
 
@@ -2196,19 +2197,19 @@ def traverse_bvh2_core_defer_curves[curves_on: Bool = True, inst_on: Bool = True
         cnt[unsafe_offset=11] = Int32(2)   # top nodes, top triangles, instance nodes, instances, bottom nodes, bottom triangles, curves
         return
     if instHit:
-        resultPtr[unsafe_offset=0] = Intersection(surface_prim(instHitPrim), localTHit, bestU, bestV, Int8(1), 0, 0, 0)
+        resultPtr[] = Intersection(surface_prim(instHitPrim), localTHit, bestU, bestV, Int8(1), 0, 0, 0)
     elif hitIndex != -1:
-        resultPtr[unsafe_offset=0] = Intersection(surface_prim(primIds[unsafe_offset=hitIndex]), localTHit, bestU, bestV, Int8(1), 0, 0, 0)
+        resultPtr[] = Intersection(surface_prim(primIds[unsafe_offset=hitIndex]), localTHit, bestU, bestV, Int8(1), 0, 0, 0)
     else:
         var dummyId = PrimId(-1, -1, 0, -1, 0, 0, 0, 0)
-        resultPtr[unsafe_offset=0] = Intersection(dummyId, tMax, 0.0, 0.0, Int8(0), 0, 0, 0)
+        resultPtr[] = Intersection(dummyId, tMax, 0.0, 0.0, Int8(0), 0, 0, 0)
 
 
 # Shadow-ray traversal: returns True if anything is hit within tMax (early exit).
 @always_inline
 @always_inline
 def _shadow_is_null_material(
-    materials: Pointer[Material, MutUntrackedOrigin], mat_idx: Int64
+    materials: Ptr[Material], mat_idx: Int64
 ) -> Bool:
     """True if this primitive carries pbrt's "interface" (null) material, which
     has NO BSDF: it exists only to mark a medium boundary and must be invisible
@@ -2231,20 +2232,20 @@ def _shadow_is_null_material(
 
 @no_inline   # one copy per kernel, as _traverse_bvh2_hit
 def any_hit_bvh2_core[wide_on: Bool = True](
-    bvh2Nodes: Pointer[BVH2Node, MutUntrackedOrigin],
-    primIds: Pointer[PrimId, MutUntrackedOrigin],
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    curves: Pointer[Curve, MutUntrackedOrigin],
+    bvh2Nodes: Ptr[BVH2Node],
+    primIds: Ptr[PrimId],
+    meshes: Ptr[TriangleMesh],
+    curves: Ptr[Curve],
     ray: Ray,
     tMax: Float32,
-    blasNodesArr: Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    blasPrimIdsArr: Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    instances: Pointer[Instance, MutUntrackedOrigin] = Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(),
-    spheres: Pointer[Sphere, MutUntrackedOrigin] = Pointer[Sphere, MutUntrackedOrigin].unsafe_dangling(),
+    blasNodesArr: Ptr[Ptr[BVH2Node]] = Ptr[Ptr[BVH2Node]].unsafe_dangling(),
+    blasPrimIdsArr: Ptr[Ptr[PrimId]] = Ptr[Ptr[PrimId]].unsafe_dangling(),
+    instances: Ptr[Instance] = Ptr[Instance].unsafe_dangling(),
+    spheres: Ptr[Sphere] = Ptr[Sphere].unsafe_dangling(),
     n_spheres: Int = 0,
     ignore_sphere_center: Vec3f = Vec3f(Float32(0.0), Float32(0.0), Float32(0.0)),
     ignore_sphere_radius: Float32 = Float32(-1.0),
-    materials: Pointer[Material, MutUntrackedOrigin] = Pointer[Material, MutUntrackedOrigin].unsafe_dangling(),
+    materials: Ptr[Material] = Ptr[Material].unsafe_dangling(),
     root: Int = 0,
     *, motion: MotionTable,
 ) -> Bool:
@@ -2432,16 +2433,16 @@ struct BVH4Node(TrivialRegisterPassable):
 struct BVH4(TrivialRegisterPassable):
     """CPU-only 4-wide BVH over the same primIds as the BVH2 it was collapsed
     from, plus per-primIds-slot triangle data (build_bvh4)."""
-    var nodes: Pointer[BVH4Node, MutUntrackedOrigin]
-    var tris: Pointer[Float32, MutUntrackedOrigin]   # 12 floats per primIds slot: p0, kind | e1, null | e2, 0
+    var nodes: Ptr[BVH4Node]
+    var tris: Ptr[Float32]   # 12 floats per primIds slot: p0, kind | e1, null | e2, 0
 
-    def __init__(out self, nodes: Pointer[BVH4Node, MutUntrackedOrigin], tris: Pointer[Float32, MutUntrackedOrigin]):
+    def __init__(out self, nodes: Ptr[BVH4Node], tris: Ptr[Float32]):
         self.nodes = nodes
         self.tris = tris
 
     @staticmethod
     def none() -> Self:
-        return Self(Pointer[BVH4Node, MutUntrackedOrigin].unsafe_dangling(), Pointer[Float32, MutUntrackedOrigin].unsafe_dangling())
+        return Self(Ptr[BVH4Node].unsafe_dangling(), Ptr[Float32].unsafe_dangling())
 
     def is_real(self) -> Bool:
         return _is_real_ptr(self.nodes)
@@ -2453,26 +2454,26 @@ def _bvh2_area(n: BVH2Node) -> Float32:
 
 
 def _bvh4_collapse(
-    n2: Pointer[BVH2Node, MutUntrackedOrigin],
+    n2: Ptr[BVH2Node],
     root: Int,
-    dst: Pointer[BVH4Node, MutUntrackedOrigin],
-    counter: Pointer[Int32, MutUntrackedOrigin],
-    bad: Pointer[Int32, MutUntrackedOrigin],
+    dst: Ptr[BVH4Node],
+    counter: Ptr[Int32],
+    bad: Ptr[Int32],
 ) -> Int32:
     """Turn BVH2 node `root` into one BVH4 node (preorder index returned) by
     repeatedly replacing its largest interior child with that child's two
     children until it has four children or only leaves."""
-    var my = Int(counter[unsafe_offset=0])
-    counter[unsafe_offset=0] = Int32(my + 1)
+    var my = Int(counter[])
+    counter[] = Int32(my + 1)
     var ids = Array[Int32, 4](uninitialized=True)
     var ip = ids.unsafe_ptr()
     var k: Int
     var rn = n2[unsafe_offset=root]
     if rn.count > 0:
-        ip[unsafe_offset=0] = Int32(root)
+        ip[] = Int32(root)
         k = 1
     else:
-        ip[unsafe_offset=0] = Int32(root + 1)
+        ip[] = Int32(root + 1)
         ip[unsafe_offset=1] = rn.offset
         k = 2
     while k < 4:
@@ -2509,23 +2510,23 @@ def _bvh4_collapse(
         maxZ[i] = nd.max.z
         if nd.count > 0:
             if nd.count > 15 or Int(nd.offset) > _BVH4_OFF_MASK:
-                bad[unsafe_offset=0] = Int32(1)
+                bad[] = Int32(1)
             refs[i] = (nd.count << Int32(_BVH4_CNT_SHIFT)) | nd.offset
         else:
             var c = _bvh4_collapse(n2, idx, dst, counter, bad)
             if Int(c) > _BVH4_OFF_MASK:
-                bad[unsafe_offset=0] = Int32(1)
+                bad[] = Int32(1)
             refs[i] = c
     dst[unsafe_offset=my] = BVH4Node(minX, minY, minZ, maxX, maxY, maxZ, refs)
     return Int32(my)
 
 
 def _bvh4_tris(
-    primIds: Pointer[PrimId, MutUntrackedOrigin],
+    primIds: Ptr[PrimId],
     count: Int,
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    materials: Pointer[Material, MutUntrackedOrigin],
-) -> Pointer[Float32, MutUntrackedOrigin]:
+    meshes: Ptr[TriangleMesh],
+    materials: Ptr[Material],
+) -> Ptr[Float32]:
     """p0 / e1 / e2 of every plain triangle slot. Lane 3 of the first vector is
     the slot kind: 0 plain triangle, 1 triangle whose mesh has an alpha cut-out,
     2 anything else (curve, instance, skipped shape), resolved through its PrimId.
@@ -2565,12 +2566,12 @@ def _bvh4_tris(
 
 
 def build_bvh4(
-    n2: Pointer[BVH2Node, MutUntrackedOrigin],
+    n2: Ptr[BVH2Node],
     node_capacity: Int,
-    primIds: Pointer[PrimId, MutUntrackedOrigin],
+    primIds: Ptr[PrimId],
     prim_count: Int,
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    materials: Pointer[Material, MutUntrackedOrigin],
+    meshes: Ptr[TriangleMesh],
+    materials: Ptr[Material],
 ) -> Tuple[BVH4, Int]:
     """Collapse the BVH2 rooted at n2[0] (node_capacity nodes) into a BVH4.
     Caller owns both arrays (free_bvh4). Returns (BVH4.none(), 0) for an empty
@@ -2580,10 +2581,10 @@ def build_bvh4(
     # Every BVH4 node swallows at least one interior BVH2 node, and there are fewer than half as many of those as BVH2 nodes.
     var out = unsafe_alloc[BVH4Node](node_capacity // 2 + 2, alignment=128)
     var counter = unsafe_alloc[Int32](2)
-    counter[unsafe_offset=0] = Int32(0)
+    counter[] = Int32(0)
     counter[unsafe_offset=1] = Int32(0)
     _ = _bvh4_collapse(n2, 0, out, counter, counter.unsafe_offset(1))
-    var n = Int(counter[unsafe_offset=0])
+    var n = Int(counter[])
     var bad = counter[unsafe_offset=1] != Int32(0) or prim_count > _BVH4_OFF_MASK
     counter.unsafe_free()
     if bad:
@@ -2677,16 +2678,16 @@ def _bvh4_tri_hit(bvh4: BVH4, slot: Int, ray_org: Vec3f, ray_dir: Vec3f, tMax: F
 
 def traverse_bvh4_core[Or: Origin[mut=True]](
     bvh4: BVH4,
-    primIds: Pointer[PrimId, MutUntrackedOrigin],
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    curves: Pointer[Curve, MutUntrackedOrigin],
+    primIds: Ptr[PrimId],
+    meshes: Ptr[TriangleMesh],
+    curves: Ptr[Curve],
     ray: Ray,
     tMax: Float32,
     resultPtr: Pointer[Intersection, Or],
-    blasNodesArr: Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    blasPrimIdsArr: Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    instances: Pointer[Instance, MutUntrackedOrigin] = Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(),
-    spheres: Pointer[Sphere, MutUntrackedOrigin] = Pointer[Sphere, MutUntrackedOrigin].unsafe_dangling(),
+    blasNodesArr: Ptr[Ptr[BVH2Node]] = Ptr[Ptr[BVH2Node]].unsafe_dangling(),
+    blasPrimIdsArr: Ptr[Ptr[PrimId]] = Ptr[Ptr[PrimId]].unsafe_dangling(),
+    instances: Ptr[Instance] = Ptr[Instance].unsafe_dangling(),
+    spheres: Ptr[Sphere] = Ptr[Sphere].unsafe_dangling(),
     n_spheres: Int = 0,
     *, motion: MotionTable,
 ):
@@ -2813,7 +2814,7 @@ def traverse_bvh4_core[Or: Origin[mut=True]](
                                 sKP[unsafe_offset=toVisit] = (UInt64(bitcast[DType.uint32, 1](bx[1][lane])) << 32) | UInt64(node.child[lane])
                                 toVisit += 1
                             k -= 1
-                        cur = Int(node.child[Int(ordLP[unsafe_offset=0])])
+                        cur = Int(node.child[Int(ordLP[])])
                 descended = True
         if not descended:
             var found = False
@@ -2839,31 +2840,31 @@ def traverse_bvh4_core[Or: Origin[mut=True]](
 
     if sphereHit:
         var spId = PrimId(Int64(sphereIdx), Int64(-1), Int64(spheres[unsafe_offset=sphereIdx].materialIndex), Int32(-1), PrimKind.sphere, Int8(0), Int8(0), Int8(0))
-        resultPtr[unsafe_offset=0] = Intersection(spId, localTHit, Float32(0), Float32(0), Int8(1), 0, 0, 0)
+        resultPtr[] = Intersection(spId, localTHit, Float32(0), Float32(0), Int8(1), 0, 0, 0)
     elif instHit:
-        resultPtr[unsafe_offset=0] = Intersection(surface_prim(instHitPrim), localTHit, bestU, bestV, Int8(1), 0, 0, 0)
+        resultPtr[] = Intersection(surface_prim(instHitPrim), localTHit, bestU, bestV, Int8(1), 0, 0, 0)
     elif hitIndex != -1:
-        resultPtr[unsafe_offset=0] = Intersection(surface_prim(primIds[unsafe_offset=hitIndex]), localTHit, bestU, bestV, Int8(1), 0, 0, 0)
+        resultPtr[] = Intersection(surface_prim(primIds[unsafe_offset=hitIndex]), localTHit, bestU, bestV, Int8(1), 0, 0, 0)
     else:
         var dummyId = PrimId(-1, -1, 0, -1, 0, 0, 0, 0)
-        resultPtr[unsafe_offset=0] = Intersection(dummyId, tMax, 0.0, 0.0, Int8(0), 0, 0, 0)
+        resultPtr[] = Intersection(dummyId, tMax, 0.0, 0.0, Int8(0), 0, 0, 0)
 
 
 def any_hit_bvh4_core(
     bvh4: BVH4,
-    primIds: Pointer[PrimId, MutUntrackedOrigin],
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    curves: Pointer[Curve, MutUntrackedOrigin],
+    primIds: Ptr[PrimId],
+    meshes: Ptr[TriangleMesh],
+    curves: Ptr[Curve],
     ray: Ray,
     tMax: Float32,
-    blasNodesArr: Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    blasPrimIdsArr: Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    instances: Pointer[Instance, MutUntrackedOrigin] = Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(),
-    spheres: Pointer[Sphere, MutUntrackedOrigin] = Pointer[Sphere, MutUntrackedOrigin].unsafe_dangling(),
+    blasNodesArr: Ptr[Ptr[BVH2Node]] = Ptr[Ptr[BVH2Node]].unsafe_dangling(),
+    blasPrimIdsArr: Ptr[Ptr[PrimId]] = Ptr[Ptr[PrimId]].unsafe_dangling(),
+    instances: Ptr[Instance] = Ptr[Instance].unsafe_dangling(),
+    spheres: Ptr[Sphere] = Ptr[Sphere].unsafe_dangling(),
     n_spheres: Int = 0,
     ignore_sphere_center: Vec3f = Vec3f(Float32(0.0), Float32(0.0), Float32(0.0)),
     ignore_sphere_radius: Float32 = Float32(-1.0),
-    materials: Pointer[Material, MutUntrackedOrigin] = Pointer[Material, MutUntrackedOrigin].unsafe_dangling(),
+    materials: Ptr[Material] = Ptr[Material].unsafe_dangling(),
     *, motion: MotionTable,
 ) -> Bool:
     """BVH4 twin of any_hit_bvh2_core. Children are visited unordered."""
@@ -2962,17 +2963,17 @@ def any_hit_bvh4_core(
 @always_inline
 def traverse_dispatch[Or: Origin[mut=True]](
     bvh4: BVH4,
-    bvh2Nodes: Pointer[BVH2Node, MutUntrackedOrigin],
-    primIds: Pointer[PrimId, MutUntrackedOrigin],
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    curves: Pointer[Curve, MutUntrackedOrigin],
+    bvh2Nodes: Ptr[BVH2Node],
+    primIds: Ptr[PrimId],
+    meshes: Ptr[TriangleMesh],
+    curves: Ptr[Curve],
     ray: Ray,
     tMax: Float32,
     resultPtr: Pointer[Intersection, Or],
-    blasNodesArr: Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    blasPrimIdsArr: Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    instances: Pointer[Instance, MutUntrackedOrigin] = Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(),
-    spheres: Pointer[Sphere, MutUntrackedOrigin] = Pointer[Sphere, MutUntrackedOrigin].unsafe_dangling(),
+    blasNodesArr: Ptr[Ptr[BVH2Node]] = Ptr[Ptr[BVH2Node]].unsafe_dangling(),
+    blasPrimIdsArr: Ptr[Ptr[PrimId]] = Ptr[Ptr[PrimId]].unsafe_dangling(),
+    instances: Ptr[Instance] = Ptr[Instance].unsafe_dangling(),
+    spheres: Ptr[Sphere] = Ptr[Sphere].unsafe_dangling(),
     n_spheres: Int = 0,
     *, motion: MotionTable,
 ):
@@ -2990,20 +2991,20 @@ def traverse_dispatch[Or: Origin[mut=True]](
 @always_inline
 def any_hit_dispatch(
     bvh4: BVH4,
-    bvh2Nodes: Pointer[BVH2Node, MutUntrackedOrigin],
-    primIds: Pointer[PrimId, MutUntrackedOrigin],
-    meshes: Pointer[TriangleMesh, MutUntrackedOrigin],
-    curves: Pointer[Curve, MutUntrackedOrigin],
+    bvh2Nodes: Ptr[BVH2Node],
+    primIds: Ptr[PrimId],
+    meshes: Ptr[TriangleMesh],
+    curves: Ptr[Curve],
     ray: Ray,
     tMax: Float32,
-    blasNodesArr: Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    blasPrimIdsArr: Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin] = Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-    instances: Pointer[Instance, MutUntrackedOrigin] = Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(),
-    spheres: Pointer[Sphere, MutUntrackedOrigin] = Pointer[Sphere, MutUntrackedOrigin].unsafe_dangling(),
+    blasNodesArr: Ptr[Ptr[BVH2Node]] = Ptr[Ptr[BVH2Node]].unsafe_dangling(),
+    blasPrimIdsArr: Ptr[Ptr[PrimId]] = Ptr[Ptr[PrimId]].unsafe_dangling(),
+    instances: Ptr[Instance] = Ptr[Instance].unsafe_dangling(),
+    spheres: Ptr[Sphere] = Ptr[Sphere].unsafe_dangling(),
     n_spheres: Int = 0,
     ignore_sphere_center: Vec3f = Vec3f(Float32(0.0), Float32(0.0), Float32(0.0)),
     ignore_sphere_radius: Float32 = Float32(-1.0),
-    materials: Pointer[Material, MutUntrackedOrigin] = Pointer[Material, MutUntrackedOrigin].unsafe_dangling(),
+    materials: Ptr[Material] = Ptr[Material].unsafe_dangling(),
     *, motion: MotionTable,
 ) -> Bool:
     comptime if not is_gpu():
@@ -3021,9 +3022,9 @@ def any_hit_dispatch(
 
 @always_inline
 def _bvh_swap(
-    widx: Pointer[Int32, MutUntrackedOrigin],
-    wmin: Pointer[Float32, MutUntrackedOrigin],
-    wmax: Pointer[Float32, MutUntrackedOrigin],
+    widx: Ptr[Int32],
+    wmin: Ptr[Float32],
+    wmax: Ptr[Float32],
     i: Int, j: Int,
 ):
     var ti = widx[unsafe_offset=i]; widx[unsafe_offset=i] = widx[unsafe_offset=j]; widx[unsafe_offset=j] = ti
@@ -3040,9 +3041,9 @@ struct _BVHSplit(TrivialRegisterPassable):
     var mid: Int
 
 def _bvh_split(
-    widx: Pointer[Int32, MutUntrackedOrigin],
-    wmin: Pointer[Float32, MutUntrackedOrigin],
-    wmax: Pointer[Float32, MutUntrackedOrigin],
+    widx: Ptr[Int32],
+    wmin: Ptr[Float32],
+    wmax: Ptr[Float32],
     start: Int, end: Int,
     prims_per_node: Int,
     min_leaf: Int = 1,   # a range of at most this many primitives is not split, whatever the SAH says
@@ -3182,19 +3183,19 @@ def _bvh_split(
 
 
 def build_bvh2_node(
-    widx: Pointer[Int32, MutUntrackedOrigin],
-    wmin: Pointer[Float32, MutUntrackedOrigin],
-    wmax: Pointer[Float32, MutUntrackedOrigin],
+    widx: Ptr[Int32],
+    wmin: Ptr[Float32],
+    wmax: Ptr[Float32],
     start: Int, end: Int,
-    out_nodes: Pointer[BVH2Node, MutUntrackedOrigin],
-    node_count: Pointer[Int32, MutUntrackedOrigin],
+    out_nodes: Ptr[BVH2Node],
+    node_count: Ptr[Int32],
     prims_per_node: Int,
     min_leaf: Int = 1,
 ) -> Int32:
     """Build the subtree over [start, end) depth-first: this node, then the
     left subtree at my+1, then the right one, whose index the node stores."""
-    var my = Int(node_count[unsafe_offset=0])
-    node_count[unsafe_offset=0] = node_count[unsafe_offset=0] + 1
+    var my = Int(node_count[])
+    node_count[] = node_count[] + 1
     var sp = _bvh_split(widx, wmin, wmax, start, end, prims_per_node, min_leaf)
     if sp.mid < 0:
         out_nodes[unsafe_offset=my] = BVH2Node(sp.bmin, sp.bmax, Int32(start), Int32(end - start))
@@ -3224,23 +3225,23 @@ struct _BVHTask(TrivialRegisterPassable):
     var right: Int
     var bmin: Point3f
     var bmax: Point3f
-    var nodes: Pointer[BVH2Node, MutUntrackedOrigin]
+    var nodes: Ptr[BVH2Node]
     var n_nodes: Int
 
 def _bvh_subtree_task(start: Int, end: Int) -> _BVHTask:
     return _BVHTask(start, end, -1, -1, Point3f(Float32(0), Float32(0), Float32(0)),
                     Point3f(Float32(0), Float32(0), Float32(0)),
-                    Pointer[BVH2Node, MutUntrackedOrigin].unsafe_dangling(), 0)
+                    Ptr[BVH2Node].unsafe_dangling(), 0)
 
 def _bvh_emit(
-    tasks: Pointer[_BVHTask, MutUntrackedOrigin], i: Int,
-    out_nodes: Pointer[BVH2Node, MutUntrackedOrigin],
-    node_count: Pointer[Int32, MutUntrackedOrigin],
+    tasks: Ptr[_BVHTask], i: Int,
+    out_nodes: Ptr[BVH2Node],
+    node_count: Ptr[Int32],
 ) -> Int32:
     """Lay task `i` out depth-first exactly where build_bvh2_node would have put
     it. A subtree is copied as one block, its right-child offsets rebased;
     leaf offsets index the shared primitive order and stay as they are."""
-    var my = Int(node_count[unsafe_offset=0])
+    var my = Int(node_count[])
     var t = tasks[unsafe_offset=i]
     if t.left < 0:
         for j in range(t.n_nodes):
@@ -3248,21 +3249,21 @@ def _bvh_emit(
             if nd.count == Int32(0):
                 nd.offset += Int32(my)
             out_nodes[unsafe_offset=my + j] = nd
-        node_count[unsafe_offset=0] = Int32(my + t.n_nodes)
+        node_count[] = Int32(my + t.n_nodes)
         return Int32(my)
-    node_count[unsafe_offset=0] = Int32(my + 1)
+    node_count[] = Int32(my + 1)
     _ = _bvh_emit(tasks, t.left, out_nodes, node_count)
     var right = _bvh_emit(tasks, t.right, out_nodes, node_count)
     out_nodes[unsafe_offset=my] = BVH2Node(t.bmin, t.bmax, right, Int32(0))
     return Int32(my)
 
 def _build_bvh2_parallel(
-    widx: Pointer[Int32, MutUntrackedOrigin],
-    wmin: Pointer[Float32, MutUntrackedOrigin],
-    wmax: Pointer[Float32, MutUntrackedOrigin],
+    widx: Ptr[Int32],
+    wmin: Ptr[Float32],
+    wmax: Ptr[Float32],
     n: Int,
-    out_nodes: Pointer[BVH2Node, MutUntrackedOrigin],
-    node_count: Pointer[Int32, MutUntrackedOrigin],
+    out_nodes: Ptr[BVH2Node],
+    node_count: Ptr[Int32],
     subtree_prims: Int,
     min_leaf: Int = 1,
     max_leaf: Int = 4,
@@ -3271,14 +3272,14 @@ def _build_bvh2_parallel(
     cores. Every split only reorders its own range of the work arrays, so the
     same splits in any order give the same arrays and the same nodes."""
     var tasks = unsafe_alloc[_BVHTask](_BVH_MAX_TASKS)
-    tasks[unsafe_offset=0] = _bvh_subtree_task(0, n)
+    tasks[] = _bvh_subtree_task(0, n)
     var n_tasks = 1
 
     # 1. Split the top of the tree level by level, each level's ranges in parallel.
     var level = unsafe_alloc[Int](_BVH_MAX_TASKS)
     var next_level = unsafe_alloc[Int](_BVH_MAX_TASKS)
     var splits = unsafe_alloc[_BVHSplit](_BVH_MAX_TASKS)
-    level[unsafe_offset=0] = 0
+    level[] = 0
     var n_level = 1
     while n_level > 0 and n_tasks + 2 * n_level <= _BVH_MAX_TASKS:
         def split_one(k: Int) {imm}:
@@ -3314,7 +3315,7 @@ def _build_bvh2_parallel(
             subtrees[unsafe_offset=n_subtrees] = i
             n_subtrees += 1
     var next_subtree = unsafe_alloc[Int32](1)
-    next_subtree[unsafe_offset=0] = Int32(0)
+    next_subtree[] = Int32(0)
 
     def build_worker(_worker_idx: Int) {imm}:
         while True:
@@ -3325,17 +3326,17 @@ def _build_bvh2_parallel(
             var t = tasks[unsafe_offset=i]
             var nodes = unsafe_alloc[BVH2Node](2 * (t.end - t.start))
             var cnt = unsafe_alloc[Int32](1)
-            cnt[unsafe_offset=0] = Int32(0)
+            cnt[] = Int32(0)
             _ = build_bvh2_node(widx, wmin, wmax, t.start, t.end, nodes, cnt, max_leaf, min_leaf)
-            t.nodes = nodes.unsafe_origin_cast[MutUntrackedOrigin]()
-            t.n_nodes = Int(cnt[unsafe_offset=0])
+            t.nodes = untracked(nodes)
+            t.n_nodes = Int(cnt[])
             tasks[unsafe_offset=i] = t
             cnt.unsafe_free()
 
     parallelize(build_worker, min(num_performance_cores(), n_subtrees))
 
     # 3. Lay everything out depth-first.
-    node_count[unsafe_offset=0] = Int32(0)
+    node_count[] = Int32(0)
     _ = _bvh_emit(tasks, 0, out_nodes, node_count)
 
     for k in range(n_subtrees):
@@ -3345,10 +3346,10 @@ def _build_bvh2_parallel(
 
 
 def build_bvh2(
-    primBounds: Pointer[Float32, MutUntrackedOrigin],   # 6 floats per prim
+    primBounds: Ptr[Float32],   # 6 floats per prim
     primCount: Int32,
-    outNodes: Pointer[BVH2Node, MutUntrackedOrigin],     # capacity >= 2*n
-    outOrder: Pointer[Int32, MutUntrackedOrigin],        # capacity >= n
+    outNodes: Ptr[BVH2Node],     # capacity >= 2*n
+    outOrder: Ptr[Int32],        # capacity >= n
     parallel: Bool = True,   # False: the plain serial build, e.g. to check against
     subtree_prims: Int = _BVH_SUBTREE_PRIMS,   # parallel subtree size; tests lower it
     min_leaf: Int = 1,   # leaves hold at least this many primitives (up to max_leaf): fewer nodes, coarser culling
@@ -3371,7 +3372,7 @@ def build_bvh2(
         wmax[unsafe_offset=i*3+2] = primBounds[unsafe_offset=i*6+5]
 
     var node_count = unsafe_alloc[Int32](1)
-    node_count[unsafe_offset=0] = 0
+    node_count[] = 0
     if parallel and n > 4 * subtree_prims:
         _build_bvh2_parallel(widx, wmin, wmax, n, outNodes, node_count, subtree_prims, min_leaf, max_leaf)
     else:
@@ -3380,17 +3381,17 @@ def build_bvh2(
     for k in range(n):
         outOrder[unsafe_offset=k] = widx[unsafe_offset=k]
 
-    var result = node_count[unsafe_offset=0]
+    var result = node_count[]
     widx.unsafe_free(); wmin.unsafe_free(); wmax.unsafe_free(); node_count.unsafe_free()
     return result
 
 
 def build_bvh2_split(
-    primBounds: Pointer[Float32, MutUntrackedOrigin],
+    primBounds: Ptr[Float32],
     primCount: Int32,
     n_first: Int32,                                       # primitives [0, n_first) and [n_first, n) get their own subtree
-    outNodes: Pointer[BVH2Node, MutUntrackedOrigin],      # capacity >= 2*n + 1
-    outOrder: Pointer[Int32, MutUntrackedOrigin],
+    outNodes: Ptr[BVH2Node],      # capacity >= 2*n + 1
+    outOrder: Ptr[Int32],
 ) -> Tuple[Int32, Int32]:
     """build_bvh2 with the two ranges under one root: (node count, root of the second range's subtree, or -1 if empty).
     The RT cores take the triangles; the curve subtree alone is what the software curve test then walks."""
@@ -3410,7 +3411,7 @@ def build_bvh2_split(
     for k in range(nf, n):
         outOrder[unsafe_offset=k] += Int32(nf)
     var l = outNodes[unsafe_offset=1]; var r = outNodes[unsafe_offset=1 + nl]
-    outNodes[unsafe_offset=0] = BVH2Node(Point3f(min(l.min.x, r.min.x), min(l.min.y, r.min.y), min(l.min.z, r.min.z)),
+    outNodes[] = BVH2Node(Point3f(min(l.min.x, r.min.x), min(l.min.y, r.min.y), min(l.min.z, r.min.z)),
                                          Point3f(max(l.max.x, r.max.x), max(l.max.y, r.max.y), max(l.max.z, r.max.z)),
                                          Int32(1 + nl), Int32(0))
     return (Int32(1 + nl + nr), Int32(1 + nl))
@@ -3439,7 +3440,7 @@ def render_aux_buffers[Osc: Origin[mut=True], Onm: Origin[mut=True], Odp: Origin
     material_id_out: Pointer[Int32, Omi] = Pointer[Int32, Omi].unsafe_dangling(),
 ):
     var n_pixels = res.pixel_count()
-    var sd = scene[unsafe_offset=0]
+    var sd = scene[]
     var isects = unsafe_alloc[Intersection](n_pixels)
 
     def trace_pixel(i: Int) {imm}:
@@ -3537,7 +3538,7 @@ def render_aux_buffers[Osc: Origin[mut=True], Onm: Origin[mut=True], Odp: Origin
 
 # Collapses a BVH2 into wide nodes (see _wide_push_hits). Returns them as BVH2Node slots, three a node, and
 # the slot count; (dangling, 0) if a leaf does not fit a child ref.
-def collapse_bvh_wide(n2: Pointer[BVH2Node, MutUntrackedOrigin], n2_count: Int) -> Tuple[Pointer[BVH2Node, MutUntrackedOrigin], Int32]:
+def collapse_bvh_wide(n2: Ptr[BVH2Node], n2_count: Int) -> Tuple[Ptr[BVH2Node], Int32]:
     var cap = n2_count // 2 + 2
     var out = unsafe_alloc[Int32](cap * _WIDE_WORDS)
     var outf = out.unsafe_bitcast[Float32]()
@@ -3545,7 +3546,7 @@ def collapse_bvh_wide(n2: Pointer[BVH2Node, MutUntrackedOrigin], n2_count: Int) 
     var todo_w = unsafe_alloc[Int32](cap)
     var todo_s = unsafe_alloc[Int32](cap)
     var kids = unsafe_alloc[Int32](8)
-    todo_w[unsafe_offset=0] = Int32(0); todo_s[unsafe_offset=0] = Int32(0)
+    todo_w[] = Int32(0); todo_s[] = Int32(0)
     var top = 1
     var n_w = 1
     var ok = True
@@ -3554,9 +3555,9 @@ def collapse_bvh_wide(n2: Pointer[BVH2Node, MutUntrackedOrigin], n2_count: Int) 
         var w = Int(todo_w[unsafe_offset=top])
         var r = Int(todo_s[unsafe_offset=top])
         var nk = 1
-        kids[unsafe_offset=0] = Int32(r)
+        kids[] = Int32(r)
         if n2[unsafe_offset=r].count == Int32(0):
-            kids[unsafe_offset=0] = Int32(r + 1); kids[unsafe_offset=1] = n2[unsafe_offset=r].offset
+            kids[] = Int32(r + 1); kids[unsafe_offset=1] = n2[unsafe_offset=r].offset
             nk = 2
             while nk < 8:
                 var best = -1
@@ -3618,7 +3619,7 @@ def collapse_bvh_wide(n2: Pointer[BVH2Node, MutUntrackedOrigin], n2_count: Int) 
     todo_w.unsafe_free(); todo_s.unsafe_free(); kids.unsafe_free()
     if not ok:
         out.unsafe_free()
-        return (Pointer[BVH2Node, MutUntrackedOrigin].unsafe_dangling(), Int32(0))
+        return (Ptr[BVH2Node].unsafe_dangling(), Int32(0))
     var res = unsafe_alloc[BVH2Node](n_w * 3)
     var resw = res.unsafe_bitcast[Int32]()
     for i in range(n_w * _WIDE_WORDS): resw[unsafe_offset=i] = out[unsafe_offset=i]

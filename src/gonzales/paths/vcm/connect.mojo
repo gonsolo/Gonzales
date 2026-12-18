@@ -1,6 +1,7 @@
 # BDPT/VCM connections: to the camera (t=1 splat), to the light-vertex cache, and between vertices.
 # Part of the BDPT/VCM machinery that used to be one file (bdpt_*.mojo).
 
+from gonzales.core.ptr import Ptr
 from std.collections import Array
 from std.math import sqrt, floor, log, max, min, abs
 from std.atomic import Atomic
@@ -30,7 +31,7 @@ def _pdf_solid_to_area(pdf_solid: Float32, cos_theta: Float32, dist2: Float32) -
 @always_inline
 def _bdpt_store_lvc_vertex(
     v: BDPTVertex,
-    lvc: Pointer[BDPTVertex, MutUntrackedOrigin],
+    lvc: Ptr[BDPTVertex],
     lp_idx: Int,
     local_idx: Int,
 ):
@@ -42,7 +43,7 @@ def _bdpt_store_lvc_vertex(
 
 @always_inline
 def _bdpt_splat_filtered[use_atomics: Bool](
-    accum: Pointer[Float32, MutUntrackedOrigin],   # 3 floats per pixel
+    accum: Ptr[Float32],   # 3 floats per pixel
     fx: Float32, fy: Float32,                     # continuous raster position
     rgb_r: Float32, rgb_g: Float32, rgb_b: Float32,
     res: Resolution,
@@ -79,13 +80,13 @@ def _bdpt_splat_filtered[use_atomics: Bool](
 def _bdpt_connect_to_camera(
     lv: BDPTVertex,
     ref sd: SceneView,
-    scratch: Pointer[Intersection, MutUntrackedOrigin],
+    scratch: Ptr[Intersection],
     projector: Camera,   # with its inverses
     res: Resolution,
     px_scale: Float32,
     n_light_paths_f: Float32,
     mis_vm_weight_factor: Float32,
-    lvc: Pointer[BDPTVertex, MutUntrackedOrigin] = Pointer[BDPTVertex, MutUntrackedOrigin].unsafe_dangling(),
+    lvc: Ptr[BDPTVertex] = Ptr[BDPTVertex].unsafe_dangling(),
     k: Int = 0,
 ) -> Tuple[Bool, Float32, Float32, SpectralSample]:
     """The t=1 strategy: connect a LIGHT-subpath vertex directly to the
@@ -162,8 +163,8 @@ def _bdpt_connect_to_cache(
     cv: BDPTVertex,
     ref sd: SceneView,
     has_med: Bool,
-    scratch: Pointer[Intersection, MutUntrackedOrigin],
-    lvc: Pointer[BDPTVertex, MutUntrackedOrigin],
+    scratch: Ptr[Intersection],
+    lvc: Ptr[BDPTVertex],
     lp_idx: Int,
     path_len: Int,
     mis_vm_weight_factor: Float32,
@@ -196,14 +197,14 @@ def _bdpt_connect_to_cache(
 def _bdpt_connect_to_cache_deferred(
     cv: BDPTVertex,
     ref sd: SceneView,
-    lvc: Pointer[BDPTVertex, MutUntrackedOrigin],
+    lvc: Ptr[BDPTVertex],
     lp_idx: Int,
     path_len: Int,
     mis_vm_weight_factor: Float32,
-    shadow_rays: Pointer[Float32, MutUntrackedOrigin],
-    shadow_pending: Pointer[SpectralSample, MutUntrackedOrigin],
-    shadow_valid: Pointer[Int8, MutUntrackedOrigin],
-    shadow_seg_med: Pointer[Int32, MutUntrackedOrigin],
+    shadow_rays: Ptr[Float32],
+    shadow_pending: Ptr[SpectralSample],
+    shadow_valid: Ptr[Int8],
+    shadow_seg_med: Ptr[Int32],
     cam_count: Int,
     cam_nd: Int,
 ):
@@ -253,7 +254,7 @@ def _connect(
     lv: BDPTVertex,  # light-subpath vertex (including light point itself)
     ref sd: SceneView,
     has_med: Bool,
-    scratch: Pointer[Intersection, MutUntrackedOrigin],
+    scratch: Ptr[Intersection],
     mis_vm_weight_factor: Float32,
     long_path: Bool = False,
 ) -> SpectralSample:

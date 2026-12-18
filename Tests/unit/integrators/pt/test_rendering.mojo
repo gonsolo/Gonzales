@@ -63,7 +63,7 @@ def test_normalize_film_zero_filter_weight_gives_zero_output() raises:
     """The w==0 early-out must zero BOTH beauty and albedo, even though the
     stored estimate/albedo are non-zero -- avoids a 0/0 division."""
     var results = unsafe_alloc[TileResult](1)
-    results[unsafe_offset=0] = _make_result(Float32(5.0), Float32(5.0), Float32(5.0), Float32(1.0), Float32(1.0), Float32(1.0), Float32(0.0))
+    results[] = _make_result(Float32(5.0), Float32(5.0), Float32(5.0), Float32(1.0), Float32(1.0), Float32(1.0), Float32(0.0))
     var beauty = unsafe_alloc[Float32](3)
     var albedo = unsafe_alloc[Float32](3)
     normalize_film(results, Int32(1), Float32(100.0), Float32(0.0), beauty, albedo)
@@ -77,16 +77,16 @@ def test_normalize_film_scales_beauty_by_iso_but_leaves_albedo_unscaled() raises
     NO iso scaling at all -- these are genuinely different formulas, worth
     pinning down separately since they're easy to accidentally conflate."""
     var results = unsafe_alloc[TileResult](1)
-    results[unsafe_offset=0] = _make_result(Float32(2.0), Float32(4.0), Float32(6.0), Float32(0.5), Float32(0.25), Float32(0.75), Float32(2.0))
+    results[] = _make_result(Float32(2.0), Float32(4.0), Float32(6.0), Float32(0.5), Float32(0.25), Float32(0.75), Float32(2.0))
     var beauty = unsafe_alloc[Float32](3)
     var albedo = unsafe_alloc[Float32](3)
     normalize_film(results, Int32(1), Float32(200.0), Float32(0.0), beauty, albedo)
     # scale = 200/100 = 2; beauty = (2/2, 4/2, 6/2) * 2 = (2, 4, 6)
-    assert_true(_close(beauty[unsafe_offset=0], Float32(2.0)))
+    assert_true(_close(beauty[], Float32(2.0)))
     assert_true(_close(beauty[unsafe_offset=1], Float32(4.0)))
     assert_true(_close(beauty[unsafe_offset=2], Float32(6.0)))
     # albedo = (0.5/2, 0.25/2, 0.75/2) -- no iso factor at all
-    assert_true(_close(albedo[unsafe_offset=0], Float32(0.25)))
+    assert_true(_close(albedo[], Float32(0.25)))
     assert_true(_close(albedo[unsafe_offset=1], Float32(0.125)))
     assert_true(_close(albedo[unsafe_offset=2], Float32(0.375)))
     results.unsafe_free(); beauty.unsafe_free(); albedo.unsafe_free()
@@ -101,11 +101,11 @@ def test_normalize_film_passes_negative_beauty_through_unclamped() raises:
     mid-grey test light render R:G:B = 0.80:0.56:0.52 instead of pbrt's
     near-neutral 0.47:0.50:0.53 -- see apply_film_sensor's docstring."""
     var results = unsafe_alloc[TileResult](1)
-    results[unsafe_offset=0] = _make_result(Float32(-1.0), Float32(3.0), Float32(-5.0), Float32(0.0), Float32(0.0), Float32(0.0), Float32(1.0))
+    results[] = _make_result(Float32(-1.0), Float32(3.0), Float32(-5.0), Float32(0.0), Float32(0.0), Float32(0.0), Float32(1.0))
     var beauty = unsafe_alloc[Float32](3)
     var albedo = unsafe_alloc[Float32](3)
     normalize_film(results, Int32(1), Float32(100.0), Float32(0.0), beauty, albedo)
-    assert_true(_close(beauty[unsafe_offset=0], Float32(-1.0)))
+    assert_true(_close(beauty[], Float32(-1.0)))
     assert_true(_close(beauty[unsafe_offset=1], Float32(3.0)))
     assert_true(_close(beauty[unsafe_offset=2], Float32(-5.0)))
     results.unsafe_free(); beauty.unsafe_free(); albedo.unsafe_free()
@@ -117,11 +117,11 @@ def test_normalize_film_clamps_nan_beauty_to_zero() raises:
     var results = unsafe_alloc[TileResult](1)
     var zero = Float32(0.0)
     var nan_val = zero / zero
-    results[unsafe_offset=0] = _make_result(nan_val, Float32(1.0), Float32(1.0), Float32(0.0), Float32(0.0), Float32(0.0), Float32(1.0))
+    results[] = _make_result(nan_val, Float32(1.0), Float32(1.0), Float32(0.0), Float32(0.0), Float32(0.0), Float32(1.0))
     var beauty = unsafe_alloc[Float32](3)
     var albedo = unsafe_alloc[Float32](3)
     normalize_film(results, Int32(1), Float32(100.0), Float32(0.0), beauty, albedo)
-    assert_true(_close(beauty[unsafe_offset=0], Float32(0.0)))
+    assert_true(_close(beauty[], Float32(0.0)))
     assert_true(_close(beauty[unsafe_offset=1], Float32(1.0)))
     assert_true(_close(beauty[unsafe_offset=2], Float32(1.0)))
     results.unsafe_free(); beauty.unsafe_free(); albedo.unsafe_free()
@@ -132,13 +132,13 @@ def test_normalize_film_max_component_clamp_preserves_color_ratio() raises:
     per-channel clamp. The factor is pbrt's: limit / max(X, Y, Z), the
     sensor space it clamps in (RGB.sensor_clamped)."""
     var results = unsafe_alloc[TileResult](1)
-    results[unsafe_offset=0] = _make_result(Float32(4.0), Float32(8.0), Float32(2.0), Float32(0.0), Float32(0.0), Float32(0.0), Float32(1.0))
+    results[] = _make_result(Float32(4.0), Float32(8.0), Float32(2.0), Float32(0.0), Float32(0.0), Float32(0.0), Float32(1.0))
     var beauty = unsafe_alloc[Float32](3)
     var albedo = unsafe_alloc[Float32](3)
     normalize_film(results, Int32(1), Float32(100.0), Float32(4.0), beauty, albedo)
     # Y = 0.212671*4 + 0.715160*8 + 0.072169*2 = 6.7163 is the max of X, Y, Z
     # (X = 4.8712, Z = 2.9313) -> factor = 4 / 6.7163 = 0.59557
-    assert_true(_close(beauty[unsafe_offset=0], Float32(2.38228)))
+    assert_true(_close(beauty[], Float32(2.38228)))
     assert_true(_close(beauty[unsafe_offset=1], Float32(4.76456)))
     assert_true(_close(beauty[unsafe_offset=2], Float32(1.19114)))
     results.unsafe_free(); beauty.unsafe_free(); albedo.unsafe_free()
@@ -158,9 +158,9 @@ def test_apply_film_sensor_identity_wb_still_clamps_negative_to_zero() raises:
     on the trivial (identity wb, exposure 1) path, which used to skip its
     per-pixel loop entirely and rely on normalize_film's now-removed clamp."""
     var buf = unsafe_alloc[Float32](3)
-    buf[unsafe_offset=0] = Float32(-1.0); buf[unsafe_offset=1] = Float32(3.0); buf[unsafe_offset=2] = Float32(-5.0)
+    buf[] = Float32(-1.0); buf[unsafe_offset=1] = Float32(3.0); buf[unsafe_offset=2] = Float32(-5.0)
     apply_film_sensor(buf, 1, Float32(1.0), _IDENTITY_WB)
-    assert_true(_close(buf[unsafe_offset=0], Float32(0.0)))
+    assert_true(_close(buf[], Float32(0.0)))
     assert_true(_close(buf[unsafe_offset=1], Float32(3.0)))
     assert_true(_close(buf[unsafe_offset=2], Float32(0.0)))
     buf.unsafe_free()
@@ -179,12 +179,12 @@ def test_apply_film_sensor_nonidentity_wb_uses_negative_input() raises:
         0, 0, 0, 0, 0, 0, 0,
     )
     var buf = unsafe_alloc[Float32](3)
-    buf[unsafe_offset=0] = Float32(-2.0); buf[unsafe_offset=1] = Float32(3.0); buf[unsafe_offset=2] = Float32(1.0)
+    buf[] = Float32(-2.0); buf[unsafe_offset=1] = Float32(3.0); buf[unsafe_offset=2] = Float32(1.0)
     apply_film_sensor(buf, 1, Float32(1.0), wb)
     # nr = 0*r + 1*g + 0*b = g = 3          -> clamps to 3
     # ng = 1*r + 0*g + 0*b = r = -2         -> clamps to 0 (NOT skipped/left as 3)
     # nb = 0*r + 0*g + 1*b = b = 1          -> unchanged
-    assert_true(_close(buf[unsafe_offset=0], Float32(3.0)))
+    assert_true(_close(buf[], Float32(3.0)))
     assert_true(_close(buf[unsafe_offset=1], Float32(0.0)))
     assert_true(_close(buf[unsafe_offset=2], Float32(1.0)))
     buf.unsafe_free()

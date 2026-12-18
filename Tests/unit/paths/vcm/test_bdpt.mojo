@@ -11,6 +11,7 @@
 # rewrite), using the shared TriangleSceneFixture for a real (if
 # geometrically irrelevant) BVH to satisfy _connect's visibility check.
 
+from gonzales.core.ptr import Ptr
 from std.math import abs
 from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, TestSuite
@@ -109,33 +110,33 @@ def _dummy_sd() -> SceneView:
     return SceneView(
         fixture.bvh_nodes, fixture.prim_ids, fixture.meshes, Int64(1),
         fixture.materials, Int64(1),
-        Pointer[AreaLight, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[DistantLight, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[PointLight, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[InfiniteLight, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[Sphere, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
+        Ptr[AreaLight].unsafe_dangling(), Int64(0),
+        Ptr[Ptr[UInt8]].unsafe_dangling(), Int64(0),
+        Ptr[DistantLight].unsafe_dangling(), Int64(0),
+        Ptr[PointLight].unsafe_dangling(), Int64(0),
+        Ptr[InfiniteLight].unsafe_dangling(), Int64(0),
+        Ptr[Sphere].unsafe_dangling(), Int64(0),
         fixture.curves, Int64(0),
-        Pointer[Medium, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[MediumInterface, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[Grid, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[NvdbGrid, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        LightSampler(Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(), Int32(0), light_tree_empty()),
-        Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[Medium].unsafe_dangling(), Int64(0),
+        Ptr[MediumInterface].unsafe_dangling(), Int64(0),
+        Ptr[Grid].unsafe_dangling(), Int64(0),
+        Ptr[NvdbGrid].unsafe_dangling(), Int64(0),
+        LightSampler(Ptr[Float32].unsafe_dangling(), Int32(0), light_tree_empty()),
+        Ptr[Ptr[BVH2Node]].unsafe_dangling(),
+        Ptr[Ptr[PrimId]].unsafe_dangling(),
         Int64(0),
-        Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[MeasuredBRDF, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
+        Ptr[Instance].unsafe_dangling(), Int64(0),
+        Ptr[MeasuredBRDF].unsafe_dangling(), Int64(0),
         null_spectral_handle(),
-        Pointer[GpuTexture, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[NormalSlopeMap, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Float32(0), Float32(1), Int32(9),
+        Ptr[GpuTexture].unsafe_dangling(), Int64(0),
+        Ptr[NormalSlopeMap].unsafe_dangling(),
+        Ptr[Int32].unsafe_dangling(), Float32(0), Float32(1), Int32(9),
         Float32(0), Float32(0), Float32(0), Float32(0), Float32(0), Int32(1),
         CameraFootprint.none(),
         Int64(0),   # sphereLightCount
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),   # lightPickCdf
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),   # vcmStatIn
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),   # vcmStatOut
+        Ptr[Float32].unsafe_dangling(),   # lightPickCdf
+        Ptr[Float32].unsafe_dangling(),   # vcmStatIn
+        Ptr[Float32].unsafe_dangling(),   # vcmStatOut
         Float32(0),   # vcmLambda
         Float32(1),   # vcmShrink
         Int32(0),   # vcmBucketCap
@@ -146,11 +147,11 @@ def _dummy_sd() -> SceneView:
         SIMD[DType.int32, 4](0),     # cycles
         Int32(-1),   # curveRoot
         CurveBvh.none(),
-        Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[Ptr[BVH2Node]].unsafe_dangling(),
+        Ptr[Ptr[PrimId]].unsafe_dangling(),
+        Ptr[Int32].unsafe_dangling(),
         BVH4.none(),
-        Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[UInt8].unsafe_dangling(),
         MotionTable.none(),
         DebugSwitches.none(),
     )
@@ -336,33 +337,33 @@ def test_bdpt_connect_to_cache_sums_one_paired_light_path() raises:
     var sd = SceneView(
         fixture.bvh_nodes, fixture.prim_ids, fixture.meshes, Int64(1),
         fixture.materials, Int64(1),
-        Pointer[AreaLight, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[DistantLight, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[PointLight, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[InfiniteLight, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[Sphere, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
+        Ptr[AreaLight].unsafe_dangling(), Int64(0),
+        Ptr[Ptr[UInt8]].unsafe_dangling(), Int64(0),
+        Ptr[DistantLight].unsafe_dangling(), Int64(0),
+        Ptr[PointLight].unsafe_dangling(), Int64(0),
+        Ptr[InfiniteLight].unsafe_dangling(), Int64(0),
+        Ptr[Sphere].unsafe_dangling(), Int64(0),
         fixture.curves, Int64(0),
-        Pointer[Medium, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[MediumInterface, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[Grid, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[NvdbGrid, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        LightSampler(Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(), Int32(0), light_tree_empty()),
-        Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[Medium].unsafe_dangling(), Int64(0),
+        Ptr[MediumInterface].unsafe_dangling(), Int64(0),
+        Ptr[Grid].unsafe_dangling(), Int64(0),
+        Ptr[NvdbGrid].unsafe_dangling(), Int64(0),
+        LightSampler(Ptr[Float32].unsafe_dangling(), Int32(0), light_tree_empty()),
+        Ptr[Ptr[BVH2Node]].unsafe_dangling(),
+        Ptr[Ptr[PrimId]].unsafe_dangling(),
         Int64(0),
-        Pointer[Instance, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[MeasuredBRDF, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
+        Ptr[Instance].unsafe_dangling(), Int64(0),
+        Ptr[MeasuredBRDF].unsafe_dangling(), Int64(0),
         null_spectral_handle(),
-        Pointer[GpuTexture, MutUntrackedOrigin].unsafe_dangling(), Int64(0),
-        Pointer[NormalSlopeMap, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Float32(0), Float32(1), Int32(9),
+        Ptr[GpuTexture].unsafe_dangling(), Int64(0),
+        Ptr[NormalSlopeMap].unsafe_dangling(),
+        Ptr[Int32].unsafe_dangling(), Float32(0), Float32(1), Int32(9),
         Float32(0), Float32(0), Float32(0), Float32(0), Float32(0), Int32(1),
         CameraFootprint.none(),
         Int64(0),   # sphereLightCount
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),   # lightPickCdf
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),   # vcmStatIn
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),   # vcmStatOut
+        Ptr[Float32].unsafe_dangling(),   # lightPickCdf
+        Ptr[Float32].unsafe_dangling(),   # vcmStatIn
+        Ptr[Float32].unsafe_dangling(),   # vcmStatOut
         Float32(0),   # vcmLambda
         Float32(1),   # vcmShrink
         Int32(0),   # vcmBucketCap
@@ -373,11 +374,11 @@ def test_bdpt_connect_to_cache_sums_one_paired_light_path() raises:
         SIMD[DType.int32, 4](0),     # cycles
         Int32(-1),   # curveRoot
         CurveBvh.none(),
-        Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[Ptr[BVH2Node]].unsafe_dangling(),
+        Ptr[Ptr[PrimId]].unsafe_dangling(),
+        Ptr[Int32].unsafe_dangling(),
         BVH4.none(),
-        Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[UInt8].unsafe_dangling(),
         MotionTable.none(),
         DebugSwitches.none(),
     )
@@ -405,7 +406,7 @@ def test_bdpt_connect_to_cache_sums_one_paired_light_path() raises:
         time=Float32(0),
     )
     var lvc = unsafe_alloc[BDPTVertex](1)
-    lvc[unsafe_offset=0] = lv
+    lvc[] = lv
     var scratch = unsafe_alloc[Intersection](1)
 
     var result = _bdpt_connect_to_cache(cv, sd, False, scratch, lvc, 0, 1, Float32(0), 1, 1)

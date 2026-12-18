@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr, untracked
 from std.ffi import external_call
 from std.memory.alloc import unsafe_alloc
 from std.sys.info import size_of
@@ -8,7 +9,7 @@ from gonzales.scene.description.pbrt_parser import ParsedScene_Mojo
 from gonzales.scene.description.view_settings import CameraMatrices
 from gonzales.core.geometry import Resolution
 
-comptime _Psc = Pointer[ParsedScene_Mojo, MutUntrackedOrigin]
+comptime _Psc = Ptr[ParsedScene_Mojo]
 
 
 def _scene() -> _Psc:
@@ -19,9 +20,9 @@ def _scene() -> _Psc:
     var c2w = unsafe_alloc[Float32](16)
     for k in range(16):
         c2w[unsafe_offset=k] = Float32(k)
-    p[unsafe_offset=0].matrices = CameraMatrices(Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(), c2w)
-    p[unsafe_offset=0].frame.set_resolution(Resolution(Int32(8), Int32(4)))
-    p[unsafe_offset=0].samples_per_pixel = Int32(16); p[unsafe_offset=0].rng_seed = UInt64(1234)
+    p[].matrices = CameraMatrices(Ptr[Float32].unsafe_dangling(), c2w)
+    p[].frame.set_resolution(Resolution(Int32(8), Int32(4)))
+    p[].samples_per_pixel = Int32(16); p[].rng_seed = UInt64(1234)
     return p
 
 
@@ -83,7 +84,7 @@ def test_header_mismatch_refuses() raises:
     var path = String("/tmp/gz_ckpt_test_mm.ckpt")
     var psc = _scene()
     _write(path, psc)
-    psc[unsafe_offset=0].samples_per_pixel = Int32(32)
+    psc[].samples_per_pixel = Int32(32)
     var cfg = _cfg(path)
     cfg.resume = path
     var ck = Checkpoint(cfg, psc, "test")
@@ -101,20 +102,20 @@ def test_seed_adopted_without_cli_seed() raises:
     var path = String("/tmp/gz_ckpt_test_seed.ckpt")
     var psc = _scene()
     _write(path, psc)
-    psc[unsafe_offset=0].rng_seed = UInt64(99)
+    psc[].rng_seed = UInt64(99)
     var cfg = _cfg(path)
     cfg.resume = path
     checkpoint_adopt_seed(cfg, psc)
     _rm(path)
-    assert_equal(psc[unsafe_offset=0].rng_seed, UInt64(1234))
+    assert_equal(psc[].rng_seed, UInt64(1234))
 
 
 def test_truncated_refuses() raises:
     var path = String("/tmp/gz_ckpt_test_tr.ckpt")
     var psc = _scene()
     _write(path, psc)
-    _ = external_call["truncate", Int32, Pointer[UInt8, MutUntrackedOrigin], Int](
-        (path + "\0").unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](), 200)
+    _ = external_call["truncate", Int32, Ptr[UInt8], Int](
+        untracked((path + "\0").unsafe_ptr()), 200)
     var cfg = _cfg(path)
     cfg.resume = path
     var ck = Checkpoint(cfg, psc, "test")

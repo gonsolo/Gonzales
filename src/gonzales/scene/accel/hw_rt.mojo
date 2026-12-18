@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.math import ceildiv
 from max.gpu import global_idx
 from max.gpu.host import DeviceContext
@@ -44,15 +45,15 @@ def hw_trace_shadow(ctx: DeviceContext, rays: Int, results: Int, m: Int) raises 
 # state (ids[i] or i) // div, `stride` floats apart.
 @fieldwise_init
 struct RayTimes(TrivialRegisterPassable):
-    var time0: Pointer[Float32, MutUntrackedOrigin]
+    var time0: Ptr[Float32]
     var stride: Int64
-    var ids: Pointer[Int32, MutUntrackedOrigin]
+    var ids: Ptr[Int32]
     var div: Int64
     var fixed_time: Float32   # the time of every ray when time0 dangles
 
     @staticmethod
     def fixed(time: Float32) -> RayTimes:
-        return RayTimes(Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(), Int64(0), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+        return RayTimes(Ptr[Float32].unsafe_dangling(), Int64(0), Ptr[Int32].unsafe_dangling(),
                         Int64(1), time)
 
     @always_inline
@@ -64,9 +65,9 @@ struct RayTimes(TrivialRegisterPassable):
 
 # The moving instances the hardware structures leave out, traced in software at each ray's time; a nearer hit
 # replaces the hardware's in the interop layout, as an instance hit or (flag 4) a curve of one.
-def hw_motion_gpu(sd: SceneView, rays: Pointer[Float32, MutUntrackedOrigin], results: Pointer[Float32, MutUntrackedOrigin],
-                  time0: Pointer[Float32, MutUntrackedOrigin], stride: Int64, ids: Pointer[Int32, MutUntrackedOrigin], div: Int64,
-                  fixed_time: Float32, base_mesh: Pointer[Int32, MutUntrackedOrigin], n_meshes: Int64, any_hit: Int32, n: Int64):
+def hw_motion_gpu(sd: SceneView, rays: Ptr[Float32], results: Ptr[Float32],
+                  time0: Ptr[Float32], stride: Int64, ids: Ptr[Int32], div: Int64,
+                  fixed_time: Float32, base_mesh: Ptr[Int32], n_meshes: Int64, any_hit: Int32, n: Int64):
     var times = RayTimes(time0, stride, ids, div, fixed_time)
     var i = global_idx.x
     if i >= Int(n):
@@ -104,11 +105,11 @@ def hw_motion_gpu(sd: SceneView, rays: Pointer[Float32, MutUntrackedOrigin], res
 
 # Enqueues hw_motion_gpu after a hardware trace of m rays when the scene has moving instances.
 def hw_motion_pass(ctx: DeviceContext, sd: SceneView, rays: Int, results: Int, times: RayTimes,
-                   base_mesh: Pointer[Int32, MutUntrackedOrigin], n_meshes: Int, any_hit: Bool, m: Int) raises:
+                   base_mesh: Ptr[Int32], n_meshes: Int, any_hit: Bool, m: Int) raises:
     if sd.motion.n_moving == Int32(0) or m == 0:
         return
-    ctx.enqueue_function[hw_motion_gpu](sd, Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=rays),
-                                        Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=results),
+    ctx.enqueue_function[hw_motion_gpu](sd, Ptr[Float32](unsafe_from_address=rays),
+                                        Ptr[Float32](unsafe_from_address=results),
                                         times.time0, times.stride, times.ids, times.div, times.fixed_time, base_mesh,
                                         Int64(n_meshes), Int32(1) if any_hit else Int32(0), Int64(m),
                                         grid_dim=ceildiv(m, 256), block_dim=256)

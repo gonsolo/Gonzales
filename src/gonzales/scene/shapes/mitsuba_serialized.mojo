@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.memory.alloc import unsafe_alloc
 from std.subprocess import run
 from std.os.path import exists
@@ -46,17 +47,17 @@ struct MitsubaMesh(Movable):
         self.n_tris    = Int32(0)
 
 
-def _mit_ser_u32(buf: Pointer[UInt8, MutUntrackedOrigin], pos: Int) -> Int:
-    return Int((buf.unsafe_offset(pos)).unsafe_bitcast[UInt32]()[unsafe_offset=0])
+def _mit_ser_u32(buf: Ptr[UInt8], pos: Int) -> Int:
+    return Int((buf.unsafe_offset(pos)).unsafe_bitcast[UInt32]()[])
 
-def _mit_ser_u64(buf: Pointer[UInt8, MutUntrackedOrigin], pos: Int) -> Int:
-    return Int((buf.unsafe_offset(pos)).unsafe_bitcast[UInt64]()[unsafe_offset=0])
+def _mit_ser_u64(buf: Ptr[UInt8], pos: Int) -> Int:
+    return Int((buf.unsafe_offset(pos)).unsafe_bitcast[UInt64]()[])
 
-def _mit_ser_f32(buf: Pointer[UInt8, MutUntrackedOrigin], pos: Int) -> Float32:
-    return (buf.unsafe_offset(pos)).unsafe_bitcast[Float32]()[unsafe_offset=0]
+def _mit_ser_f32(buf: Ptr[UInt8], pos: Int) -> Float32:
+    return (buf.unsafe_offset(pos)).unsafe_bitcast[Float32]()[]
 
-def _mit_ser_f64(buf: Pointer[UInt8, MutUntrackedOrigin], pos: Int) -> Float64:
-    return (buf.unsafe_offset(pos)).unsafe_bitcast[Float64]()[unsafe_offset=0]
+def _mit_ser_f64(buf: Ptr[UInt8], pos: Int) -> Float64:
+    return (buf.unsafe_offset(pos)).unsafe_bitcast[Float64]()[]
 
 
 def load_mitsuba_serialized(path: String) -> MitsubaMesh:

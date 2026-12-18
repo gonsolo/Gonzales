@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.math import abs
 from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, assert_false, assert_equal, TestSuite
@@ -15,7 +16,7 @@ comptime EPS: Float32 = 1e-5
 def _close(a: Float32, b: Float32) -> Bool:
     return abs(a - b) < EPS
 
-def _buf(s: String) -> Pointer[UInt8, MutUntrackedOrigin]:
+def _buf(s: String) -> Ptr[UInt8]:
     """Copies a Mojo string literal into a fresh UInt8 buffer — mirrors the
     same String->buffer pattern __init__.mojo uses for argv, just for tests
     against the byte-level scan_* primitives directly (no PbrtScanner/file
@@ -26,7 +27,7 @@ def _buf(s: String) -> Pointer[UInt8, MutUntrackedOrigin]:
         b[unsafe_offset=i] = s.as_bytes()[i]
     return b
 
-def _buf0(s: String) -> Pointer[UInt8, MutUntrackedOrigin]:
+def _buf0(s: String) -> Ptr[UInt8]:
     """Like _buf, but null-terminated — needed by the _psc_streq/_psc_strncpy/
     _psc_type_is_* helpers, which (unlike scan_int/scan_float/...) take no
     explicit length and instead scan/index until a 0 byte or a fixed offset."""
@@ -37,7 +38,7 @@ def _buf0(s: String) -> Pointer[UInt8, MutUntrackedOrigin]:
     b[unsafe_offset=n] = UInt8(0)
     return b
 
-def _scanner_from_string(s: String) -> Pointer[PbrtScanner, MutUntrackedOrigin]:
+def _scanner_from_string(s: String) -> Ptr[PbrtScanner]:
     """Builds a PbrtScanner directly over an in-memory buffer, mirroring the
     helper of the same name in test_parser_integration.mojo — needed to drive
     ParamScanner, which is only ever handed a PbrtScanner handle, never raw
@@ -48,10 +49,10 @@ def _scanner_from_string(s: String) -> Pointer[PbrtScanner, MutUntrackedOrigin]:
         buf[unsafe_offset=i] = s.as_bytes()[i]
     buf[unsafe_offset=n] = UInt8(0)
     var handle = unsafe_alloc[PbrtScanner](1)
-    handle[unsafe_offset=0].buffer = buf
-    handle[unsafe_offset=0].total_bytes = Int32(n)
-    handle[unsafe_offset=0].cursor = Int32(0)
-    handle[unsafe_offset=0].is_at_end = Int32(0)
+    handle[].buffer = buf
+    handle[].total_bytes = Int32(n)
+    handle[].cursor = Int32(0)
+    handle[].is_at_end = Int32(0)
     return handle
 
 # ── scan_int ─────────────────────────────────────────────────────────────
@@ -77,8 +78,8 @@ def test_scan_float_every_exponent_form() raises:
         var handle = _scanner_from_string(String(text))
         var r = unsafe_alloc[Float32](1)
         assert_equal(scanner_scan_float(handle, r), Int32(1))
-        assert_true(_close(r[unsafe_offset=0], Float32(100000.0)))
-        assert_equal(handle[unsafe_offset=0].cursor, Int32(String(text).byte_length()))
+        assert_true(_close(r[], Float32(100000.0)))
+        assert_equal(handle[].cursor, Int32(String(text).byte_length()))
         r.unsafe_free()
         scanner_free(handle)
         n += 1
@@ -89,11 +90,11 @@ def test_scan_float_huge_exponent_is_fast_and_saturates() raises:
     var handle = _scanner_from_string(String("1e-99999999999999 1e99999999999999 0e99999"))
     var r = unsafe_alloc[Float32](1)
     _ = scanner_scan_float(handle, r)
-    assert_true(r[unsafe_offset=0] == Float32(0))
+    assert_true(r[] == Float32(0))
     _ = scanner_scan_float(handle, r)
-    assert_true(r[unsafe_offset=0] > Float32(1e30))
+    assert_true(r[] > Float32(1e30))
     _ = scanner_scan_float(handle, r)
-    assert_true(r[unsafe_offset=0] == Float32(0))
+    assert_true(r[] == Float32(0))
     r.unsafe_free()
     scanner_free(handle)
 
@@ -101,41 +102,41 @@ def test_scan_float_huge_exponent_is_fast_and_saturates() raises:
 def test_failed_string_parse_leaves_an_empty_string() raises:
     var src = _buf(String("not quoted"))
     var cur = unsafe_alloc[Int32](1)
-    cur[unsafe_offset=0] = Int32(0)
+    cur[] = Int32(0)
     var dst = unsafe_alloc[UInt8](8)
     for i in range(8):
         dst[unsafe_offset=i] = UInt8(65)
     assert_equal(parse_quoted_string(src, Int32(10), cur, dst, Int32(8)), Int32(-1))
-    assert_equal(dst[unsafe_offset=0], UInt8(0))
+    assert_equal(dst[], UInt8(0))
     cur.unsafe_free(); dst.unsafe_free(); src.unsafe_free()
 
 
 def test_scan_int_positive() raises:
     var buf = _buf("42")
-    var cur = unsafe_alloc[Int32](1); cur[unsafe_offset=0] = Int32(0)
+    var cur = unsafe_alloc[Int32](1); cur[] = Int32(0)
     var result = unsafe_alloc[Int32](1)
     var ok = scan_int(buf, Int32(2), cur, result)
     assert_true(ok == Int32(1))
-    assert_true(result[unsafe_offset=0] == Int32(42))
-    assert_true(cur[unsafe_offset=0] == Int32(2))
+    assert_true(result[] == Int32(42))
+    assert_true(cur[] == Int32(2))
     buf.unsafe_free(); cur.unsafe_free(); result.unsafe_free()
 
 def test_scan_int_negative() raises:
     var buf = _buf("-17")
-    var cur = unsafe_alloc[Int32](1); cur[unsafe_offset=0] = Int32(0)
+    var cur = unsafe_alloc[Int32](1); cur[] = Int32(0)
     var result = unsafe_alloc[Int32](1)
     var ok = scan_int(buf, Int32(3), cur, result)
     assert_true(ok == Int32(1))
-    assert_true(result[unsafe_offset=0] == Int32(-17))
+    assert_true(result[] == Int32(-17))
     buf.unsafe_free(); cur.unsafe_free(); result.unsafe_free()
 
 def test_scan_int_skips_leading_whitespace() raises:
     var buf = _buf("   7")
-    var cur = unsafe_alloc[Int32](1); cur[unsafe_offset=0] = Int32(0)
+    var cur = unsafe_alloc[Int32](1); cur[] = Int32(0)
     var result = unsafe_alloc[Int32](1)
     var ok = scan_int(buf, Int32(4), cur, result)
     assert_true(ok == Int32(1))
-    assert_true(result[unsafe_offset=0] == Int32(7))
+    assert_true(result[] == Int32(7))
     buf.unsafe_free(); cur.unsafe_free(); result.unsafe_free()
 
 def test_scan_int_failure_leaves_cursor_unchanged() raises:
@@ -143,49 +144,49 @@ def test_scan_int_failure_leaves_cursor_unchanged() raises:
     started — callers rely on this to detect "not an int" without having
     consumed anything from the stream."""
     var buf = _buf("abc")
-    var cur = unsafe_alloc[Int32](1); cur[unsafe_offset=0] = Int32(0)
+    var cur = unsafe_alloc[Int32](1); cur[] = Int32(0)
     var result = unsafe_alloc[Int32](1)
     var ok = scan_int(buf, Int32(3), cur, result)
     assert_true(ok == Int32(0))
-    assert_true(cur[unsafe_offset=0] == Int32(0))
+    assert_true(cur[] == Int32(0))
     buf.unsafe_free(); cur.unsafe_free(); result.unsafe_free()
 
 # ── scan_float ───────────────────────────────────────────────────────────
 
 def test_scan_float_decimal() raises:
     var buf = _buf("3.14")
-    var cur = unsafe_alloc[Int32](1); cur[unsafe_offset=0] = Int32(0)
+    var cur = unsafe_alloc[Int32](1); cur[] = Int32(0)
     var result = unsafe_alloc[Float32](1)
     var ok = scan_float(buf, Int32(4), cur, result)
     assert_true(ok == Int32(1))
-    assert_true(_close(result[unsafe_offset=0], Float32(3.14)))
+    assert_true(_close(result[], Float32(3.14)))
     buf.unsafe_free(); cur.unsafe_free(); result.unsafe_free()
 
 def test_scan_float_negative() raises:
     var buf = _buf("-0.5")
-    var cur = unsafe_alloc[Int32](1); cur[unsafe_offset=0] = Int32(0)
+    var cur = unsafe_alloc[Int32](1); cur[] = Int32(0)
     var result = unsafe_alloc[Float32](1)
     var ok = scan_float(buf, Int32(4), cur, result)
     assert_true(ok == Int32(1))
-    assert_true(_close(result[unsafe_offset=0], Float32(-0.5)))
+    assert_true(_close(result[], Float32(-0.5)))
     buf.unsafe_free(); cur.unsafe_free(); result.unsafe_free()
 
 def test_scan_float_exponent() raises:
     var buf = _buf("1.5e-2")
-    var cur = unsafe_alloc[Int32](1); cur[unsafe_offset=0] = Int32(0)
+    var cur = unsafe_alloc[Int32](1); cur[] = Int32(0)
     var result = unsafe_alloc[Float32](1)
     var ok = scan_float(buf, Int32(6), cur, result)
     assert_true(ok == Int32(1))
-    assert_true(_close(result[unsafe_offset=0], Float32(0.015)))
+    assert_true(_close(result[], Float32(0.015)))
     buf.unsafe_free(); cur.unsafe_free(); result.unsafe_free()
 
 def test_scan_float_bare_integer() raises:
     var buf = _buf("42")
-    var cur = unsafe_alloc[Int32](1); cur[unsafe_offset=0] = Int32(0)
+    var cur = unsafe_alloc[Int32](1); cur[] = Int32(0)
     var result = unsafe_alloc[Float32](1)
     var ok = scan_float(buf, Int32(2), cur, result)
     assert_true(ok == Int32(1))
-    assert_true(_close(result[unsafe_offset=0], Float32(42.0)))
+    assert_true(_close(result[], Float32(42.0)))
     buf.unsafe_free(); cur.unsafe_free(); result.unsafe_free()
 
 # ── count_floats / scan_floats (and the truncation semantics behind #42) ────
@@ -199,14 +200,14 @@ def test_count_floats_does_not_advance_cursor() raises:
 
 def test_scan_floats_reads_all_when_capacity_suffices() raises:
     var buf = _buf("1.5 2.5 3.5")
-    var cur = unsafe_alloc[Int32](1); cur[unsafe_offset=0] = Int32(0)
+    var cur = unsafe_alloc[Int32](1); cur[] = Int32(0)
     var dst = unsafe_alloc[Float32](8)
     var n = scan_floats(buf, Int32(11), cur, dst, Int32(8))
     assert_true(n == Int32(3))
-    assert_true(_close(dst[unsafe_offset=0], Float32(1.5)))
+    assert_true(_close(dst[], Float32(1.5)))
     assert_true(_close(dst[unsafe_offset=1], Float32(2.5)))
     assert_true(_close(dst[unsafe_offset=2], Float32(3.5)))
-    assert_true(cur[unsafe_offset=0] == Int32(11))  # cursor lands at end of buffer
+    assert_true(cur[] == Int32(11))  # cursor lands at end of buffer
     buf.unsafe_free(); cur.unsafe_free(); dst.unsafe_free()
 
 def test_scan_floats_truncates_at_max_count_and_leaves_cursor_mid_buffer() raises:
@@ -218,14 +219,14 @@ def test_scan_floats_truncates_at_max_count_and_leaves_cursor_mid_buffer() raise
     callers must size the destination via count_floats first rather than
     assume a fixed cap always fits."""
     var buf = _buf("1.5 2.5 3.5")
-    var cur = unsafe_alloc[Int32](1); cur[unsafe_offset=0] = Int32(0)
+    var cur = unsafe_alloc[Int32](1); cur[] = Int32(0)
     var dst = unsafe_alloc[Float32](2)
     var n = scan_floats(buf, Int32(11), cur, dst, Int32(2))
     assert_true(n == Int32(2))
-    assert_true(_close(dst[unsafe_offset=0], Float32(1.5)))
+    assert_true(_close(dst[], Float32(1.5)))
     assert_true(_close(dst[unsafe_offset=1], Float32(2.5)))
-    assert_true(cur[unsafe_offset=0] < Int32(11))       # did NOT reach the end...
-    assert_true(cur[unsafe_offset=0] == Int32(7))       # ...cursor sits right before "3.5"
+    assert_true(cur[] < Int32(11))       # did NOT reach the end...
+    assert_true(cur[] == Int32(7))       # ...cursor sits right before "3.5"
     buf.unsafe_free(); cur.unsafe_free(); dst.unsafe_free()
 
 # ── count_ints / scan_ints ──────────────────────────────────────────────────
@@ -237,23 +238,23 @@ def test_count_ints_does_not_advance_cursor() raises:
 
 def test_scan_ints_truncates_at_max_count() raises:
     var buf = _buf("1 2 3 4")
-    var cur = unsafe_alloc[Int32](1); cur[unsafe_offset=0] = Int32(0)
+    var cur = unsafe_alloc[Int32](1); cur[] = Int32(0)
     var dst = unsafe_alloc[Int32](2)
     var n = scan_ints(buf, Int32(7), cur, dst, Int32(2))
     assert_true(n == Int32(2))
-    assert_true(dst[unsafe_offset=0] == Int32(1))
+    assert_true(dst[] == Int32(1))
     assert_true(dst[unsafe_offset=1] == Int32(2))
-    assert_true(cur[unsafe_offset=0] < Int32(7))
+    assert_true(cur[] < Int32(7))
     buf.unsafe_free(); cur.unsafe_free(); dst.unsafe_free()
 
 # ── scan_char ────────────────────────────────────────────────────────────
 
 def test_scan_char_matches_and_advances() raises:
     var buf = _buf("  ]rest")
-    var cur = unsafe_alloc[Int32](1); cur[unsafe_offset=0] = Int32(0)
+    var cur = unsafe_alloc[Int32](1); cur[] = Int32(0)
     var ok = scan_char(buf, Int32(7), cur, UInt8(93))  # ']'
     assert_true(ok == Int32(1))
-    assert_true(cur[unsafe_offset=0] == Int32(3))
+    assert_true(cur[] == Int32(3))
     buf.unsafe_free(); cur.unsafe_free()
 
 def test_scan_char_no_match_advances_past_whitespace_only() raises:
@@ -261,29 +262,29 @@ def test_scan_char_no_match_advances_past_whitespace_only() raises:
     skipped (per the implementation), but the mismatching byte itself is
     not consumed."""
     var buf = _buf("  x")
-    var cur = unsafe_alloc[Int32](1); cur[unsafe_offset=0] = Int32(0)
+    var cur = unsafe_alloc[Int32](1); cur[] = Int32(0)
     var ok = scan_char(buf, Int32(3), cur, UInt8(93))  # ']', buffer has 'x'
     assert_true(ok == Int32(0))
-    assert_true(cur[unsafe_offset=0] == Int32(2))
+    assert_true(cur[] == Int32(2))
     buf.unsafe_free(); cur.unsafe_free()
 
 # ── scan_token ───────────────────────────────────────────────────────────
 
 def test_scan_token_reads_until_delimiter() raises:
     var buf = _buf("hello world")
-    var cur = unsafe_alloc[Int32](1); cur[unsafe_offset=0] = Int32(0)
-    var delims = unsafe_alloc[UInt8](1); delims[unsafe_offset=0] = UInt8(32)  # ' '
+    var cur = unsafe_alloc[Int32](1); cur[] = Int32(0)
+    var delims = unsafe_alloc[UInt8](1); delims[] = UInt8(32)  # ' '
     var out = unsafe_alloc[UInt8](32)
     var n = scan_token(buf, Int32(11), cur, delims, Int32(1), out, Int32(32))
     assert_true(n == Int32(5))
     assert_true(String(unsafe_from_utf8_ptr=out.as_imm()) == String("hello"))
-    assert_true(cur[unsafe_offset=0] == Int32(5))
+    assert_true(cur[] == Int32(5))
     buf.unsafe_free(); cur.unsafe_free(); delims.unsafe_free(); out.unsafe_free()
 
 def test_scan_token_at_end_returns_negative() raises:
     var buf = _buf("")
-    var cur = unsafe_alloc[Int32](1); cur[unsafe_offset=0] = Int32(0)
-    var delims = unsafe_alloc[UInt8](1); delims[unsafe_offset=0] = UInt8(32)
+    var cur = unsafe_alloc[Int32](1); cur[] = Int32(0)
+    var delims = unsafe_alloc[UInt8](1); delims[] = UInt8(32)
     var out = unsafe_alloc[UInt8](8)
     var n = scan_token(buf, Int32(0), cur, delims, Int32(1), out, Int32(8))
     assert_true(n == Int32(-1))
@@ -293,17 +294,17 @@ def test_scan_token_at_end_returns_negative() raises:
 
 def test_parse_quoted_string_basic() raises:
     var buf = _buf('"hello"')
-    var cur = unsafe_alloc[Int32](1); cur[unsafe_offset=0] = Int32(0)
+    var cur = unsafe_alloc[Int32](1); cur[] = Int32(0)
     var out = unsafe_alloc[UInt8](32)
     var n = parse_quoted_string(buf, Int32(7), cur, out, Int32(32))
     assert_true(n == Int32(5))
     assert_true(String(unsafe_from_utf8_ptr=out.as_imm()) == String("hello"))
-    assert_true(cur[unsafe_offset=0] == Int32(7))
+    assert_true(cur[] == Int32(7))
     buf.unsafe_free(); cur.unsafe_free(); out.unsafe_free()
 
 def test_parse_quoted_string_requires_opening_quote() raises:
     var buf = _buf("hello")
-    var cur = unsafe_alloc[Int32](1); cur[unsafe_offset=0] = Int32(0)
+    var cur = unsafe_alloc[Int32](1); cur[] = Int32(0)
     var out = unsafe_alloc[UInt8](32)
     var n = parse_quoted_string(buf, Int32(5), cur, out, Int32(32))
     assert_true(n == Int32(-1))
@@ -311,7 +312,7 @@ def test_parse_quoted_string_requires_opening_quote() raises:
 
 def test_parse_quoted_string_truncates_at_max_buf() raises:
     var buf = _buf('"abcdef"')
-    var cur = unsafe_alloc[Int32](1); cur[unsafe_offset=0] = Int32(0)
+    var cur = unsafe_alloc[Int32](1); cur[] = Int32(0)
     var out = unsafe_alloc[UInt8](4)
     var n = parse_quoted_string(buf, Int32(8), cur, out, Int32(4))
     assert_true(n == Int32(6))  # reports the true length...
@@ -336,7 +337,7 @@ def test_psc_streq_stops_at_null_terminator() raises:
     follow it — build a buffer where the bytes past the logical string
     spell something else entirely and confirm the match still succeeds."""
     var buf = unsafe_alloc[UInt8](6)
-    buf[unsafe_offset=0] = UInt8(104)  # 'h'
+    buf[] = UInt8(104)  # 'h'
     buf[unsafe_offset=1] = UInt8(105)  # 'i'
     buf[unsafe_offset=2] = UInt8(0)    # terminator
     buf[unsafe_offset=3] = UInt8(88)   # 'X' — garbage past the logical string
@@ -367,7 +368,7 @@ def test_psc_strncpy_truncates_and_null_terminates() raises:
     var src = _buf0("hello")
     var dst = unsafe_alloc[UInt8](3)
     _psc_strncpy(dst, src, Int32(3))
-    assert_true(dst[unsafe_offset=0] == UInt8(104))  # 'h'
+    assert_true(dst[] == UInt8(104))  # 'h'
     assert_true(dst[unsafe_offset=1] == UInt8(101))  # 'e'
     assert_true(dst[unsafe_offset=2] == UInt8(0))
     src.unsafe_free(); dst.unsafe_free()
@@ -376,7 +377,7 @@ def test_psc_strncpy_full_copy_when_capacity_suffices() raises:
     var src = _buf0("hi")
     var dst = unsafe_alloc[UInt8](8)
     _psc_strncpy(dst, src, Int32(8))
-    assert_true(dst[unsafe_offset=0] == UInt8(104))  # 'h'
+    assert_true(dst[] == UInt8(104))  # 'h'
     assert_true(dst[unsafe_offset=1] == UInt8(105))  # 'i'
     assert_true(dst[unsafe_offset=2] == UInt8(0))
     src.unsafe_free(); dst.unsafe_free()
@@ -435,7 +436,7 @@ def test_psc_blackbody_to_rgb_low_temp_is_red_dominant() raises:
     (and in fact zero blue, per the temp <= 1900 branch)."""
     var rgb = unsafe_alloc[Float32](3)
     _psc_blackbody_to_rgb(Float32(1000.0), rgb)
-    assert_true(rgb[unsafe_offset=0] > rgb[unsafe_offset=2])
+    assert_true(rgb[] > rgb[unsafe_offset=2])
     rgb.unsafe_free()
 
 def test_psc_blackbody_to_rgb_high_temp_is_blue_dominant() raises:
@@ -444,7 +445,7 @@ def test_psc_blackbody_to_rgb_high_temp_is_blue_dominant() raises:
     fit, not an exact numeric match (no simple closed form exists)."""
     var rgb = unsafe_alloc[Float32](3)
     _psc_blackbody_to_rgb(Float32(12000.0), rgb)
-    assert_true(rgb[unsafe_offset=2] >= rgb[unsafe_offset=0])
+    assert_true(rgb[unsafe_offset=2] >= rgb[])
     rgb.unsafe_free()
 
 # ── ParamScanner ─────────────────────────────────────────────────────────

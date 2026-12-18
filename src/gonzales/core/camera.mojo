@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.math import sqrt, abs, tan
 from gonzales.core.geometry import Vec3f, Point3f, Ray, Point2f, Vec2f, Point2i, Resolution, dot, cross
 from gonzales.core.rng import mix_bits_u64
@@ -21,30 +22,30 @@ def camera_image_to_solid_angle(pixel_scale: Float32, cos_at_camera: Float32) ->
 
 struct Camera(TrivialRegisterPassable):
     """Non-owning view of the camera: its matrices (16 Float32, column-major) and lens."""
-    var _r2c: Pointer[Float32, MutUntrackedOrigin]   # rasterToCamera, projective
-    var _c2w: Pointer[Float32, MutUntrackedOrigin]   # cameraToWorld
-    var _w2c: Pointer[Float32, MutUntrackedOrigin]   # its inverse, projection only
-    var _c2r: Pointer[Float32, MutUntrackedOrigin]   # 3x3 row-major inverse of raster->camera, projection only
+    var _r2c: Ptr[Float32]   # rasterToCamera, projective
+    var _c2w: Ptr[Float32]   # cameraToWorld
+    var _w2c: Ptr[Float32]   # its inverse, projection only
+    var _c2r: Ptr[Float32]   # 3x3 row-major inverse of raster->camera, projection only
     var _lens: ThinLens
 
     @always_inline
-    def __init__(out self, r2c: Pointer[Float32, MutUntrackedOrigin], c2w: Pointer[Float32, MutUntrackedOrigin],
+    def __init__(out self, r2c: Ptr[Float32], c2w: Ptr[Float32],
                  lens: ThinLens = ThinLens.pinhole()):
         self._r2c = r2c
         self._c2w = c2w
-        self._w2c = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
-        self._c2r = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
+        self._w2c = Ptr[Float32].unsafe_dangling()
+        self._c2r = Ptr[Float32].unsafe_dangling()
         self._lens = lens
 
     @staticmethod
     @always_inline
-    def for_projection(c2w: Pointer[Float32, MutUntrackedOrigin], w2c: Pointer[Float32, MutUntrackedOrigin],
-                       c2r: Pointer[Float32, MutUntrackedOrigin]) -> Camera:
+    def for_projection(c2w: Ptr[Float32], w2c: Ptr[Float32],
+                       c2r: Ptr[Float32]) -> Camera:
         """A camera that only projects world points onto the film: it casts no rays."""
-        return Camera(Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(), c2w).with_inverses(w2c, c2r)
+        return Camera(Ptr[Float32].unsafe_dangling(), c2w).with_inverses(w2c, c2r)
 
     @always_inline
-    def with_inverses(self, w2c: Pointer[Float32, MutUntrackedOrigin], c2r: Pointer[Float32, MutUntrackedOrigin]) -> Camera:
+    def with_inverses(self, w2c: Ptr[Float32], c2r: Ptr[Float32]) -> Camera:
         var out = self
         out._w2c = w2c
         out._c2r = c2r
@@ -60,19 +61,19 @@ struct Camera(TrivialRegisterPassable):
     def lens(self) -> ThinLens:
         return self._lens
 
-    def raster_data(self) -> Pointer[Float32, MutUntrackedOrigin]:
+    def raster_data(self) -> Ptr[Float32]:
         """For uploads only."""
         return self._r2c
 
-    def pose_data(self) -> Pointer[Float32, MutUntrackedOrigin]:
+    def pose_data(self) -> Ptr[Float32]:
         """For uploads only."""
         return self._c2w
 
-    def write_inverses(self, w2c: Pointer[Float32, MutUntrackedOrigin], c2r: Pointer[Float32, MutUntrackedOrigin]):
+    def write_inverses(self, w2c: Ptr[Float32], c2r: Ptr[Float32]):
         """The 16 and 9 floats that with_inverses views."""
         _ = matrix_invert(self._c2w, w2c)
         var r2c = self._r2c
-        var a0 = r2c[unsafe_offset=0]; var a1 = r2c[unsafe_offset=4]; var a2 = r2c[unsafe_offset=12]
+        var a0 = r2c[]; var a1 = r2c[unsafe_offset=4]; var a2 = r2c[unsafe_offset=12]
         var b0 = r2c[unsafe_offset=1]; var b1 = r2c[unsafe_offset=5]; var b2 = r2c[unsafe_offset=13]
         var g0 = r2c[unsafe_offset=2]; var g1 = r2c[unsafe_offset=6]; var g2 = r2c[unsafe_offset=14]
         var d0 = b1*g2 - b2*g1
@@ -80,7 +81,7 @@ struct Camera(TrivialRegisterPassable):
         var d2 = b0*g1 - b1*g0
         var det = a0*d0 - a1*d1 + a2*d2
         var idet = Float32(1) / det if abs(det) > Float32(1e-20) else Float32(0)
-        c2r[unsafe_offset=0] =  d0*idet; c2r[unsafe_offset=1] = -(a1*g2 - a2*g1)*idet; c2r[unsafe_offset=2] =  (a1*b2 - a2*b1)*idet
+        c2r[] =  d0*idet; c2r[unsafe_offset=1] = -(a1*g2 - a2*g1)*idet; c2r[unsafe_offset=2] =  (a1*b2 - a2*b1)*idet
         c2r[unsafe_offset=3] = -d1*idet; c2r[unsafe_offset=4] =  (a0*g2 - a2*g0)*idet; c2r[unsafe_offset=5] = -(a0*b2 - a2*b0)*idet
         c2r[unsafe_offset=6] =  d2*idet; c2r[unsafe_offset=7] = -(a0*g1 - a1*g0)*idet; c2r[unsafe_offset=8] =  (a0*b1 - a1*b0)*idet
 
@@ -92,7 +93,7 @@ struct Camera(TrivialRegisterPassable):
 
     @always_inline
     def right(self) -> Vec3f:
-        return Vec3f(self._c2w[unsafe_offset=0], self._c2w[unsafe_offset=1], self._c2w[unsafe_offset=2])
+        return Vec3f(self._c2w[], self._c2w[unsafe_offset=1], self._c2w[unsafe_offset=2])
 
     @always_inline
     def up(self) -> Vec3f:
@@ -104,7 +105,7 @@ struct Camera(TrivialRegisterPassable):
 
     def set_pose(self, right: Vec3f, up: Vec3f, forward: Vec3f, position: Point3f):
         var c2w = self._c2w
-        c2w[unsafe_offset=0] = right.x;     c2w[unsafe_offset=1] = right.y;     c2w[unsafe_offset=2] = right.z;     c2w[unsafe_offset=3] = Float32(0)
+        c2w[] = right.x;     c2w[unsafe_offset=1] = right.y;     c2w[unsafe_offset=2] = right.z;     c2w[unsafe_offset=3] = Float32(0)
         c2w[unsafe_offset=4] = up.x;        c2w[unsafe_offset=5] = up.y;        c2w[unsafe_offset=6] = up.z;        c2w[unsafe_offset=7] = Float32(0)
         c2w[unsafe_offset=8] = forward.x;   c2w[unsafe_offset=9] = forward.y;   c2w[unsafe_offset=10] = forward.z;  c2w[unsafe_offset=11] = Float32(0)
         c2w[unsafe_offset=12] = position.x; c2w[unsafe_offset=13] = position.y; c2w[unsafe_offset=14] = position.z; c2w[unsafe_offset=15] = Float32(1)
@@ -120,7 +121,7 @@ struct Camera(TrivialRegisterPassable):
     def raster_to_camera(self, x: Float32, y: Float32) -> Vec3f:
         """The camera-space point of a film position, not normalized."""
         var r2c = self._r2c
-        var cx = r2c[unsafe_offset=0]*x + r2c[unsafe_offset=4]*y + r2c[unsafe_offset=12]
+        var cx = r2c[]*x + r2c[unsafe_offset=4]*y + r2c[unsafe_offset=12]
         var cy = r2c[unsafe_offset=1]*x + r2c[unsafe_offset=5]*y + r2c[unsafe_offset=13]
         var cz = r2c[unsafe_offset=2]*x + r2c[unsafe_offset=6]*y + r2c[unsafe_offset=14]
         var cw = r2c[unsafe_offset=3]*x + r2c[unsafe_offset=7]*y + r2c[unsafe_offset=15]
@@ -137,14 +138,14 @@ struct Camera(TrivialRegisterPassable):
     @always_inline
     def lens_point(self, lx: Float32, ly: Float32) -> Point3f:
         var c2w = self._c2w
-        return Point3f(c2w[unsafe_offset=0]*lx + c2w[unsafe_offset=4]*ly + c2w[unsafe_offset=12],
+        return Point3f(c2w[]*lx + c2w[unsafe_offset=4]*ly + c2w[unsafe_offset=12],
                        c2w[unsafe_offset=1]*lx + c2w[unsafe_offset=5]*ly + c2w[unsafe_offset=13],
                        c2w[unsafe_offset=2]*lx + c2w[unsafe_offset=6]*ly + c2w[unsafe_offset=14])
 
     @always_inline
     def _rotate(self, cx: Float32, cy: Float32, cz: Float32) -> Vec3f:
         var c2w = self._c2w
-        return Vec3f(c2w[unsafe_offset=0]*cx + c2w[unsafe_offset=4]*cy + c2w[unsafe_offset=8]*cz,
+        return Vec3f(c2w[]*cx + c2w[unsafe_offset=4]*cy + c2w[unsafe_offset=8]*cz,
                      c2w[unsafe_offset=1]*cx + c2w[unsafe_offset=5]*cy + c2w[unsafe_offset=9]*cz,
                      c2w[unsafe_offset=2]*cx + c2w[unsafe_offset=6]*cy + c2w[unsafe_offset=10]*cz)
 
@@ -204,7 +205,7 @@ struct Camera(TrivialRegisterPassable):
         var focal_distance = self._lens.focal_distance if self._lens.radius > Float32(0) else Float32(0)
         # world -> camera
         var px = p_world[0]; var py = p_world[1]; var pz = p_world[2]
-        var cx = w2c[unsafe_offset=0]*px + w2c[unsafe_offset=4]*py + w2c[unsafe_offset=8]*pz  + w2c[unsafe_offset=12]
+        var cx = w2c[]*px + w2c[unsafe_offset=4]*py + w2c[unsafe_offset=8]*pz  + w2c[unsafe_offset=12]
         var cy = w2c[unsafe_offset=1]*px + w2c[unsafe_offset=5]*py + w2c[unsafe_offset=9]*pz  + w2c[unsafe_offset=13]
         var cz = w2c[unsafe_offset=2]*px + w2c[unsafe_offset=6]*py + w2c[unsafe_offset=10]*pz + w2c[unsafe_offset=14]
         cx -= lx; cy -= ly
@@ -219,7 +220,7 @@ struct Camera(TrivialRegisterPassable):
             var ft = focal_distance / cz
             cx = lx + cx * ft; cy = ly + cy * ft; cz = focal_distance
         # camera-space direction -> (filmX, filmY): q = C2R . c, then divide
-        var q0 = c2r[unsafe_offset=0]*cx + c2r[unsafe_offset=1]*cy + c2r[unsafe_offset=2]*cz
+        var q0 = c2r[]*cx + c2r[unsafe_offset=1]*cy + c2r[unsafe_offset=2]*cz
         var q1 = c2r[unsafe_offset=3]*cx + c2r[unsafe_offset=4]*cy + c2r[unsafe_offset=5]*cz
         var q2 = c2r[unsafe_offset=6]*cx + c2r[unsafe_offset=7]*cy + c2r[unsafe_offset=8]*cz
         if abs(q2) <= Float32(1e-12):
@@ -241,7 +242,7 @@ struct Camera(TrivialRegisterPassable):
         var wz = world.z - c2w[unsafe_offset=14]
         var dist = sqrt(wx*wx + wy*wy + wz*wz)
         var w = Vec3f(wx, wy, wz)
-        var a = Vec3f(c2w[unsafe_offset=0], c2w[unsafe_offset=1], c2w[unsafe_offset=2])
+        var a = Vec3f(c2w[], c2w[unsafe_offset=1], c2w[unsafe_offset=2])
         var b = Vec3f(c2w[unsafe_offset=4], c2w[unsafe_offset=5], c2w[unsafe_offset=6])
         var c = Vec3f(c2w[unsafe_offset=8], c2w[unsafe_offset=9], c2w[unsafe_offset=10])
         var idet = Float32(1) / dot(a, cross(b, c))   # inverse of the 3x3 part, also with scale or shear
@@ -249,7 +250,7 @@ struct Camera(TrivialRegisterPassable):
         if P.z <= Float32(0):
             return (False, Float32(0), Float32(0), dist)
         # Raster -> camera is linear in (x, y, 1) up to a positive scale; invert it for P.
-        var c0 = Vec3f(r2c[unsafe_offset=0], r2c[unsafe_offset=1], r2c[unsafe_offset=2])
+        var c0 = Vec3f(r2c[], r2c[unsafe_offset=1], r2c[unsafe_offset=2])
         var c1 = Vec3f(r2c[unsafe_offset=4], r2c[unsafe_offset=5], r2c[unsafe_offset=6])
         var c2 = Vec3f(r2c[unsafe_offset=12], r2c[unsafe_offset=13], r2c[unsafe_offset=14])
         var det = dot(c0, cross(c1, c2))
@@ -267,12 +268,12 @@ def gen_primary_ray_state(
     pixel: Point2i, si: Int32,
     log2spp: Int, n_base4: Int,
     rng_seed: UInt64,   # the one render seed: PCG and the Sobol scramble both come from it
-    sobol_matrices: Pointer[UInt32, MutUntrackedOrigin],
+    sobol_matrices: Ptr[UInt32],
     camera: Camera,
     filter_norm_x: Float32, filter_sigma: Float32, filter_support_x: Float32,
     filter_norm_y: Float32, filter_support_y: Float32,
     filter_type: Int32 = Int32(0),
-    filter_lut: Pointer[Float32, MutUntrackedOrigin] = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+    filter_lut: Ptr[Float32] = Ptr[Float32].unsafe_dangling(),
     sobol_pixel_part: Int64 = Int64(-1),   # sobol_index_pixel_part for this pixel, when the caller loops samples; -1 = compute
 ) -> Tuple[Ray, UInt64, UInt64, UInt64, SampledWavelengths, UInt32]:
     """Shared Sobol + filter + camera-transform primary ray generator.

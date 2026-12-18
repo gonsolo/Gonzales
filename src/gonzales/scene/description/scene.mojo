@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.collections import List, Array
 from std.ffi import external_call
 from gonzales.core.geometry import Resolution
@@ -141,7 +142,7 @@ struct Scene(Movable):
             if Int(il.cdf_ptr) != 0:
                 il.cdf_ptr.unsafe_free()
             _ = external_call["free_texture_rgb", Int32,
-                Pointer[Float32, MutUntrackedOrigin]](il.pixels_ptr)
+                Ptr[Float32]](il.pixels_ptr)
         # All List[T] fields are freed automatically after __del__ body.
 
     fn n_pixels(self) -> Int:
@@ -161,7 +162,7 @@ struct Scene(Movable):
             materialCount     = Int64(len(self.materials)),
             areaLights        = self.area_lights.unsafe_ptr(),
             areaLightCount    = Int64(len(self.area_lights)),
-            textures          = Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
+            textures          = Ptr[Ptr[UInt8]].unsafe_dangling(),
             textureCount      = Int64(len(self.tex_filenames)),
             distantLights     = self.distant_lights.unsafe_ptr(),
             distantLightCount = Int64(len(self.distant_lights)),
@@ -181,9 +182,9 @@ struct Scene(Movable):
             clamp             = SIMD[DType.float32, 2](0),
             curveRoot         = Int32(-1),
             curveBvh          = CurveBvh.none(),
-            walkNodesArr      = Pointer[Pointer[BVH2Node, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-            walkPrimsArr      = Pointer[Pointer[PrimId, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling(),
-            walkBvhOfMesh     = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+            walkNodesArr      = Ptr[Ptr[BVH2Node]].unsafe_dangling(),
+            walkPrimsArr      = Ptr[Ptr[PrimId]].unsafe_dangling(),
+            walkBvhOfMesh     = Ptr[Int32].unsafe_dangling(),
             bvh4              = BVH4.none(),
-            sharedCtx         = Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling(),
+            sharedCtx         = Ptr[UInt8].unsafe_dangling(),
         )

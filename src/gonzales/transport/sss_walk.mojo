@@ -1,4 +1,5 @@
 """A subsurface walk: the hop from a boundary's entry to its exit, shared by every integrator."""
+from gonzales.core.ptr import Ptr, untracked
 from gonzales.scene.shapes.motion import MotionTable
 from gonzales.scene.accel.bvh import traverse_bvh2_core_defer_curves, SceneView
 from gonzales.core.geometry import Frame, Point3f, Vec3f, _is_real_ptr, cross, dot, face_toward, offset_point, Point2f
@@ -83,7 +84,7 @@ struct SssExit(TrivialRegisterPassable):
 
 
 @always_inline
-def sss_walker_begin(ps: Pointer[PathState, MutUntrackedOrigin], ray: Ray, walk: SssWalk, wl: SampledWavelengths, pcg: PCG32, time: Float32):
+def sss_walker_begin(ps: Ptr[PathState], ray: Ray, walk: SssWalk, wl: SampledWavelengths, pcg: PCG32, time: Float32):
     """A walker's state at its entry, for _sss_walk_step."""
     ps[].ray = ray
     ps[].sss = walk
@@ -97,21 +98,21 @@ def sss_walker_begin(ps: Pointer[PathState, MutUntrackedOrigin], ray: Ray, walk:
 
 
 @always_inline
-def sss_walker_walking(ps: Pointer[PathState, MutUntrackedOrigin]) -> Bool:
+def sss_walker_walking(ps: Ptr[PathState]) -> Bool:
     return ps[].active != 0 and ps[].sss.mesh >= Int32(0)
 
 
 @always_inline
-def sss_walker_advance[steps: Int](ref sd: SceneView, walkers: Pointer[PathState, MutUntrackedOrigin],
-                                   hits: Pointer[Intersection, MutUntrackedOrigin], i: Int) -> Bool:
+def sss_walker_advance[steps: Int](ref sd: SceneView, walkers: Ptr[PathState],
+                                   hits: Ptr[Intersection], i: Int) -> Bool:
     """Up to `steps` steps of walker i, its pending segment traced first, in private copies (global loads after stores
     cost each step); True once the walk is over."""
     var state = Array[PathState, 1](fill=walkers[unsafe_offset=i])
     var store = Array[Intersection, 1](fill=hits[unsafe_offset=i])
     var ps = state.unsafe_ptr()
     var h = store.unsafe_ptr()
-    _sss_walk_trace(sd, ps[].sss, ps[].ray, h.unsafe_origin_cast[MutUntrackedOrigin](), sd.motion.at(ps[].time))
-    _sss_walk_step[steps](ps.unsafe_origin_cast[MutUntrackedOrigin](), h.unsafe_origin_cast[MutUntrackedOrigin](), 0, sd)
+    _sss_walk_trace(sd, ps[].sss, ps[].ray, untracked(h), sd.motion.at(ps[].time))
+    _sss_walk_step[steps](untracked(ps), untracked(h), 0, sd)
     walkers[unsafe_offset=i] = ps[]
     hits[unsafe_offset=i] = h[]
     return not sss_walker_walking(walkers.unsafe_offset(i))
@@ -140,15 +141,15 @@ def sss_walk_to_exit(ref sd: SceneView, mat: Material, inter: Intersection, hit:
     var store = Array[Intersection, 1](fill=inter)
     var ps = state.unsafe_ptr()   # tracked: keep state and store alive while read
     var hits = store.unsafe_ptr()
-    sss_walker_begin(ps.unsafe_origin_cast[MutUntrackedOrigin](), ray, walk, wl, pcg, motion.time)
-    _sss_walk_trace(sd, walk, ray, hits.unsafe_origin_cast[MutUntrackedOrigin](), motion)
-    _sss_walk_step(ps.unsafe_origin_cast[MutUntrackedOrigin](), hits.unsafe_origin_cast[MutUntrackedOrigin](), 0, sd)
+    sss_walker_begin(untracked(ps), ray, walk, wl, pcg, motion.time)
+    _sss_walk_trace(sd, walk, ray, untracked(hits), motion)
+    _sss_walk_step(untracked(ps), untracked(hits), 0, sd)
     pcg.state = ps[].pcgState
-    return sss_walker_exit(sd, ps[], hits[unsafe_offset=0])
+    return sss_walker_exit(sd, ps[], hits[])
 
 
 @always_inline
-def _sss_walk_trace(ref sd: SceneView, walk: SssWalk, ray: Ray, store: Pointer[Intersection, MutUntrackedOrigin], motion: MotionTable):
+def _sss_walk_trace(ref sd: SceneView, walk: SssWalk, ray: Ray, store: Ptr[Intersection], motion: MotionTable):
     """One segment of a walk: in the mesh's own BVH when it has one."""
     var local_bvh = -1
     if _is_real_ptr(sd.walkBvhOfMesh) and walk.instance < Int32(0):
@@ -157,18 +158,18 @@ def _sss_walk_trace(ref sd: SceneView, walk: SssWalk, ray: Ray, store: Pointer[I
         traverse_bvh2_core_defer_curves[False, False, False](
             sd.walkNodesArr[unsafe_offset=local_bvh], sd.walkPrimsArr[unsafe_offset=local_bvh], sd.meshes, sd.curves,
             ray, Float32(1.0e38), store,
-            Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), motion=motion)
+            Ptr[Int32].unsafe_dangling(), Ptr[Int32].unsafe_dangling(), motion=motion)
     else:
         traverse_bvh2_core_defer_curves[False, True, False](
             sd.bvh2Nodes, sd.primIds, sd.meshes, sd.curves, ray, Float32(1.0e38),
             store,
-            Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(),
+            Ptr[Int32].unsafe_dangling(), Ptr[Int32].unsafe_dangling(),
             sd.blasNodesArr, sd.blasPrimIdsArr, sd.instances, motion=motion)
 
 
 # Traces a walk's later segments: the software BVH (BvhWalkTracer) or the RT cores.
 trait WalkTracer(TrivialRegisterPassable):
-    def trace(self, ref sd: SceneView, walk: SssWalk, ray: Ray, store: Pointer[Intersection, MutUntrackedOrigin], motion: MotionTable):
+    def trace(self, ref sd: SceneView, walk: SssWalk, ray: Ray, store: Ptr[Intersection], motion: MotionTable):
         ...
 
 struct BvhWalkTracer(WalkTracer):
@@ -176,14 +177,14 @@ struct BvhWalkTracer(WalkTracer):
         pass
 
     @always_inline
-    def trace(self, ref sd: SceneView, walk: SssWalk, ray: Ray, store: Pointer[Intersection, MutUntrackedOrigin], motion: MotionTable):
+    def trace(self, ref sd: SceneView, walk: SssWalk, ray: Ray, store: Ptr[Intersection], motion: MotionTable):
         _sss_walk_trace(sd, walk, ray, store, motion)
 
 
 @always_inline
 def _sss_walk_step[steps: Int = 256](
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    intersections: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    intersections: Ptr[Intersection],
     i: Int,
     ref sd: SceneView,
 ):
@@ -194,8 +195,8 @@ def _sss_walk_step[steps: Int = 256](
 # address, which copies the whole descriptor to local memory per thread.
 @always_inline
 def _sss_walk_step[steps: Int, T: WalkTracer](
-    paths: Pointer[PathState, MutUntrackedOrigin],
-    intersections: Pointer[Intersection, MutUntrackedOrigin],
+    paths: Ptr[PathState],
+    intersections: Ptr[Intersection],
     i: Int,
     ref sd: SceneView,
     tracer: T,
@@ -226,7 +227,7 @@ def _sss_walk_step[steps: Int, T: WalkTracer](
     var ray = path_ptr[].ray
     for it in range(steps):
         if it > 0:
-            tracer.trace(sd, walk, ray, store.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](), sd.motion.at(path_ptr[].time))
+            tracer.trace(sd, walk, ray, untracked(store.unsafe_ptr()), sd.motion.at(path_ptr[].time))
         var step = path_ptr[].sss.steps
         if step >= Int32(_SSS_MAX_STEPS):
             path_ptr[].active = 0   # Cycles' BSSRDF_MAX_BOUNCES: a walk this long is given up

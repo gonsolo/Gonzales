@@ -1,4 +1,5 @@
 """The camera and film settings of a parsed scene. The scene cache stores them as raw memory: the field order is fixed."""
+from gonzales.core.ptr import Ptr
 from std.math import tan
 from std.memory.alloc import unsafe_alloc
 from gonzales.core.camera import Camera
@@ -8,7 +9,7 @@ from gonzales.core.transform import matrix_multiply, matrix_invert
 
 
 def make_perspective_matrix(fov_deg: Float32, near: Float32,
-                         dst: Pointer[Float32, MutUntrackedOrigin]):
+                         dst: Ptr[Float32]):
     var half_rad = fov_deg * PI / Float32(360)
     var inv_tan = Float32(1) / tan(half_rad)
     var far = fov_deg
@@ -16,7 +17,7 @@ def make_perspective_matrix(fov_deg: Float32, near: Float32,
     var t23 = -(far * near) / (far - near)
     for i in range(16):
         dst[unsafe_offset=i] = Float32(0)
-    dst[unsafe_offset=0]  = inv_tan
+    dst[]  = inv_tan
     dst[unsafe_offset=5]  = inv_tan
     dst[unsafe_offset=10] = t22
     dst[unsafe_offset=11] = Float32(1)
@@ -25,14 +26,14 @@ def make_perspective_matrix(fov_deg: Float32, near: Float32,
 def make_screen_to_raster(fw: Int32, fh: Int32,
                                smin_x: Float32, smax_x: Float32,
                                smin_y: Float32, smax_y: Float32,
-                               dst: Pointer[Float32, MutUntrackedOrigin]):
+                               dst: Ptr[Float32]):
     var sx = Float32(fw) / (smax_x - smin_x)
     var sy = Float32(fh) / (smin_y - smax_y)
     var tx = -smin_x * sx
     var ty = -smax_y * sy
     for i in range(16):
         dst[unsafe_offset=i] = Float32(0)
-    dst[unsafe_offset=0]  = sx
+    dst[]  = sx
     dst[unsafe_offset=5]  = sy
     dst[unsafe_offset=10] = Float32(1)
     dst[unsafe_offset=15] = Float32(1)
@@ -43,8 +44,8 @@ def make_screen_to_raster(fw: Int32, fh: Int32,
 @fieldwise_init
 struct CameraMatrices(TrivialRegisterPassable):
     """Owns rasterToCamera and cameraToWorld, 16 floats each, column-major; free() releases them."""
-    var _raster_to_camera: Pointer[Float32, MutUntrackedOrigin]
-    var _camera_to_world:  Pointer[Float32, MutUntrackedOrigin]
+    var _raster_to_camera: Ptr[Float32]
+    var _camera_to_world:  Ptr[Float32]
 
     def view(self) -> Camera:
         """A pinhole view of the matrices."""
@@ -54,7 +55,7 @@ struct CameraMatrices(TrivialRegisterPassable):
         for i in range(16):
             self._camera_to_world[unsafe_offset=i] = other._camera_to_world[unsafe_offset=i]
 
-    def set_world_to_camera(self, world_to_camera: Pointer[Float32, MutUntrackedOrigin]):
+    def set_world_to_camera(self, world_to_camera: Ptr[Float32]):
         _ = matrix_invert(world_to_camera, self._camera_to_world)
 
     def project(self, fov_degrees: Float32, res: Resolution):
@@ -163,10 +164,10 @@ struct FilmSensor(TrivialRegisterPassable):
     var _exposure_time: Float32
     var _white_balance: SIMD[DType.float32, 16]   # 3x3 row-major in lanes 0..8
     var _max_component: Float32
-    var _filename:      Pointer[UInt8, MutUntrackedOrigin]
+    var _filename:      Ptr[UInt8]
 
     def __init__(out self, iso: Float32, exposure_time: Float32, white_balance: SIMD[DType.float32, 16],
-                 max_component: Float32, filename: Pointer[UInt8, MutUntrackedOrigin]):
+                 max_component: Float32, filename: Ptr[UInt8]):
         self._iso = iso
         self._exposure_time = exposure_time
         self._white_balance = white_balance
@@ -195,10 +196,10 @@ struct FilmSensor(TrivialRegisterPassable):
             return Float32(0)
         return self._max_component / scale
 
-    def filename(self) -> Pointer[UInt8, MutUntrackedOrigin]:
+    def filename(self) -> Ptr[UInt8]:
         return self._filename
 
-    def set_filename(mut self, filename: Pointer[UInt8, MutUntrackedOrigin]):
+    def set_filename(mut self, filename: Ptr[UInt8]):
         self._filename = filename
 
     def free(mut self):

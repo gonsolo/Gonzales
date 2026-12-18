@@ -8,6 +8,7 @@
 #
 # One shared shard suffices: guide_record adds atomically, so the CPU driver's per-thread shards are not needed.
 
+from gonzales.core.ptr import Ptr, untracked
 from std.memory import Pointer
 from std.sys.info import size_of
 from max.gpu.host import DeviceBuffer
@@ -16,18 +17,18 @@ from gonzales.transport.guide import GuideGrid, guide_is_active, null_guide
 
 
 def _device_copy[T: AnyType](
-    mut handle: GpuSceneHandle, src: Pointer[T, MutUntrackedOrigin], count: Int,
-) raises -> Pointer[T, MutUntrackedOrigin]:
+    mut handle: GpuSceneHandle, src: Ptr[T], count: Int,
+) raises -> Ptr[T]:
     """Upload `count` elements into a new device buffer the handle keeps alive; returns its device address."""
     var buf = handle.ctx.enqueue_create_buffer[DType.uint8](count * size_of[T]())
     handle.ctx.enqueue_copy(buf, src.unsafe_bitcast[UInt8]())
-    var dev = buf.unsafe_ptr().unsafe_bitcast[T]().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+    var dev = untracked(buf.unsafe_ptr().unsafe_bitcast[T]())
     handle.guide_bufs.append(buf^)
     return dev
 
 
 def gpu_guide_begin(
-    handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], read_tree: GuideGrid, shard: GuideGrid,
+    handle: Ptr[GpuSceneHandle], read_tree: GuideGrid, shard: GuideGrid,
 ) raises:
     """Make `read_tree` (null_guide() in the first iteration) readable and the host `shard` writable by the kernels."""
     handle[].guide_bufs = List[DeviceBuffer[DType.uint8]]()
@@ -43,7 +44,7 @@ def gpu_guide_begin(
     handle[].ctx.synchronize()
 
 
-def gpu_guide_end(handle: Pointer[GpuSceneHandle, MutUntrackedOrigin], shard: GuideGrid) raises:
+def gpu_guide_end(handle: Ptr[GpuSceneHandle], shard: GuideGrid) raises:
     """Download what the iteration recorded into the host `shard` and release the device copies."""
     handle[].ctx.synchronize()
     var n = len(handle[].guide_bufs)               # the shard's snodes and dnodes are always the last two buffers

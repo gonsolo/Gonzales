@@ -1,4 +1,5 @@
 """Jensen and Buhler 2002's irradiance samples on translucent surfaces and their hierarchical dipole integral."""
+from gonzales.core.ptr import Ptr, untracked
 from std.math import floor, max, min, sqrt
 from std.memory import MutOpaquePointer
 from std.memory.alloc import unsafe_alloc
@@ -31,22 +32,22 @@ struct IrradianceCache(TrivialRegisterPassable, DevicePassable):
     `lx` holds each point's radiance through the boundary's exit lobe for the current pass, E_t / (c pi): the lobe at
     the camera hit carries the same 1 / (c pi), so A * lx stands in for A * E_t in the dipole sum."""
     var n: Int
-    var pos: Pointer[Point3f, MutUntrackedOrigin]
-    var nrm: Pointer[Vec3f, MutUntrackedOrigin]
-    var mat: Pointer[Int32, MutUntrackedOrigin]
-    var area: Pointer[Float32, MutUntrackedOrigin]
-    var eta: Pointer[Float32, MutUntrackedOrigin]      # the boundary's index relative to the medium outside, as the walk's
-    var lx: Pointer[SpectralSample, MutUntrackedOrigin]
+    var pos: Ptr[Point3f]
+    var nrm: Ptr[Vec3f]
+    var mat: Ptr[Int32]
+    var area: Ptr[Float32]
+    var eta: Ptr[Float32]      # the boundary's index relative to the medium outside, as the walk's
+    var lx: Ptr[SpectralSample]
     var n_nodes: Int
-    var center: Pointer[Point3f, MutUntrackedOrigin]
-    var far2: Pointer[Float32, MutUntrackedOrigin]     # squared distance beyond which a node counts as one point
-    var skip: Pointer[Int32, MutUntrackedOrigin]       # the node after this subtree
-    var begin: Pointer[Int32, MutUntrackedOrigin]      # a leaf's points [begin, end); -1 for an inner node
-    var end: Pointer[Int32, MutUntrackedOrigin]
-    var depth: Pointer[Int32, MutUntrackedOrigin]
-    var sum: Pointer[SpectralSample, MutUntrackedOrigin]
-    var mat_first: Pointer[Int32, MutUntrackedOrigin]  # a material's nodes [mat_first, mat_end)
-    var mat_end: Pointer[Int32, MutUntrackedOrigin]
+    var center: Ptr[Point3f]
+    var far2: Ptr[Float32]     # squared distance beyond which a node counts as one point
+    var skip: Ptr[Int32]       # the node after this subtree
+    var begin: Ptr[Int32]      # a leaf's points [begin, end); -1 for an inner node
+    var end: Ptr[Int32]
+    var depth: Ptr[Int32]
+    var sum: Ptr[SpectralSample]
+    var mat_first: Ptr[Int32]  # a material's nodes [mat_first, mat_end)
+    var mat_end: Ptr[Int32]
     var spacing: Float32
     var max_depth: Int
     comptime device_type: AnyType = Self
@@ -59,7 +60,7 @@ struct IrradianceCache(TrivialRegisterPassable, DevicePassable):
         return "IrradianceCache"
 
     @staticmethod
-    def build(ref sd: SceneView, prims: Pointer[PrimId, MutUntrackedOrigin], n_prims: Int, spacing_in: Float32,
+    def build(ref sd: SceneView, prims: Ptr[PrimId], n_prims: Int, spacing_in: Float32,
               near: Float32, seed: UInt64) -> IrradianceCache:
         """Spreads points evenly over every translucent mesh (systematic sampling along its triangles' area)."""
         var n_mat = Int(sd.materialCount)
@@ -111,8 +112,8 @@ struct IrradianceCache(TrivialRegisterPassable, DevicePassable):
         var n = len(pts)
         var order = List[Int](capacity=n)
         var t = _Tree()
-        var mat_first = unsafe_alloc[Int32](max(n_mat, 1)).unsafe_origin_cast[MutUntrackedOrigin]()
-        var mat_end = unsafe_alloc[Int32](max(n_mat, 1)).unsafe_origin_cast[MutUntrackedOrigin]()
+        var mat_first = untracked(unsafe_alloc[Int32](max(n_mat, 1)))
+        var mat_end = untracked(unsafe_alloc[Int32](max(n_mat, 1)))
         for m in range(n_mat):
             var lo = len(order)
             for i in range(n):
@@ -122,12 +123,12 @@ struct IrradianceCache(TrivialRegisterPassable, DevicePassable):
             if len(order) > lo:
                 _build_node(t, order, pts, lo, len(order), near, 0)
             mat_end[unsafe_offset=m] = Int32(len(t.skip))
-        var pos = unsafe_alloc[Point3f](max(n, 1)).unsafe_origin_cast[MutUntrackedOrigin]()
-        var nrm = unsafe_alloc[Vec3f](max(n, 1)).unsafe_origin_cast[MutUntrackedOrigin]()
-        var mat = unsafe_alloc[Int32](max(n, 1)).unsafe_origin_cast[MutUntrackedOrigin]()
-        var area = unsafe_alloc[Float32](max(n, 1)).unsafe_origin_cast[MutUntrackedOrigin]()
-        var eta = unsafe_alloc[Float32](max(n, 1)).unsafe_origin_cast[MutUntrackedOrigin]()
-        var hit = unsafe_alloc[Intersection](1).unsafe_origin_cast[MutUntrackedOrigin]()
+        var pos = untracked(unsafe_alloc[Point3f](max(n, 1)))
+        var nrm = untracked(unsafe_alloc[Vec3f](max(n, 1)))
+        var mat = untracked(unsafe_alloc[Int32](max(n, 1)))
+        var area = untracked(unsafe_alloc[Float32](max(n, 1)))
+        var eta = untracked(unsafe_alloc[Float32](max(n, 1)))
+        var hit = untracked(unsafe_alloc[Intersection](1))
         for j in range(n):
             var i = order[j]
             pos[unsafe_offset=j] = pts[i]; nrm[unsafe_offset=j] = nrms[i]; mat[unsafe_offset=j] = mats[i]
@@ -135,21 +136,21 @@ struct IrradianceCache(TrivialRegisterPassable, DevicePassable):
             eta[unsafe_offset=j] = sss_relative_eta(sd.materials[unsafe_offset=Int(mats[i])], _outside_ior(sd, pts[i], nrms[i], hit, motion=MotionTable.none()))
         hit.unsafe_free()
         var nn = len(t.skip)
-        var center = unsafe_alloc[Point3f](max(nn, 1)).unsafe_origin_cast[MutUntrackedOrigin]()
-        var far2 = unsafe_alloc[Float32](max(nn, 1)).unsafe_origin_cast[MutUntrackedOrigin]()
-        var skip = unsafe_alloc[Int32](max(nn, 1)).unsafe_origin_cast[MutUntrackedOrigin]()
-        var begin = unsafe_alloc[Int32](max(nn, 1)).unsafe_origin_cast[MutUntrackedOrigin]()
-        var end = unsafe_alloc[Int32](max(nn, 1)).unsafe_origin_cast[MutUntrackedOrigin]()
-        var depth = unsafe_alloc[Int32](max(nn, 1)).unsafe_origin_cast[MutUntrackedOrigin]()
+        var center = untracked(unsafe_alloc[Point3f](max(nn, 1)))
+        var far2 = untracked(unsafe_alloc[Float32](max(nn, 1)))
+        var skip = untracked(unsafe_alloc[Int32](max(nn, 1)))
+        var begin = untracked(unsafe_alloc[Int32](max(nn, 1)))
+        var end = untracked(unsafe_alloc[Int32](max(nn, 1)))
+        var depth = untracked(unsafe_alloc[Int32](max(nn, 1)))
         var max_depth = 0
         for k in range(nn):
             center[unsafe_offset=k] = t.center[k]; far2[unsafe_offset=k] = t.far2[k]; skip[unsafe_offset=k] = t.skip[k]
             begin[unsafe_offset=k] = t.begin[k]; end[unsafe_offset=k] = t.end[k]; depth[unsafe_offset=k] = t.depth[k]
             max_depth = max(max_depth, Int(t.depth[k]))
         return IrradianceCache(n, pos, nrm, mat, area, eta,
-                               unsafe_alloc[SpectralSample](max(n, 1)).unsafe_origin_cast[MutUntrackedOrigin](),
+                               untracked(unsafe_alloc[SpectralSample](max(n, 1))),
                                nn, center, far2, skip, begin, end, depth,
-                               unsafe_alloc[SpectralSample](max(nn, 1)).unsafe_origin_cast[MutUntrackedOrigin](),
+                               untracked(unsafe_alloc[SpectralSample](max(nn, 1))),
                                mat_first, mat_end, s, max_depth)
 
     def free(self):
@@ -271,7 +272,7 @@ def _dist2(a: Point3f, b: Point3f) -> Float32:
     return (a - b).length_sq()
 
 
-def _outside_ior(ref sd: SceneView, x: Point3f, n: Vec3f, hit: Pointer[Intersection, MutUntrackedOrigin], *, motion: MotionTable) -> Float32:
+def _outside_ior(ref sd: SceneView, x: Point3f, n: Vec3f, hit: Ptr[Intersection], *, motion: MotionTable) -> Float32:
     """The index of the dielectric around a translucent point: along its normal, the first one left before entered."""
     var o = x.to_simd()
     var d = n

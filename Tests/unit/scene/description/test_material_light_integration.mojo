@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.math import abs
 from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, TestSuite
@@ -12,7 +13,7 @@ comptime EPS: Float32 = 1e-4
 def _close(a: Float32, b: Float32) -> Bool:
     return abs(a - b) < EPS
 
-def _scanner_from_string(s: String) -> Pointer[PbrtScanner, MutUntrackedOrigin]:
+def _scanner_from_string(s: String) -> Ptr[PbrtScanner]:
     """Same helper as test_parser_integration.mojo: builds a PbrtScanner over
     an in-memory buffer, positioned right after the directive keyword, exactly
     as parse_scene_file's directive dispatch hands off to a handler."""
@@ -22,10 +23,10 @@ def _scanner_from_string(s: String) -> Pointer[PbrtScanner, MutUntrackedOrigin]:
         buf[unsafe_offset=i] = s.as_bytes()[i]
     buf[unsafe_offset=n] = UInt8(0)
     var handle = unsafe_alloc[PbrtScanner](1)
-    handle[unsafe_offset=0].buffer = buf
-    handle[unsafe_offset=0].total_bytes = Int32(n)
-    handle[unsafe_offset=0].cursor = Int32(0)
-    handle[unsafe_offset=0].is_at_end = Int32(0)
+    handle[].buffer = buf
+    handle[].total_bytes = Int32(n)
+    handle[].cursor = Int32(0)
+    handle[].is_at_end = Int32(0)
     return handle
 
 # ── handle_light_source: distant ────────────────────────────────────────────
@@ -42,13 +43,13 @@ def test_light_source_distant_direction_and_rgb() raises:
     s_ptr.unsafe_write(SceneParseState())
     handle_light_source(handle, s_ptr)
 
-    assert_true(len(s_ptr[unsafe_offset=0].distant_dirs) == 3)
-    assert_true(_close(s_ptr[unsafe_offset=0].distant_dirs[0], Float32(0.0)))
-    assert_true(_close(s_ptr[unsafe_offset=0].distant_dirs[1], Float32(0.0)))
-    assert_true(_close(s_ptr[unsafe_offset=0].distant_dirs[2], Float32(-1.0)))
-    assert_true(_close(s_ptr[unsafe_offset=0].distant_rgbs[0], Float32(2.0)))
-    assert_true(_close(s_ptr[unsafe_offset=0].distant_rgbs[1], Float32(3.0)))
-    assert_true(_close(s_ptr[unsafe_offset=0].distant_rgbs[2], Float32(4.0)))
+    assert_true(len(s_ptr[].distant_dirs) == 3)
+    assert_true(_close(s_ptr[].distant_dirs[0], Float32(0.0)))
+    assert_true(_close(s_ptr[].distant_dirs[1], Float32(0.0)))
+    assert_true(_close(s_ptr[].distant_dirs[2], Float32(-1.0)))
+    assert_true(_close(s_ptr[].distant_rgbs[0], Float32(2.0)))
+    assert_true(_close(s_ptr[].distant_rgbs[1], Float32(3.0)))
+    assert_true(_close(s_ptr[].distant_rgbs[2], Float32(4.0)))
     scanner_free(handle)
     _ = s_ptr.unsafe_take_pointee(); s_ptr.unsafe_free()
 
@@ -65,13 +66,13 @@ def test_light_source_point_position_and_rgb() raises:
     s_ptr.unsafe_write(SceneParseState())
     handle_light_source(handle, s_ptr)
 
-    assert_true(len(s_ptr[unsafe_offset=0].point_pos) == 3)
-    assert_true(_close(s_ptr[unsafe_offset=0].point_pos[0], Float32(1.0)))
-    assert_true(_close(s_ptr[unsafe_offset=0].point_pos[1], Float32(2.0)))
-    assert_true(_close(s_ptr[unsafe_offset=0].point_pos[2], Float32(3.0)))
-    assert_true(_close(s_ptr[unsafe_offset=0].point_rgbs[0], Float32(0.5)))
-    assert_true(_close(s_ptr[unsafe_offset=0].point_rgbs[1], Float32(0.5)))
-    assert_true(_close(s_ptr[unsafe_offset=0].point_rgbs[2], Float32(0.5)))
+    assert_true(len(s_ptr[].point_pos) == 3)
+    assert_true(_close(s_ptr[].point_pos[0], Float32(1.0)))
+    assert_true(_close(s_ptr[].point_pos[1], Float32(2.0)))
+    assert_true(_close(s_ptr[].point_pos[2], Float32(3.0)))
+    assert_true(_close(s_ptr[].point_rgbs[0], Float32(0.5)))
+    assert_true(_close(s_ptr[].point_rgbs[1], Float32(0.5)))
+    assert_true(_close(s_ptr[].point_rgbs[2], Float32(0.5)))
     scanner_free(handle)
     _ = s_ptr.unsafe_take_pointee(); s_ptr.unsafe_free()
 
@@ -86,11 +87,11 @@ def test_light_source_infinite_no_filename() raises:
     s_ptr.unsafe_write(SceneParseState())
     handle_light_source(handle, s_ptr)
 
-    assert_true(len(s_ptr[unsafe_offset=0].inf_tex_idx) == 1)
-    assert_true(s_ptr[unsafe_offset=0].inf_tex_idx[0] == Int32(-1))
-    assert_true(_close(s_ptr[unsafe_offset=0].inf_rgb[0], Float32(0.1)))
-    assert_true(_close(s_ptr[unsafe_offset=0].inf_rgb[1], Float32(0.2)))
-    assert_true(_close(s_ptr[unsafe_offset=0].inf_rgb[2], Float32(0.3)))
+    assert_true(len(s_ptr[].inf_tex_idx) == 1)
+    assert_true(s_ptr[].inf_tex_idx[0] == Int32(-1))
+    assert_true(_close(s_ptr[].inf_rgb[0], Float32(0.1)))
+    assert_true(_close(s_ptr[].inf_rgb[1], Float32(0.2)))
+    assert_true(_close(s_ptr[].inf_rgb[2], Float32(0.3)))
     scanner_free(handle)
     _ = s_ptr.unsafe_take_pointee(); s_ptr.unsafe_free()
 
@@ -108,11 +109,11 @@ def test_light_source_infinite_with_filename() raises:
     s_ptr.unsafe_write(SceneParseState())
     handle_light_source(handle, s_ptr)
 
-    assert_true(len(s_ptr[unsafe_offset=0].inf_tex_idx) == 1)
-    assert_true(s_ptr[unsafe_offset=0].inf_tex_idx[0] == Int32(0))
-    assert_true(len(s_ptr[unsafe_offset=0].tex_files) == 1)
-    assert_true(s_ptr[unsafe_offset=0].tex_files[0] == String("textures/sky.exr"))
-    assert_true(_close(s_ptr[unsafe_offset=0].inf_rgb[0], Float32(1.0)))
+    assert_true(len(s_ptr[].inf_tex_idx) == 1)
+    assert_true(s_ptr[].inf_tex_idx[0] == Int32(0))
+    assert_true(len(s_ptr[].tex_files) == 1)
+    assert_true(s_ptr[].tex_files[0] == String("textures/sky.exr"))
+    assert_true(_close(s_ptr[].inf_rgb[0], Float32(1.0)))
     scanner_free(handle)
     _ = s_ptr.unsafe_take_pointee(); s_ptr.unsafe_free()
 
@@ -125,10 +126,10 @@ def test_area_light_source_rgb_l_scaled() raises:
     s_ptr.unsafe_write(SceneParseState())
     _psc_handle_area_light_source(handle, s_ptr)
 
-    assert_true(s_ptr[unsafe_offset=0].cur_attr.is_alight)
-    assert_true(_close(s_ptr[unsafe_offset=0].cur_attr.al_rgb.r, Float32(1.0)))
-    assert_true(_close(s_ptr[unsafe_offset=0].cur_attr.al_rgb.g, Float32(2.0)))
-    assert_true(_close(s_ptr[unsafe_offset=0].cur_attr.al_rgb.b, Float32(3.0)))
+    assert_true(s_ptr[].cur_attr.is_alight)
+    assert_true(_close(s_ptr[].cur_attr.al_rgb.r, Float32(1.0)))
+    assert_true(_close(s_ptr[].cur_attr.al_rgb.g, Float32(2.0)))
+    assert_true(_close(s_ptr[].cur_attr.al_rgb.b, Float32(3.0)))
     scanner_free(handle)
     _ = s_ptr.unsafe_take_pointee(); s_ptr.unsafe_free()
 
@@ -146,11 +147,11 @@ def test_named_material_conductor_rgb_eta_k_fresnel() raises:
     s_ptr.unsafe_write(SceneParseState())
     _psc_handle_make_named_material(handle, s_ptr, False)
 
-    assert_true(len(s_ptr[unsafe_offset=0].named_materials) == 1)
-    assert_true(s_ptr[unsafe_offset=0].named_materials[0].kind == MatKind.conductor)
-    assert_true(_close(s_ptr[unsafe_offset=0].named_materials[0].albedo.r, Float32(0.923372)))
-    assert_true(_close(s_ptr[unsafe_offset=0].named_materials[0].albedo.g, Float32(0.634888)))
-    assert_true(_close(s_ptr[unsafe_offset=0].named_materials[0].albedo.b, Float32(0.476813)))
+    assert_true(len(s_ptr[].named_materials) == 1)
+    assert_true(s_ptr[].named_materials[0].kind == MatKind.conductor)
+    assert_true(_close(s_ptr[].named_materials[0].albedo.r, Float32(0.923372)))
+    assert_true(_close(s_ptr[].named_materials[0].albedo.g, Float32(0.634888)))
+    assert_true(_close(s_ptr[].named_materials[0].albedo.b, Float32(0.476813)))
     scanner_free(handle)
     _ = s_ptr.unsafe_take_pointee(); s_ptr.unsafe_free()
 
@@ -163,9 +164,9 @@ def test_named_material_dielectric_float_eta() raises:
     s_ptr.unsafe_write(SceneParseState())
     _psc_handle_make_named_material(handle, s_ptr, False)
 
-    assert_true(len(s_ptr[unsafe_offset=0].named_materials) == 1)
-    assert_true(s_ptr[unsafe_offset=0].named_materials[0].kind == MatKind.dielectric)
-    assert_true(_close(s_ptr[unsafe_offset=0].named_materials[0].ior, Float32(1.33)))
+    assert_true(len(s_ptr[].named_materials) == 1)
+    assert_true(s_ptr[].named_materials[0].kind == MatKind.dielectric)
+    assert_true(_close(s_ptr[].named_materials[0].ior, Float32(1.33)))
     scanner_free(handle)
     _ = s_ptr.unsafe_take_pointee(); s_ptr.unsafe_free()
 
@@ -181,11 +182,11 @@ def test_named_material_mix_names_and_amount() raises:
     s_ptr.unsafe_write(SceneParseState())
     _psc_handle_make_named_material(handle, s_ptr, False)
 
-    assert_true(len(s_ptr[unsafe_offset=0].named_materials) == 1)
-    assert_true(s_ptr[unsafe_offset=0].named_materials[0].kind == MatKind.mix)
-    assert_true(s_ptr[unsafe_offset=0].named_materials[0].mix_name1 == String("matA"))
-    assert_true(s_ptr[unsafe_offset=0].named_materials[0].mix_name2 == String("matB"))
-    assert_true(_close(s_ptr[unsafe_offset=0].named_materials[0].mix_amount, Float32(0.25)))
+    assert_true(len(s_ptr[].named_materials) == 1)
+    assert_true(s_ptr[].named_materials[0].kind == MatKind.mix)
+    assert_true(s_ptr[].named_materials[0].mix_name1 == String("matA"))
+    assert_true(s_ptr[].named_materials[0].mix_name2 == String("matB"))
+    assert_true(_close(s_ptr[].named_materials[0].mix_amount, Float32(0.25)))
     scanner_free(handle)
     _ = s_ptr.unsafe_take_pointee(); s_ptr.unsafe_free()
 

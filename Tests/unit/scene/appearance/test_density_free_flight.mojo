@@ -1,5 +1,6 @@
 # A chromatic density field: the lane-mixture tracker and the ratio tracker against per-lane Beer-Lambert.
 
+from gonzales.core.ptr import untracked
 from std.math import abs, exp
 from std.testing import assert_true, TestSuite
 from gonzales.core.geometry import RGB, Vec3f, Point3f
@@ -43,7 +44,7 @@ def test_density_field_flight_and_ratio_track_match_beer_lambert_per_lane() rais
     var h = spectral_handle(ctx)
     var dens: List[Float32] = [DENSITY]
     # A loose majorant (4x the density) makes most candidates null events.
-    var grids: List[Grid] = [Grid(dens.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](), Int32(1), Int32(1), Int32(1),
+    var grids: List[Grid] = [Grid(untracked(dens.unsafe_ptr()), Int32(1), Int32(1), Int32(1),
         Point3f(Float32(-10), Float32(-10), Float32(-10)), Point3f(Float32(10), Float32(10), Float32(10)), _identity(), Float32(2.0))]
     var nvdb = List[NvdbGrid]()
     var med = _medium()
@@ -57,16 +58,16 @@ def test_density_field_flight_and_ratio_track_match_beer_lambert_per_lane() rais
     var pass_rgb = RGB(Float32(0))
     var ratio = SpectralSample(Float32(0))
     for _ in range(N):
-        var ff = sample_free_flight(med, grids.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-            nvdb.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](), o, d, T_SURF, pcg, wl,
+        var ff = sample_free_flight(med, untracked(grids.unsafe_ptr()),
+            untracked(nvdb.unsafe_ptr()), o, d, T_SURF, pcg, wl,
             h.coeffs, h.res, h.cie_x, h.cie_y, h.cie_z, h.d65)
         if ff.collided:
             coll_w += ff.lane_weight
         else:
             pass_w += ff.lane_weight
             pass_rgb = pass_rgb + ff.weight
-        ratio += medium_ratio_track(med, grids.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
-            nvdb.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](), o, d, Float32(0), T_SURF, sig, pcg)
+        ratio += medium_ratio_track(med, untracked(grids.unsafe_ptr()),
+            untracked(nvdb.unsafe_ptr()), o, d, Float32(0), T_SURF, sig, pcg)
     var inv = Float32(1) / Float32(N)
     for i in range(4):
         var tr = exp(-DENSITY * _lane(sig, i) * T_SURF)

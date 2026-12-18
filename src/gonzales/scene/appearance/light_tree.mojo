@@ -11,6 +11,7 @@ One UInt32 blob, so the GPU upload and the scene cache move a single buffer:
   base (n_lights + 1 words): light l owns emitters base[l] ..< base[l + 1], a mesh light one per triangle.
 """
 
+from gonzales.core.ptr import Ptr
 from std.math import sqrt, acos, cos, sin, floor, ceil, max, min, abs
 from std.memory import bitcast
 from std.memory.alloc import unsafe_alloc
@@ -282,12 +283,12 @@ def build_light_tree(bounds: List[LightBounds], base: List[Int]) raises -> List[
 # ---- Device side: everything below reads only the blob ----
 
 @always_inline
-def _word(t: Pointer[UInt32, MutUntrackedOrigin], i: Int) -> UInt32:
+def _word(t: Ptr[UInt32], i: Int) -> UInt32:
     return t[unsafe_offset=i]
 
 
 @always_inline
-def _f32(t: Pointer[UInt32, MutUntrackedOrigin], i: Int) -> Float32:
+def _f32(t: Ptr[UInt32], i: Int) -> Float32:
     return bitcast[DType.float32](t[unsafe_offset=i])
 
 
@@ -307,7 +308,7 @@ def _lerp16(q: UInt32, lo: Float32, hi: Float32) -> Float32:
     return (1 - s) * lo + s * hi
 
 
-def light_tree_importance(t: Pointer[UInt32, MutUntrackedOrigin], node: Int, p: Vec3f, n: Vec3f) -> Float32:
+def light_tree_importance(t: Ptr[UInt32], node: Int, p: Vec3f, n: Vec3f) -> Float32:
     """pbrt's CompactLightBounds::Importance; n = 0 (a medium) drops the receiver's cosine bound."""
     var o = Int(_word(t, 2)) + node * LT_NODE
     var w0 = _word(t, o)
@@ -352,11 +353,11 @@ def light_tree_importance(t: Pointer[UInt32, MutUntrackedOrigin], node: Int, p: 
 
 
 @always_inline
-def light_tree_present(t: Pointer[UInt32, MutUntrackedOrigin]) -> Bool:
+def light_tree_present(t: Ptr[UInt32]) -> Bool:
     return _word(t, 0) != 0
 
 
-def light_tree_empty() -> Pointer[UInt32, MutUntrackedOrigin]:
+def light_tree_empty() -> Ptr[UInt32]:
     """A blob with no tree: the light sampler then picks by power."""
     var t = unsafe_alloc[UInt32](LT_HEADER)
     for i in range(LT_HEADER):
@@ -364,17 +365,17 @@ def light_tree_empty() -> Pointer[UInt32, MutUntrackedOrigin]:
     return t
 
 
-def light_tree_words(t: Pointer[UInt32, MutUntrackedOrigin]) -> Int:
+def light_tree_words(t: Ptr[UInt32]) -> Int:
     """The blob's length in words."""
     return Int(_word(t, 4)) + Int(_word(t, 5)) + 1 if _word(t, 4) != 0 else LT_HEADER
 
 
 @always_inline
-def light_tree_emitter(t: Pointer[UInt32, MutUntrackedOrigin], light: Int, tri: Int) -> Int:
+def light_tree_emitter(t: Ptr[UInt32], light: Int, tri: Int) -> Int:
     return Int(_word(t, Int(_word(t, 4)) + light)) + tri
 
 
-def light_tree_light(t: Pointer[UInt32, MutUntrackedOrigin], e: Int) -> Tuple[Int, Int]:
+def light_tree_light(t: Ptr[UInt32], e: Int) -> Tuple[Int, Int]:
     """(light, triangle) of emitter e."""
     var b = Int(_word(t, 4))
     var lo = 0
@@ -388,7 +389,7 @@ def light_tree_light(t: Pointer[UInt32, MutUntrackedOrigin], e: Int) -> Tuple[In
     return (lo, e - Int(_word(t, b + lo)))
 
 
-def light_tree_sample(t: Pointer[UInt32, MutUntrackedOrigin], p: Vec3f, n: Vec3f, u_in: Float32) -> Tuple[Int, Float32]:
+def light_tree_sample(t: Ptr[UInt32], p: Vec3f, n: Vec3f, u_in: Float32) -> Tuple[Int, Float32]:
     """(emitter, pmf) picked by importance at p, or (-1, 0) when nothing can light p."""
     if not light_tree_present(t):
         return (-1, Float32(0))
@@ -420,7 +421,7 @@ def light_tree_sample(t: Pointer[UInt32, MutUntrackedOrigin], p: Vec3f, n: Vec3f
             node = c1
 
 
-def light_tree_pmf(t: Pointer[UInt32, MutUntrackedOrigin], emitter: Int, p: Vec3f, n: Vec3f) -> Float32:
+def light_tree_pmf(t: Ptr[UInt32], emitter: Int, p: Vec3f, n: Vec3f) -> Float32:
     """The probability light_tree_sample(t, p, n, .) returns emitter."""
     if not light_tree_present(t):
         return 0

@@ -1,6 +1,7 @@
 # A repro for an IGC miscompile: RMIP's prism step (two triangles, three bilinear sides, the first and last crossing)
 # on synthetic prisms, GPU against CPU.
 
+from gonzales.core.ptr import Ptr, untracked
 from std.math import max, min, sqrt, sin, cos, ceildiv
 from std.memory.alloc import unsafe_alloc
 from std.os import getenv
@@ -102,7 +103,7 @@ def prism[V: Int](i: Int) -> SIMD[DType.float32, 4]:
     return SIMD[DType.float32, 4](lo, hi, Float32(nt), 0)
 
 
-def kernel[V: Int](dst: Pointer[Float32, MutUntrackedOrigin], n: Int32):
+def kernel[V: Int](dst: Ptr[Float32], n: Int32):
     var i = global_idx.x
     if i >= Int(n):
         return
@@ -115,7 +116,7 @@ def main() raises:
     var n = 1 << 20
     var ctx = DeviceContext()
     var buf = ctx.enqueue_create_buffer[DType.float32](4 * n)
-    var p = buf.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin]()
+    var p = untracked(buf.unsafe_ptr())
     var v = atol(getenv("V", "0"))
     if v == 1:
         ctx.enqueue_function[kernel[1]](p, Int32(n), grid_dim=ceildiv(n, 64), block_dim=64)

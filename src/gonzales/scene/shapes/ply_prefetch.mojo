@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr, untracked
 from std.atomic import Atomic
 from std.collections import Dict
 from std.memory.alloc import unsafe_alloc
@@ -17,38 +18,38 @@ comptime _MAX_SCAN_BYTES = 64 * 1024 * 1024
 struct PlyPrefetch(Movable):
     var slot: Dict[String, Int]
     var n: Int
-    var uses: Pointer[Int32, MutUntrackedOrigin]      # scene references left; the mesh is freed at 0
-    var ok: Pointer[Int32, MutUntrackedOrigin]
-    var pts: Pointer[Pointer[Float32, MutUntrackedOrigin], MutUntrackedOrigin]
-    var nv: Pointer[Int32, MutUntrackedOrigin]
-    var idx: Pointer[Pointer[Int32, MutUntrackedOrigin], MutUntrackedOrigin]
-    var nt: Pointer[Int32, MutUntrackedOrigin]
-    var uvs: Pointer[Pointer[Float32, MutUntrackedOrigin], MutUntrackedOrigin]
-    var has_uvs: Pointer[Int32, MutUntrackedOrigin]
-    var nrm: Pointer[Pointer[Float32, MutUntrackedOrigin], MutUntrackedOrigin]
-    var has_nrm: Pointer[Int32, MutUntrackedOrigin]
-    var claim: Pointer[Int32, MutUntrackedOrigin]     # fetch_add == 0 wins the right to load slot i
-    var done: Pointer[Int32, MutUntrackedOrigin]      # 1 once slot i's outputs are written
-    var cursor: Pointer[Int32, MutUntrackedOrigin]    # next slot for a loader
-    var cpaths: Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin]
+    var uses: Ptr[Int32]      # scene references left; the mesh is freed at 0
+    var ok: Ptr[Int32]
+    var pts: Ptr[Ptr[Float32]]
+    var nv: Ptr[Int32]
+    var idx: Ptr[Ptr[Int32]]
+    var nt: Ptr[Int32]
+    var uvs: Ptr[Ptr[Float32]]
+    var has_uvs: Ptr[Int32]
+    var nrm: Ptr[Ptr[Float32]]
+    var has_nrm: Ptr[Int32]
+    var claim: Ptr[Int32]     # fetch_add == 0 wins the right to load slot i
+    var done: Ptr[Int32]      # 1 once slot i's outputs are written
+    var cursor: Ptr[Int32]    # next slot for a loader
+    var cpaths: Ptr[Ptr[UInt8]]
 
     def __init__(out self):
         self.slot = Dict[String, Int]()
         self.n = 0
-        self.uses = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
-        self.ok = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
-        self.pts = Pointer[Pointer[Float32, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling()
-        self.nv = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
-        self.idx = Pointer[Pointer[Int32, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling()
-        self.nt = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
-        self.uvs = Pointer[Pointer[Float32, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling()
-        self.has_uvs = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
-        self.nrm = Pointer[Pointer[Float32, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling()
-        self.has_nrm = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
-        self.claim = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
-        self.done = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
-        self.cursor = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
-        self.cpaths = Pointer[Pointer[UInt8, MutUntrackedOrigin], MutUntrackedOrigin].unsafe_dangling()
+        self.uses = Ptr[Int32].unsafe_dangling()
+        self.ok = Ptr[Int32].unsafe_dangling()
+        self.pts = Ptr[Ptr[Float32]].unsafe_dangling()
+        self.nv = Ptr[Int32].unsafe_dangling()
+        self.idx = Ptr[Ptr[Int32]].unsafe_dangling()
+        self.nt = Ptr[Int32].unsafe_dangling()
+        self.uvs = Ptr[Ptr[Float32]].unsafe_dangling()
+        self.has_uvs = Ptr[Int32].unsafe_dangling()
+        self.nrm = Ptr[Ptr[Float32]].unsafe_dangling()
+        self.has_nrm = Ptr[Int32].unsafe_dangling()
+        self.claim = Ptr[Int32].unsafe_dangling()
+        self.done = Ptr[Int32].unsafe_dangling()
+        self.cursor = Ptr[Int32].unsafe_dangling()
+        self.cpaths = Ptr[Ptr[UInt8]].unsafe_dangling()
 
     def _load_slot(self, k: Int):
         self.ok[unsafe_offset=k] = load_ply(self.cpaths[unsafe_offset=k], self.pts.unsafe_offset(k), self.nv.unsafe_offset(k),
@@ -116,7 +117,7 @@ struct PlyPrefetch(Movable):
         self.nrm.unsafe_free(); self.has_nrm.unsafe_free()
         self.n = 0
 
-def _tok_is(text: Pointer[UInt8, MutUntrackedOrigin], a: Int, b: Int, lit: StringLiteral) -> Bool:
+def _tok_is(text: Ptr[UInt8], a: Int, b: Int, lit: StringLiteral) -> Bool:
     var lp = lit.ptr()
     var n = 0
     while lp[unsafe_offset=n] != UInt8(0):
@@ -128,7 +129,7 @@ def _tok_is(text: Pointer[UInt8, MutUntrackedOrigin], a: Int, b: Int, lit: Strin
             return False
     return True
 
-def _tok_ends(text: Pointer[UInt8, MutUntrackedOrigin], a: Int, b: Int, lit: StringLiteral) -> Bool:
+def _tok_ends(text: Ptr[UInt8], a: Int, b: Int, lit: StringLiteral) -> Bool:
     var lp = lit.ptr()
     var n = 0
     while lp[unsafe_offset=n] != UInt8(0):
@@ -140,7 +141,7 @@ def _tok_ends(text: Pointer[UInt8, MutUntrackedOrigin], a: Int, b: Int, lit: Str
             return False
     return True
 
-def _make_string(text: Pointer[UInt8, MutUntrackedOrigin], a: Int, b: Int) -> String:
+def _make_string(text: Ptr[UInt8], a: Int, b: Int) -> String:
     var tmp = unsafe_alloc[UInt8](b - a + 1)
     for k in range(b - a):
         tmp[unsafe_offset=k] = text[unsafe_offset=a + k]
@@ -163,7 +164,7 @@ def _add_path(path: String, mut paths: List[String], mut slot: Dict[String, Int]
         paths.append(path)
         uses.append(Int32(1))
 
-def _scan_filename_after(text: Pointer[UInt8, MutUntrackedOrigin], size: Int, start: Int, scene_dir: String,
+def _scan_filename_after(text: Ptr[UInt8], size: Int, start: Int, scene_dir: String,
                          mut paths: List[String], mut slot: Dict[String, Int], mut uses: List[Int32]):
     # The parameter list of one Shape: quoted tokens up to the next directive keyword (an unquoted capital).
     var i = start
@@ -194,7 +195,7 @@ def _scan_filename_after(text: Pointer[UInt8, MutUntrackedOrigin], size: Int, st
             continue
         i += 1
 
-def _scan_scene_text(text: Pointer[UInt8, MutUntrackedOrigin], size: Int, scene_dir: String, depth: Int,
+def _scan_scene_text(text: Ptr[UInt8], size: Int, scene_dir: String, depth: Int,
                      mut paths: List[String], mut slot: Dict[String, Int], mut uses: List[Int32]):
     var i = 0
     while i < size:
@@ -230,7 +231,7 @@ def _scan_scene_text(text: Pointer[UInt8, MutUntrackedOrigin], size: Int, scene_
                                 i = q1 + 1
                                 continue
                             var bytes = open(inc, "r").read_bytes()
-                            _scan_scene_text(bytes.unsafe_ptr().unsafe_mut_cast[True]().unsafe_origin_cast[MutUntrackedOrigin](),
+                            _scan_scene_text(untracked(bytes.unsafe_ptr()),
                                              len(bytes), scene_dir, depth + 1, paths, slot, uses)
                         except:
                             pass
@@ -240,7 +241,7 @@ def _scan_scene_text(text: Pointer[UInt8, MutUntrackedOrigin], size: Int, scene_
             continue
         i += 1
 
-def scan_plys(text: Pointer[UInt8, MutUntrackedOrigin], size: Int, scene_dir: String) -> PlyPrefetch:
+def scan_plys(text: Ptr[UInt8], size: Int, scene_dir: String) -> PlyPrefetch:
     """Scan the scene text for plymesh files; the meshes are loaded by run_loader / lookup."""
     var paths = List[String]()
     var slot = Dict[String, Int]()
@@ -254,19 +255,19 @@ def scan_plys(text: Pointer[UInt8, MutUntrackedOrigin], size: Int, scene_dir: St
     pf.slot = slot^
     pf.uses = unsafe_alloc[Int32](n)
     pf.ok = unsafe_alloc[Int32](n)
-    pf.pts = unsafe_alloc[Pointer[Float32, MutUntrackedOrigin]](n)
+    pf.pts = unsafe_alloc[Ptr[Float32]](n)
     pf.nv = unsafe_alloc[Int32](n)
-    pf.idx = unsafe_alloc[Pointer[Int32, MutUntrackedOrigin]](n)
+    pf.idx = unsafe_alloc[Ptr[Int32]](n)
     pf.nt = unsafe_alloc[Int32](n)
-    pf.uvs = unsafe_alloc[Pointer[Float32, MutUntrackedOrigin]](n)
+    pf.uvs = unsafe_alloc[Ptr[Float32]](n)
     pf.has_uvs = unsafe_alloc[Int32](n)
-    pf.nrm = unsafe_alloc[Pointer[Float32, MutUntrackedOrigin]](n)
+    pf.nrm = unsafe_alloc[Ptr[Float32]](n)
     pf.has_nrm = unsafe_alloc[Int32](n)
     pf.claim = unsafe_alloc[Int32](n)
     pf.done = unsafe_alloc[Int32](n)
     pf.cursor = unsafe_alloc[Int32](1)
-    pf.cursor[unsafe_offset=0] = Int32(0)
-    pf.cpaths = unsafe_alloc[Pointer[UInt8, MutUntrackedOrigin]](n)
+    pf.cursor[] = Int32(0)
+    pf.cpaths = unsafe_alloc[Ptr[UInt8]](n)
     for i in range(n):
         pf.uses[unsafe_offset=i] = uses[i]
         pf.ok[unsafe_offset=i] = Int32(0)

@@ -1,11 +1,12 @@
 """Reading a big array from a file on every core: the cache loads are memory-bound, and one fread runs at a few GB/s."""
+from gonzales.core.ptr import Ptr
 from max.algorithm import parallelize
 from std.atomic import Atomic
 from std.ffi import external_call
 from std.memory.alloc import unsafe_alloc
 from std.sys.info import num_performance_cores
 
-comptime _Ptr = Pointer[UInt8, MutUntrackedOrigin]
+comptime _Ptr = Ptr[UInt8]
 comptime READ_CHUNK = 16 * 1024 * 1024
 comptime PARALLEL_MIN = 32 * 1024 * 1024
 
@@ -14,7 +15,7 @@ def read_parallel(fd: Int32, dst: _Ptr, nbytes: Int, offset: Int):
     """pread nbytes at file offset into dst, 16 MB pieces claimed by up to 12 workers."""
     var n_chunks = (nbytes + READ_CHUNK - 1) // READ_CHUNK
     var cursor = unsafe_alloc[Int32](1)
-    cursor[unsafe_offset=0] = Int32(0)
+    cursor[] = Int32(0)
 
     def worker(_w: Int) {imm}:
         while True:

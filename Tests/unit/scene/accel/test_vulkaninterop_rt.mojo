@@ -1,3 +1,4 @@
+from gonzales.core.ptr import Ptr
 from std.memory.alloc import unsafe_alloc
 from std.sys import has_accelerator
 from max.gpu.host import DeviceContext, DeviceBuffer
@@ -33,7 +34,7 @@ def test_vulkaninterop_rt_trace_matches_known_geometry() raises:
     for i in range(12):
         pts0[unsafe_offset=i] = tri0[i]
     var idx0 = unsafe_alloc[Int32](3)
-    idx0[unsafe_offset=0] = 0; idx0[unsafe_offset=1] = 1; idx0[unsafe_offset=2] = 2
+    idx0[] = 0; idx0[unsafe_offset=1] = 1; idx0[unsafe_offset=2] = 2
 
     # Mesh 1: triangle (5,0,0)-(6,0,0)-(5,1,0) at z=0, far away in x.
     var pts1 = unsafe_alloc[Float32](12)
@@ -41,32 +42,32 @@ def test_vulkaninterop_rt_trace_matches_known_geometry() raises:
     for i in range(12):
         pts1[unsafe_offset=i] = tri1[i]
     var idx1 = unsafe_alloc[Int32](3)
-    idx1[unsafe_offset=0] = 0; idx1[unsafe_offset=1] = 1; idx1[unsafe_offset=2] = 2
+    idx1[] = 0; idx1[unsafe_offset=1] = 1; idx1[unsafe_offset=2] = 2
 
     var meshes = unsafe_alloc[TriangleMesh](2)
-    meshes[unsafe_offset=0] = TriangleMesh(
-        pts0, Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), idx0,
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+    meshes[] = TriangleMesh(
+        pts0, Ptr[Int32].unsafe_dangling(), idx0,
+        Ptr[Float32].unsafe_dangling(),
+        Ptr[Float32].unsafe_dangling(),
     )
     meshes[unsafe_offset=1] = TriangleMesh(
-        pts1, Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), idx1,
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+        pts1, Ptr[Int32].unsafe_dangling(), idx1,
+        Ptr[Float32].unsafe_dangling(),
+        Ptr[Float32].unsafe_dangling(),
     )
 
     var point_counts = unsafe_alloc[Int64](2)
-    point_counts[unsafe_offset=0] = 3; point_counts[unsafe_offset=1] = 3
+    point_counts[] = 3; point_counts[unsafe_offset=1] = 3
     var idx_counts = unsafe_alloc[Int64](2)
-    idx_counts[unsafe_offset=0] = 3; idx_counts[unsafe_offset=1] = 3
+    idx_counts[] = 3; idx_counts[unsafe_offset=1] = 3
 
     comptime maxRays = 16
-    var no_templates = Pointer[Int64, MutUntrackedOrigin].unsafe_dangling()
-    var no_instances = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
-    var no_instance_tmpl = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
-    var no_curve_aabbs = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
-    var no_curve_i32 = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
-    var no_curve_data = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
+    var no_templates = Ptr[Int64].unsafe_dangling()
+    var no_instances = Ptr[Float32].unsafe_dangling()
+    var no_instance_tmpl = Ptr[Int32].unsafe_dangling()
+    var no_curve_aabbs = Ptr[Float32].unsafe_dangling()
+    var no_curve_i32 = Ptr[Int32].unsafe_dangling()
+    var no_curve_data = Ptr[Float32].unsafe_dangling()
     var scene = vulkaninterop_rt_create_scene(
         meshes, Int64(2), point_counts, idx_counts,
         Int64(0), no_templates, no_templates,
@@ -142,35 +143,35 @@ def test_vulkaninterop_rt_instancing_places_template_correctly() raises:
     for i in range(12):
         pts0[unsafe_offset=i] = tri0[i]
     var idx0 = unsafe_alloc[Int32](3)
-    idx0[unsafe_offset=0] = 0; idx0[unsafe_offset=1] = 1; idx0[unsafe_offset=2] = 2
+    idx0[] = 0; idx0[unsafe_offset=1] = 1; idx0[unsafe_offset=2] = 2
 
     var meshes = unsafe_alloc[TriangleMesh](1)
-    meshes[unsafe_offset=0] = TriangleMesh(
-        pts0, Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), idx0,
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+    meshes[] = TriangleMesh(
+        pts0, Ptr[Int32].unsafe_dangling(), idx0,
+        Ptr[Float32].unsafe_dangling(),
+        Ptr[Float32].unsafe_dangling(),
     )
     var point_counts = unsafe_alloc[Int64](1)
-    point_counts[unsafe_offset=0] = 3
+    point_counts[] = 3
     var idx_counts = unsafe_alloc[Int64](1)
-    idx_counts[unsafe_offset=0] = 3
+    idx_counts[] = 3
 
-    var template_start = unsafe_alloc[Int64](1); template_start[unsafe_offset=0] = 0
-    var template_end   = unsafe_alloc[Int64](1); template_end[unsafe_offset=0] = 1
+    var template_start = unsafe_alloc[Int64](1); template_start[] = 0
+    var template_end   = unsafe_alloc[Int64](1); template_end[] = 1
 
     # Column-major 4x4 identity and +5-in-x translation (gonzales's own
     # transform.mojo convention: M[col*4+row], translation in column 3).
     var o2w = unsafe_alloc[Float32](32)
     for i in range(32): o2w[unsafe_offset=i] = Float32(0)
-    o2w[unsafe_offset=0] = 1; o2w[unsafe_offset=5] = 1; o2w[unsafe_offset=10] = 1; o2w[unsafe_offset=15] = 1               # instance 0: identity
+    o2w[] = 1; o2w[unsafe_offset=5] = 1; o2w[unsafe_offset=10] = 1; o2w[unsafe_offset=15] = 1               # instance 0: identity
     o2w[unsafe_offset=16] = 1; o2w[unsafe_offset=21] = 1; o2w[unsafe_offset=26] = 1; o2w[unsafe_offset=31] = 1; o2w[unsafe_offset=28] = 5  # instance 1: +5 in x
     var inst_tmpl_idx = unsafe_alloc[Int32](2)
-    inst_tmpl_idx[unsafe_offset=0] = 0; inst_tmpl_idx[unsafe_offset=1] = 0
+    inst_tmpl_idx[] = 0; inst_tmpl_idx[unsafe_offset=1] = 0
 
     comptime maxRays = 16
-    var no_curve_aabbs = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
-    var no_curve_i32 = Pointer[Int32, MutUntrackedOrigin].unsafe_dangling()
-    var no_curve_data = Pointer[Float32, MutUntrackedOrigin].unsafe_dangling()
+    var no_curve_aabbs = Ptr[Float32].unsafe_dangling()
+    var no_curve_i32 = Ptr[Int32].unsafe_dangling()
+    var no_curve_data = Ptr[Float32].unsafe_dangling()
     var scene = vulkaninterop_rt_create_scene(
         meshes, Int64(1), point_counts, idx_counts,
         Int64(1), template_start, template_end,

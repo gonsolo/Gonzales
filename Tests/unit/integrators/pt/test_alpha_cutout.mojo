@@ -1,30 +1,31 @@
 # Unit tests for alpha_killed (geometry.mojo), the one `Shape "texture
 # alpha"` / `"float alpha"` test every BVH triangle-hit site calls.
 
+from gonzales.core.ptr import Ptr
 from std.memory.alloc import unsafe_alloc
 from std.testing import assert_true, assert_false, TestSuite
 from gonzales.core.geometry import Vec3f
 from gonzales.scene.shapes.primitives import TriangleMesh, alpha_killed
 
 
-def _mesh(mask: Pointer[UInt8, MutUntrackedOrigin], w: Int32, h: Int32,
+def _mesh(mask: Ptr[UInt8], w: Int32, h: Int32,
           alpha_const: Float32) -> TriangleMesh:
     """One triangle with no UVs, so pbrt's default (0,0) (1,0) (1,1)
     parameterisation applies: barycentrics (bu, bv) land at
     uv = (bu + bv, bv)."""
     var vidx = unsafe_alloc[Int32](3)
-    vidx[unsafe_offset=0] = 0; vidx[unsafe_offset=1] = 1; vidx[unsafe_offset=2] = 2
+    vidx[] = 0; vidx[unsafe_offset=1] = 1; vidx[unsafe_offset=2] = 2
     return TriangleMesh(
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Int32, MutUntrackedOrigin].unsafe_dangling(), vidx,
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
-        Pointer[Float32, MutUntrackedOrigin].unsafe_dangling(),
+        Ptr[Float32].unsafe_dangling(),
+        Ptr[Int32].unsafe_dangling(), vidx,
+        Ptr[Float32].unsafe_dangling(),
+        Ptr[Float32].unsafe_dangling(),
         mask, w, h, alpha_const,
     )
 
 
-def _no_mask() -> Pointer[UInt8, MutUntrackedOrigin]:
-    return Pointer[UInt8, MutUntrackedOrigin].unsafe_dangling()
+def _no_mask() -> Ptr[UInt8]:
+    return Ptr[UInt8].unsafe_dangling()
 
 
 def test_constant_alpha_keeps_opaque_and_drops_transparent() raises:
@@ -53,7 +54,7 @@ def test_mask_cuts_out_by_texel_with_v_flip() raises:
     """A 2x2 mask whose TOP row (image row 0) is opaque and bottom row
     transparent. pbrt flips v, so the opaque row is the one at v near 1."""
     var mask = unsafe_alloc[UInt8](4)
-    mask[unsafe_offset=0] = 255; mask[unsafe_offset=1] = 255   # image row 0 (top)
+    mask[] = 255; mask[unsafe_offset=1] = 255   # image row 0 (top)
     mask[unsafe_offset=2] = 0;   mask[unsafe_offset=3] = 0     # image row 1 (bottom)
     var mesh = _mesh(mask, 2, 2, 1.0)
     var o = Vec3f(0.5, 0.5, -1.0)

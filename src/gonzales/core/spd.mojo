@@ -13,6 +13,7 @@
 # _spd_sample_rgb's docstring for the exact-match cross-check that pins this
 # loader against it.
 
+from gonzales.core.ptr import Ptr
 from std.memory.alloc import unsafe_alloc
 from gonzales.core.geometry import RGB
 
@@ -27,8 +28,8 @@ comptime SPD_MAX_SAMPLES: Int = 1024
 
 @always_inline
 def _spd_interp(
-    lambdas: Pointer[Float32, MutUntrackedOrigin],
-    values:  Pointer[Float32, MutUntrackedOrigin],
+    lambdas: Ptr[Float32],
+    values:  Ptr[Float32],
     n:       Int,
     lam:     Float32,
 ) -> Float32:
@@ -40,8 +41,8 @@ def _spd_interp(
     a steep tail can drive eta or k negative, which is unphysical."""
     if n <= 0:
         return Float32(0.0)
-    if lam <= lambdas[unsafe_offset=0]:
-        return values[unsafe_offset=0]
+    if lam <= lambdas[]:
+        return values[]
     if lam >= lambdas[unsafe_offset=n - 1]:
         return values[unsafe_offset=n - 1]
     var lo = 0

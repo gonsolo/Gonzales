@@ -55,6 +55,7 @@
 # Build:  make sms_mitsuba_ref
 # Run:    build/sms_mitsuba_ref <out.exr> [spp] [width] [--sms-only]
 
+from gonzales.core.ptr import Ptr, untracked
 from std.math import sqrt, sin, cos, acos, asin, floor, abs, min, max
 from std.sys import argv
 from std.ffi import external_call
@@ -85,7 +86,7 @@ comptime SPHERE_RADIUS_G: Float32 = 6.5
 
 # ── Small linear algebra ────────────────────────────────────────────────────
 
-def cstr(s: String) -> Pointer[UInt8, MutUntrackedOrigin]:
+def cstr(s: String) -> Ptr[UInt8]:
     """Null-terminated, mutable-pointer copy of `s` for the OIIO bridge."""
     var b = s.as_bytes()
     var n = len(b)
@@ -93,7 +94,7 @@ def cstr(s: String) -> Pointer[UInt8, MutUntrackedOrigin]:
     for i in range(n):
         p[unsafe_offset=i] = b[i]
     p[unsafe_offset=n] = UInt8(0)
-    return p.unsafe_origin_cast[MutUntrackedOrigin]()
+    return untracked(p)
 
 @always_inline
 def v3(x: Float32, y: Float32, z: Float32) -> Vec3f:
@@ -247,27 +248,27 @@ def compute_shading_frame_derivative(
 # need mip level 0 here: smoothing is 0 (twostage=false in the scene).
 
 struct Normalmap(Movable):
-    var slopes: Pointer[Float32, MutUntrackedOrigin]  # 2 floats/texel
+    var slopes: Ptr[Float32]  # 2 floats/texel
     var res: Int
 
     def __init__(out self, filename: String) raises:
-        var pixels_ptr = unsafe_alloc[Pointer[Float32, MutUntrackedOrigin]](1)
+        var pixels_ptr = unsafe_alloc[Ptr[Float32]](1)
         var w_out = unsafe_alloc[Int32](1)
         var h_out = unsafe_alloc[Int32](1)
-        w_out[unsafe_offset=0] = Int32(0); h_out[unsafe_offset=0] = Int32(0)
+        w_out[] = Int32(0); h_out[] = Int32(0)
         var fname = cstr(filename)
         var ok = external_call["load_texture_rgb", Int32,
-            Pointer[UInt8, MutUntrackedOrigin],
-            Pointer[Pointer[Float32, MutUntrackedOrigin], MutUntrackedOrigin],
-            Pointer[Int32, MutUntrackedOrigin], Pointer[Int32, MutUntrackedOrigin],
+            Ptr[UInt8],
+            Ptr[Ptr[Float32]],
+            Ptr[Int32], Ptr[Int32],
             Int32](
             fname, pixels_ptr, w_out, h_out, Int32(1))
         fname.unsafe_free()
-        var w = Int(w_out[unsafe_offset=0]); var h = Int(h_out[unsafe_offset=0])
+        var w = Int(w_out[]); var h = Int(h_out[])
         w_out.unsafe_free(); h_out.unsafe_free()
         if ok == Int32(0) or w <= 0 or w != h:
             raise Error("Normalmap: failed to load or non-square: " + filename)
-        var src = pixels_ptr[unsafe_offset=0]
+        var src = pixels_ptr[]
         self.res = w
         self.slopes = unsafe_alloc[Float32](2 * w * w)
         for i in range(w * w):
@@ -332,28 +333,28 @@ struct Normalmap(Movable):
 # ── Albedo texture (floor) ──────────────────────────────────────────────────
 
 struct ColorTexture(Movable):
-    var data: Pointer[Float32, MutUntrackedOrigin]
+    var data: Ptr[Float32]
     var w: Int
     var h: Int
 
     def __init__(out self, filename: String) raises:
-        var pixels_ptr = unsafe_alloc[Pointer[Float32, MutUntrackedOrigin]](1)
+        var pixels_ptr = unsafe_alloc[Ptr[Float32]](1)
         var w_out = unsafe_alloc[Int32](1)
         var h_out = unsafe_alloc[Int32](1)
-        w_out[unsafe_offset=0] = Int32(0); h_out[unsafe_offset=0] = Int32(0)
+        w_out[] = Int32(0); h_out[] = Int32(0)
         var fname = cstr(filename)
         var ok = external_call["load_texture_rgb", Int32,
-            Pointer[UInt8, MutUntrackedOrigin],
-            Pointer[Pointer[Float32, MutUntrackedOrigin], MutUntrackedOrigin],
-            Pointer[Int32, MutUntrackedOrigin], Pointer[Int32, MutUntrackedOrigin],
+            Ptr[UInt8],
+            Ptr[Ptr[Float32]],
+            Ptr[Int32], Ptr[Int32],
             Int32](
             fname, pixels_ptr, w_out, h_out, Int32(0))   # raw=0 -> sRGB decoded to linear
         fname.unsafe_free()
-        self.w = Int(w_out[unsafe_offset=0]); self.h = Int(h_out[unsafe_offset=0])
+        self.w = Int(w_out[]); self.h = Int(h_out[])
         w_out.unsafe_free(); h_out.unsafe_free()
         if ok == Int32(0) or self.w <= 0:
             raise Error("ColorTexture: failed to load " + filename)
-        var src = pixels_ptr[unsafe_offset=0]
+        var src = pixels_ptr[]
         self.data = unsafe_alloc[Float32](3 * self.w * self.h)
         for i in range(3 * self.w * self.h):
             self.data[unsafe_offset=i] = src[unsafe_offset=i]
@@ -1254,8 +1255,8 @@ def main() raises:
 
     var pixels = unsafe_alloc[Float32](3 * width * height)
     var n_pixels = width * height
-    var solved_total = unsafe_alloc[Int](1); solved_total[unsafe_offset=0] = 0
-    var trials_total = unsafe_alloc[Int](1); trials_total[unsafe_offset=0] = 0
+    var solved_total = unsafe_alloc[Int](1); solved_total[] = 0
+    var trials_total = unsafe_alloc[Int](1); trials_total[] = 0
 
     def render_row(row: Int) {imm}:
         var solved = 0
@@ -1333,21 +1334,21 @@ def main() raises:
             pixels[unsafe_offset=o + 0] = acc.x * inv
             pixels[unsafe_offset=o + 1] = acc.y * inv
             pixels[unsafe_offset=o + 2] = acc.z * inv
-        solved_total[unsafe_offset=0] += solved
-        trials_total[unsafe_offset=0] += trials
+        solved_total[] += solved
+        trials_total[] += trials
 
     parallelize(render_row, height)
 
-    print("solved paths:", solved_total[unsafe_offset=0], " bernoulli iterations:", trials_total[unsafe_offset=0])
-    if solved_total[unsafe_offset=0] > 0:
-        print("mean T:", Float64(trials_total[unsafe_offset=0]) / Float64(solved_total[unsafe_offset=0]))
+    print("solved paths:", solved_total[], " bernoulli iterations:", trials_total[])
+    if solved_total[] > 0:
+        print("mean T:", Float64(trials_total[]) / Float64(solved_total[]))
 
     var name = cstr(out_path)
     var rc = external_call["write_image_rgb", Int32,
-        Pointer[UInt8, MutUntrackedOrigin],
-        Pointer[Float32, MutUntrackedOrigin],
+        Ptr[UInt8],
+        Ptr[Float32],
         Int32, Int32, Int32, Int32](
-        name, pixels.unsafe_origin_cast[MutUntrackedOrigin](),
+        name, untracked(pixels),
         Int32(width), Int32(height), Int32(0), Int32(0))
     if rc == Int32(0):
         raise Error("failed to write " + out_path)
